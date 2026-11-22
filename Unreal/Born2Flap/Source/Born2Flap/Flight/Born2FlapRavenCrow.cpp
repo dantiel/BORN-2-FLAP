@@ -45,6 +45,22 @@ struct FShardMesh
         Tri(A,B,Ridge,Colour); Tri(B,D,Ridge,Colour*.68f);
         Tri(D,E,Ridge,Colour*1.25f); Tri(E,A,Ridge,Colour*.85f);
     }
+    // Flat double-sided polygon (triangle fan from the centroid) at Z — used for the
+    // manta's horizontal lifting body, tail membrane and adornments.
+    void FlatPolygon(const TArray<FVector>& Outline, float Z, FLinearColor Colour)
+    {
+        if (Outline.Num() < 3) return;
+        FVector Centroid(0,0,0);
+        for (const FVector& P : Outline) Centroid += P;
+        Centroid /= Outline.Num();
+        Centroid.Z = Z;
+        for (int32 I = 0; I < Outline.Num(); ++I)
+        {
+            FVector A = Outline[I];    A.Z = Z;
+            FVector B = Outline[(I+1) % Outline.Num()]; B.Z = Z;
+            Tri(A, B, Centroid, Colour);
+        }
+    }
     void Install(AActor* Owner, USceneComponent* Parent, FName Name)
     {
         for (int32 I=0; I<V.Num(); ++I) UV[I] = Map(V[I]);
@@ -53,6 +69,7 @@ struct FShardMesh
         Mesh->SetupAttachment(Parent);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Mesh->SetCastShadow(true);
+        Mesh->bNeverDistanceCull = true;
         Mesh->RegisterComponent();
         Mesh->CreateMeshSection_LinearColor(0,V,T,N,UV,C,{},false);
         if (auto* Material = LoadObject<UMaterialInterface>(nullptr, MaterialPath))
@@ -167,6 +184,7 @@ void BuildTurtleEllipsoid(AActor* Owner, USceneComponent* Parent, FName Name,
     Mesh->SetRelativeRotation(LocalRotation);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Mesh->SetCastShadow(true);
+    Mesh->bNeverDistanceCull = true;
     Mesh->RegisterComponent();
     Mesh->CreateMeshSection_LinearColor(0, V, T, N, UV, C, {}, false);
     if (auto* M = LoadObject<UMaterialInterface>(nullptr, MaterialPath))
@@ -308,12 +326,48 @@ void BuildKestrelTail(AActor* Owner, USceneComponent* Parent)
     Mesh->SetupAttachment(Parent);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Mesh->SetCastShadow(true);
+    Mesh->bNeverDistanceCull = true;
     Mesh->RegisterComponent();
     Mesh->CreateMeshSection_LinearColor(0, V, T, N, UV, C, {}, false);
     if (auto* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelTail")))
         Mesh->SetMaterial(0, Mat);
 }
 }
+
+// ---------------------------------------------------------------------------
+// AetherManta (Design 6) geometry — extracted from Tools/_aether-manta.svg.
+// The SVG's "right side" group holds only the right half of each symmetric part;
+// the sagittal centreline runs nose -> tail tip, so mirroring the half across it
+// reconstructs the full shape.  1 SVG unit = 0.1283 cm (the same scale as the
+// fin's 100-unit -> 47.7 cm half-span, mantaGeometryScale).
+// ---------------------------------------------------------------------------
+constexpr float MantaNoseX = 17.f;                // nose forward of the shoulder (fin root 15 cm aft of nose)
+constexpr float MantaTailRootX = 17.f - 27.28f;   // tail base (SVG tail root 27.28 cm aft of nose)
+
+static constexpr int32 MantaFuselageCount = 24;
+static const FVector2D MantaFuselage[] = {
+    FVector2D(-0.00f,0.00f), FVector2D(-4.65f,9.02f), FVector2D(-5.36f,10.37f), FVector2D(-6.28f,10.18f),
+    FVector2D(-9.49f,9.49f), FVector2D(-11.59f,9.03f), FVector2D(-13.88f,8.54f), FVector2D(-18.65f,7.51f),
+    FVector2D(-20.94f,7.01f), FVector2D(-24.81f,6.16f), FVector2D(-26.21f,5.85f), FVector2D(-27.41f,5.56f),
+    FVector2D(-27.30f,0.04f),
+    FVector2D(-27.41f,-5.56f), FVector2D(-26.21f,-5.85f), FVector2D(-24.81f,-6.16f), FVector2D(-20.94f,-7.01f),
+    FVector2D(-18.65f,-7.51f), FVector2D(-16.26f,-8.02f), FVector2D(-11.59f,-9.03f), FVector2D(-9.49f,-9.49f),
+    FVector2D(-6.28f,-10.18f), FVector2D(-5.36f,-10.37f), FVector2D(-4.65f,-9.02f),
+};
+
+static constexpr int32 MantaTailCount = 38;
+static const FVector2D MantaTail[] = {   // tail-root origin (root at 0,0)
+    FVector2D(0.00f,0.00f), FVector2D(-0.88f,7.11f), FVector2D(-1.75f,8.55f), FVector2D(-3.71f,11.33f),
+    FVector2D(-4.73f,12.66f), FVector2D(-6.71f,15.19f), FVector2D(-6.97f,14.89f), FVector2D(-8.75f,12.90f),
+    FVector2D(-10.05f,11.55f), FVector2D(-12.94f,8.90f), FVector2D(-14.30f,7.93f), FVector2D(-17.88f,6.02f),
+    FVector2D(-19.67f,5.28f), FVector2D(-23.68f,4.10f), FVector2D(-26.05f,3.62f), FVector2D(-35.05f,2.41f),
+    FVector2D(-42.26f,1.72f), FVector2D(-56.71f,0.65f), FVector2D(-62.57f,0.30f), FVector2D(-68.09f,-0.00f),
+    FVector2D(-62.57f,-0.31f), FVector2D(-56.71f,-0.66f), FVector2D(-42.26f,-1.73f), FVector2D(-35.05f,-2.42f),
+    FVector2D(-26.05f,-3.63f), FVector2D(-23.68f,-4.11f), FVector2D(-19.67f,-5.29f), FVector2D(-17.88f,-6.03f),
+    FVector2D(-14.30f,-7.94f), FVector2D(-12.94f,-8.91f), FVector2D(-10.05f,-11.55f), FVector2D(-8.75f,-12.91f),
+    FVector2D(-6.97f,-14.89f), FVector2D(-6.71f,-15.20f), FVector2D(-4.73f,-12.67f), FVector2D(-3.71f,-11.34f),
+    FVector2D(-1.75f,-8.56f), FVector2D(-0.88f,-7.12f),
+};
 
 USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
                                         TObjectPtr<USceneComponent>& OutLeftShoulder,
@@ -334,7 +388,7 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
     // visible in the rendered bird. The pivot sits exactly at the tail's base
     // (where the fan meets the body) so it hinges there instead of swinging the
     // whole fan around the body origin and floating above/below the bird.
-    const float TailRootX = (Design == 2) ? KestrelTailRootX : (Design == 3) ? TurtleTailRootX : RavenTailRootX;
+    const float TailRootX = (Design == 2) ? KestrelTailRootX : (Design == 3) ? TurtleTailRootX : (Design == 6) ? MantaTailRootX : RavenTailRootX;
     auto* TailPivot = Node(TEXT("TailPivot"), RavenRoot, FVector(TailRootX, 0.f, 0.f));
     OutTailPivot = TailPivot;
     if(Design==5)
@@ -399,6 +453,7 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
         Fuselage->SetRelativeScale3D(FVector(KestrelFuselageXScale, KestrelFuselageYScale, KestrelFuselageHeightScale));
         Fuselage->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Fuselage->SetCastShadow(true);
+        Fuselage->bNeverDistanceCull = true;
         if (auto* FusMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Birds/SM_KestrelFuselage")))
             Fuselage->SetStaticMesh(FusMesh);
         if (auto* FusMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelFuselage")))
@@ -418,6 +473,64 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
             Wing->SetupAttachment(Shoulder);
             Wing->RegisterComponent();
             Wing->InitializeWing(Side, Design);
+        }
+        return RavenRoot;
+    }
+    if (Design == 6)
+    {
+        // AetherManta — faithful to Tools/_aether-manta.svg. The "fuselage
+        // membrane" (right half, mirrored across the sagittal centreline) is the
+        // slender central lifting body; the "tail membrane" (right half, mirrored)
+        // is the long tapering tail fin. The body is a flat dorsal/ventral disc;
+        // the tail hinges on the tail pivot; a yellow adornment accents the head,
+        // tail and (via the wing mesh) the fins.
+        const FLinearColor MantaBack(.13f,.30f,.36f), MantaBelly(.78f,.86f,.89f), MantaAdorn(1.f,.98f,.45f);
+
+        auto Shifted = [](const FVector2D* Src, int32 N, float XShift)
+        {
+            TArray<FVector> Out; Out.Reserve(N);
+            for (int32 I = 0; I < N; ++I) Out.Add(FVector(Src[I].X + XShift, Src[I].Y, 0.f));
+            return Out;
+        };
+
+        // Lifting body: dorsal + ventral flat surfaces from the SVG fuselage outline.
+        FShardMesh Body; Body.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+        Body.FlatPolygon(Shifted(MantaFuselage, MantaFuselageCount, MantaNoseX),  1.5f, MantaBack);
+        Body.FlatPolygon(Shifted(MantaFuselage, MantaFuselageCount, MantaNoseX), -1.5f, MantaBelly);
+        // Yellow cephalic accent on the head (the SVG "wing painting" reaches here).
+        {
+            TArray<FVector> Adorn;
+            Adorn.Add(FVector(MantaNoseX - 0.5f, 0.f, 0.f));
+            Adorn.Add(FVector(MantaNoseX - 6.f, 5.5f, 0.f));
+            Adorn.Add(FVector(MantaNoseX - 11.f, 2.5f, 0.f));
+            Adorn.Add(FVector(MantaNoseX - 6.f, -5.5f, 0.f));
+            Body.FlatPolygon(Adorn, 1.7f, MantaAdorn);
+        }
+        Body.Install(Owner, RavenRoot, TEXT("MantaBody"));
+
+        // Tail membrane (SVG "tail membrane") — hinged at the tail base.
+        FShardMesh Tail; Tail.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+        Tail.FlatPolygon(Shifted(MantaTail, MantaTailCount, 0.f),  1.4f, MantaBack);
+        Tail.FlatPolygon(Shifted(MantaTail, MantaTailCount, 0.f), -1.4f, MantaBelly);
+        // Yellow adornment stripe down the tail centreline.
+        {
+            TArray<FVector> Adorn;
+            Adorn.Add(FVector(0.f, 0.9f, 0.f));
+            Adorn.Add(FVector(0.f, -0.9f, 0.f));
+            Adorn.Add(FVector(-66.f, 0.f, 0.f));
+            Tail.FlatPolygon(Adorn, 1.6f, MantaAdorn);
+        }
+        Tail.Install(Owner, TailPivot, TEXT("MantaTail"));
+
+        for (int Side : {-1, 1})
+        {
+            auto* Shoulder = Node(*FString::Printf(TEXT("MantaShoulder%d"), Side), RavenRoot, FVector(2, Side * 8., 0));
+            if (Side < 0) OutLeftShoulder = Shoulder; else OutRightShoulder = Shoulder;
+            auto* Wing = NewObject<UBorn2FlapWingMesh>(Owner, *FString::Printf(TEXT("MantaWing%d_6"), Side));
+            Owner->AddInstanceComponent(Wing);
+            Wing->SetupAttachment(Shoulder);
+            Wing->RegisterComponent();
+            Wing->InitializeWing(Side, 6);
         }
         return RavenRoot;
     }
@@ -469,11 +582,12 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
     MembraneRoot = Born2FlapRaven::Build(this, VisualRoot, MembraneLeftShoulder, MembraneRightShoulder, MembraneTailPivot,2);
     PterosaurRoot = Born2FlapRaven::Build(this, VisualRoot, PterosaurLeftShoulder, PterosaurRightShoulder, PterosaurTailPivot, 5);
     TurtleRoot = Born2FlapRaven::Build(this, VisualRoot, TurtleLeftShoulder, TurtleRightShoulder, TurtleTailPivot, 3);
+    MantaRoot = Born2FlapRaven::Build(this, VisualRoot, MantaLeftShoulder, MantaRightShoulder, MantaTailPivot, 6);
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
-    BirdModel = FMath::Clamp(Index, 0, 5);
+    BirdModel = FMath::Clamp(Index, 0, 6);
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
@@ -489,13 +603,15 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
     ApplyRoot(MembraneRoot, BirdModel == 2 || BirdModel == 4);
     ApplyRoot(PterosaurRoot, BirdModel == 5);
     ApplyRoot(TurtleRoot, BirdModel == 3);
-    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s"),
+    ApplyRoot(MantaRoot, BirdModel == 6);
+    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s"),
         BirdModel,
         PrototypeRoot ? TEXT("ok") : TEXT("NULL"),
         RavenRoot ? TEXT("ok") : TEXT("NULL"),
         MembraneRoot ? TEXT("ok") : TEXT("NULL"),
         PterosaurRoot ? TEXT("ok") : TEXT("NULL"),
-        TurtleRoot ? TEXT("ok") : TEXT("NULL"));
+        TurtleRoot ? TEXT("ok") : TEXT("NULL"),
+        MantaRoot ? TEXT("ok") : TEXT("NULL"));
     // Each silhouette is a distinct bird: its own dry mass (fed to Chaos) and
     // its own wing planform + carbon-rod inventory (fed to the Haskell solver
     // via SetWingModel). Per-model mass lives in the Haskell model config

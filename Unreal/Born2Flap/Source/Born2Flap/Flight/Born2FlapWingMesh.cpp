@@ -22,6 +22,54 @@ const FVector2D MembraneTE[13] = {
     FVector2D(75.0000, -25.0872), FVector2D(83.3333, -20.0466), FVector2D(91.6667, -14.3027),
     FVector2D(100.0000, -6.1205),
 };
+// AetherManta pectoral fin outline (aether-manta.svg "wing membrane" path7),
+// extracted by Tools/extract_manta_wing.py and mapped to the SAME mesh space as
+// the kestrel: Y = span (0 root -> 100 tip), X = chordwise (LE forward/positive,
+// TE aft/negative). Unlike the kestrel's steady taper, the manta fin stays broad
+// to ~60% span (mid-span chord ≈ 44 units vs the kestrel's 30) then rounds to
+// the tip — the signature low-aspect-ratio broad fin.
+const FVector2D MantaLE[13] = {
+    FVector2D(0.0000, 22.5874), FVector2D(8.3333, 22.2105), FVector2D(16.6667, 21.7725),
+    FVector2D(25.0000, 21.2628), FVector2D(33.3333, 20.6462), FVector2D(41.6667, 19.8150),
+    FVector2D(50.0000, 18.1623), FVector2D(58.3333, 15.9048), FVector2D(66.6667, 13.3220),
+    FVector2D(75.0000, 10.4905), FVector2D(83.3333, 7.4170), FVector2D(91.6667, 4.0364),
+    FVector2D(100.0000, -0.0000),
+};
+const FVector2D MantaTE[13] = {
+    FVector2D(0.0000, -24.6188), FVector2D(8.3333, -27.1451), FVector2D(16.6667, -28.1795),
+    FVector2D(25.0000, -27.8160), FVector2D(33.3333, -26.6460), FVector2D(41.6667, -25.2173),
+    FVector2D(50.0000, -23.6445), FVector2D(58.3333, -21.7336), FVector2D(66.6667, -19.4062),
+    FVector2D(75.0000, -16.5432), FVector2D(83.3333, -12.9315), FVector2D(91.6667, -8.1012),
+    FVector2D(100.0000, 0.0000),
+};
+// AetherManta "wing painting" adornment (aether-manta.svg "wing painting" path9),
+// mapped to the SAME (U,V) frame as the fin: U = chord fraction (0 = LE, 1 = TE),
+// V = span fraction (0 = root, 1 = tip). The closed polygon is rendered as a flat
+// yellow fan raised slightly above the membrane (R.Z = 1 -> +1*MantaMeshScale cm).
+static constexpr int32 MantaPaintCount = 84;
+static const FVector2D MantaPaint[] = {
+    FVector2D(0.544f,-0.178f), FVector2D(0.528f,-0.178f), FVector2D(0.487f,-0.175f), FVector2D(0.428f,-0.171f),
+    FVector2D(0.360f,-0.164f), FVector2D(0.289f,-0.155f), FVector2D(0.225f,-0.142f), FVector2D(0.175f,-0.125f),
+    FVector2D(0.147f,-0.105f), FVector2D(0.133f,-0.073f), FVector2D(0.120f,-0.024f), FVector2D(0.103f,0.036f),
+    FVector2D(0.084f,0.102f), FVector2D(0.069f,0.172f), FVector2D(0.058f,0.238f), FVector2D(0.049f,0.298f),
+    FVector2D(0.045f,0.346f), FVector2D(0.045f,0.395f), FVector2D(0.043f,0.446f), FVector2D(0.042f,0.501f),
+    FVector2D(0.039f,0.558f), FVector2D(0.041f,0.617f), FVector2D(0.050f,0.677f), FVector2D(0.072f,0.739f),
+    FVector2D(0.116f,0.801f), FVector2D(0.152f,0.831f), FVector2D(0.195f,0.855f), FVector2D(0.246f,0.874f),
+    FVector2D(0.300f,0.889f), FVector2D(0.353f,0.900f), FVector2D(0.399f,0.908f), FVector2D(0.429f,0.912f),
+    FVector2D(0.464f,0.912f), FVector2D(0.529f,0.908f), FVector2D(0.621f,0.900f), FVector2D(0.724f,0.887f),
+    FVector2D(0.819f,0.868f), FVector2D(0.894f,0.843f), FVector2D(0.960f,0.811f), FVector2D(1.009f,0.769f),
+    FVector2D(1.011f,0.786f), FVector2D(1.011f,0.798f), FVector2D(1.010f,0.811f), FVector2D(1.007f,0.827f),
+    FVector2D(1.009f,0.844f), FVector2D(1.014f,0.861f), FVector2D(1.015f,0.876f), FVector2D(1.015f,0.891f),
+    FVector2D(1.009f,0.907f), FVector2D(1.017f,0.923f), FVector2D(1.061f,0.938f), FVector2D(1.113f,0.953f),
+    FVector2D(1.174f,0.967f), FVector2D(1.238f,0.980f), FVector2D(1.272f,0.986f), FVector2D(1.303f,0.991f),
+    FVector2D(1.321f,0.994f), FVector2D(1.293f,0.997f), FVector2D(1.136f,0.998f), FVector2D(-0.247f,0.999f),
+    FVector2D(-0.007f,0.933f), FVector2D(-0.011f,0.866f), FVector2D(-0.012f,0.801f), FVector2D(-0.011f,0.737f),
+    FVector2D(-0.010f,0.677f), FVector2D(-0.008f,0.622f), FVector2D(-0.006f,0.573f), FVector2D(-0.004f,0.532f),
+    FVector2D(0.001f,0.496f), FVector2D(0.005f,0.451f), FVector2D(0.009f,0.400f), FVector2D(0.007f,0.347f),
+    FVector2D(0.004f,0.294f), FVector2D(0.002f,0.246f), FVector2D(0.000f,0.207f), FVector2D(-0.000f,0.179f),
+    FVector2D(-0.000f,0.154f), FVector2D(-0.001f,0.122f), FVector2D(-0.001f,0.087f), FVector2D(-0.001f,0.051f),
+    FVector2D(-0.002f,0.019f), FVector2D(-0.003f,-0.009f), FVector2D(-0.005f,-0.027f), FVector2D(-0.141f,-0.235f),
+};
 // Linear-interpolate a (span, chord) polyline at span Y. .X = span, .Y = chord.
 double SampleMembrane(const FVector2D* Poly, int32 Count, double Y)
 {
@@ -75,16 +123,13 @@ double SampleStationField(const B2F_WingSection* Shape, int32 Count, double Stat
     const double H11 =        T3 -       T2;
     return H00 * P0 + H10 * M0 + H01 * P1 + H11 * M1;
 }
-// Render physical deformation at its actual scale — except the upstroke fold.
-// Negative bend (the tip drooping while the wing rises) is the recovery
-// stroke's visual signature: a bird's hand-wing folds down against the lift
-// it just shed. The droop is rendered at 2× physical scale so the fold reads
-// as strongly as it does on a real wing; the load-bearing positive bend stays
-// at true scale (exaggerated up-bend produced folds the aero surface lacks).
+// Render the solved deformation at its actual scale in either load direction.
+// Signed bend and camber follow local pressure, including inverted flight.
 constexpr double AeroBendVisualGain     = 1.0;
-constexpr double AeroBendDownVisualGain = 1.25;
+constexpr double AeroBendDownVisualGain = 1.0;
 constexpr double AeroTwistVisualGain    = 1.0;
 constexpr double KestrelMeshScale = 0.55; // authored at 100 cm half-span → 55 cm to match the 0.55 m physics half-span
+constexpr double MantaMeshScale = 0.477;  // 100 cm half-span → 47.7 cm: the SVG fin's 371.73 units map to the 0.477 m physics half-span
 // Neon turtle flipper planform (Design 3), shared by the rest-mesh builder and
 // ApplyShape so the chord bounds never drift apart.
 constexpr double TurtleFlipperSpan      = 72.0;
@@ -106,6 +151,7 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
 {
     WingSide=Side; WingDesign=Design;
     SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    bNeverDistanceCull = true;
     UV.Reset(); Colours.Reset(); Triangles.Reset(); RestVertices.Reset();
     auto Patch=[&](int32 NS,int32 NC,TFunction<FVector(double,double)> Position,FLinearColor Colour)
     {
@@ -197,6 +243,37 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
         AddSurface(+1);   // upper surface (facing +Z)
         AddSurface(-1);   // lower surface (undercambered, facing -Z)
     }
+    else if (Design == 6)
+    {
+        // AetherManta pectoral fin — its OWN broad low-aspect-ratio membrane
+        // outline, not the kestrel outline (see MantaLE/MantaTE above).
+        Patch(32,16,[](double U,double V){const double Y=100*V;return FVector(SampleMembrane(MantaLE,13,Y)+U*(SampleMembrane(MantaTE,13,Y)-SampleMembrane(MantaLE,13,Y)),Y,0);},FLinearColor(.12,.30,.36));
+        // Yellow "wing painting" adornment overlaid on the fin — a flat fan in the
+        // same 100-unit mesh space, raised by R.Z=1 (ApplyShape lifts it by
+        // 1*MantaMeshScale ≈ 0.48 cm above the cambered membrane so it never z-fights).
+        auto PaintPos = [Side](const FVector2D& P)
+        {
+            const double Y = P.Y * 100.0;
+            const double LE = SampleMembrane(MantaLE, 13, Y);
+            const double TE = SampleMembrane(MantaTE, 13, Y);
+            return FVector(LE + P.X*(TE-LE), Side*Y, 1.0);
+        };
+        FVector Centroid(0, 0, 1.0);
+        for (int32 I = 0; I < MantaPaintCount; ++I) Centroid += PaintPos(MantaPaint[I]);
+        Centroid /= MantaPaintCount;
+        const int32 Base = RestVertices.Num();
+        const FLinearColor Adorn(1.f, .98f, .45f);
+        for (int32 I = 0; I < MantaPaintCount; ++I)
+        {
+            const FVector A = PaintPos(MantaPaint[I]);
+            const FVector B = PaintPos(MantaPaint[(I+1) % MantaPaintCount]);
+            RestVertices.Add(A); RestVertices.Add(B); RestVertices.Add(Centroid);
+            UV.Add(FVector2D::ZeroVector); UV.Add(FVector2D::ZeroVector); UV.Add(FVector2D::ZeroVector);
+            Colours.Add(Adorn); Colours.Add(Adorn); Colours.Add(Adorn);
+            Triangles.Append({Base+I*3, Base+I*3+1, Base+I*3+2});
+            Triangles.Append({Base+I*3, Base+I*3+2, Base+I*3+1});
+        }
+    }
     else
         Patch(32,16,[](double U,double V){const double Y=100*V;return FVector(SampleMembrane(MembraneLE,13,Y)+U*(SampleMembrane(MembraneTE,13,Y)-SampleMembrane(MembraneLE,13,Y)),Y,0);},FLinearColor(.09,.24,.29));
     ApplyShape(nullptr);
@@ -218,7 +295,7 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
     for(int32 I=0;I<Vertices.Num();++I)
     {
         const FVector R=RestVertices[I];
-        const double V=FMath::Clamp(FMath::Abs(R.Y)/(WingDesign==1?95.:(WingDesign==2?100.:(WingDesign==3?TurtleFlipperSpan:102.))),0.,1.);
+        const double V=FMath::Clamp(FMath::Abs(R.Y)/(WingDesign==1?95.:(WingDesign==2||WingDesign==6?100.:(WingDesign==3?TurtleFlipperSpan:102.))),0.,1.);
         double Camber=FMath::Lerp(.035,.025,V),Twist=FMath::DegreesToRadians(FMath::Lerp(5.,-2.,V)),Bend=0;
         if(Shape)
         {
@@ -252,13 +329,14 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
         }
         const double FlipperHalfChord=TurtleFlipperRootChord*FMath::Sqrt(FMath::Max(0.0,1.0-0.82*V*V));
         const double Sweep=TurtleFlipperSweep(V);
-        const double Leading=WingDesign==3?Sweep+FlipperHalfChord:(WingDesign==2?SampleMembrane(MembraneLE,13,V*100):17-14*V);
-        const double Trailing=WingDesign==3?Sweep-FlipperHalfChord:(WingDesign==2?SampleMembrane(MembraneTE,13,V*100):Leading-47.);
+        const double Leading=WingDesign==3?Sweep+FlipperHalfChord:(WingDesign==2?SampleMembrane(MembraneLE,13,V*100):(WingDesign==6?SampleMembrane(MantaLE,13,V*100):17-14*V));
+        const double Trailing=WingDesign==3?Sweep-FlipperHalfChord:(WingDesign==2?SampleMembrane(MembraneTE,13,V*100):(WingDesign==6?SampleMembrane(MantaTE,13,V*100):Leading-47.));
         const double Chord=Trailing-Leading;                                   // signed (LE forward +, TE aft -)
         const double ChordLen=-Chord;                                          // positive chord length
         const double U=FMath::Clamp(ChordLen>1.e-6?(Leading-R.X)/ChordLen:.5,0.,1.);
-        if (WingDesign == 2)
+        if (WingDesign == 2 || WingDesign == 6)
         {
+            const double MeshScale = WingDesign == 6 ? MantaMeshScale : KestrelMeshScale;
             // Keep the authored UV/material coordinates, but use the physical
             // scaled SVG planform and LE axis for the deformed surface.
             // Shape fields already contain metres/radians: do not scale bend
@@ -269,7 +347,7 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
                 ? SampleStationField(Shape,B2F_WING_STATIONS,Station,&B2F_WingSection::twist_geo_rad)
                   + Ramp*SampleStationField(Shape,B2F_WING_STATIONS,Station,&B2F_WingSection::twist_elastic_rad)
                 : Twist);
-            const double ChordCm=ChordLen*KestrelMeshScale;
+            const double ChordCm=ChordLen*MeshScale;
             const double X=-U*ChordCm;
             // The root membrane is attached to the fuselage, not a free cup.
             const double Cup=Shape ? Camber*Ramp : Camber*FMath::SmoothStep(0.,.16,V);
@@ -281,17 +359,17 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
                 const int32 A=FMath::Clamp(FMath::FloorToInt(Station),0,int32(B2F_WING_STATIONS)-2);
                 const int32 B=A+1;
                 Slope=(Shape[B].bend_m-Shape[A].bend_m)
-                    / ((Shape[B].span_fraction-Shape[A].span_fraction)*KestrelMeshScale);
+                    / ((Shape[B].span_fraction-Shape[A].span_fraction)*MeshScale);
                 // Match the section orientation to the amplified fold curve so
                 // the membrane stays tangent-coherent (no kinked sections).
                 Slope*=Ramp*(Shape[A].bend_m+Shape[B].bend_m<0.?AeroBendDownVisualGain:AeroBendVisualGain);
             }
             const double BendAngle=FMath::Atan(Slope);
             const double SectionZ=X*FMath::Sin(Incidence)+Z*FMath::Cos(Incidence);
-            Vertices[I]=FVector(Leading*KestrelMeshScale
+            Vertices[I]=FVector(Leading*MeshScale
                 +X*FMath::Cos(Incidence)-Z*FMath::Sin(Incidence),
-                R.Y*KestrelMeshScale-WingSide*SectionZ*FMath::Sin(BendAngle),
-                SectionZ*FMath::Cos(BendAngle)+Bend);
+                R.Y*MeshScale-WingSide*SectionZ*FMath::Sin(BendAngle),
+                SectionZ*FMath::Cos(BendAngle)+Bend+R.Z*MeshScale);
             continue;
         }
         // The aeroelastic twist rotates about the *elastic axis* (the spar line),

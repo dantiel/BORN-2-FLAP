@@ -23,7 +23,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import Born2Flap.Math.Json (parseJson)
 import Born2Flap.Math.B2fModel (ModelManifest(..), decodeManifest)
 import Born2Flap.Math.Model
-  ( WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel )
+  ( WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel )
 
 -- | The built-in models. Names are unique; later inserts with the same name
 -- overwrite (a loaded @.b2f-model@ may replace a built-in).
@@ -34,6 +34,7 @@ builtins =
   , ravenModel
   , prototypeModel
   , turtleModel
+  , aetherMantaModel
   ]
 
 {-# NOINLINE globalCatalog #-}

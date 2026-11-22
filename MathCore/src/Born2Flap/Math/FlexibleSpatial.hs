@@ -1,0 +1,122 @@
+-- Coupled dry structure and normal added-air inertia on the SAME deformed
+-- sections as the aerodynamic solver. Coordinates: CG translation, body
+-- rotation, L/R hinges, L bend/twist, R bend/twist. Fluid has no weight.
+module Born2Flap.Math.FlexibleSpatial
+  ( flexibleSpatialSystem, flexibleMasses ) where
+
+import Born2Flap.Math.Types (Vec3(..))
+import Born2Flap.Math.Model (WingModel(..))
+import Born2Flap.Math.Planform
+import Born2Flap.Math.Structure (WingElasticTable(..))
+import Born2Flap.Math.Servo (reflectedDriveInertia)
+import Born2Flap.Math.SpatialDynamics (multiply)
+import qualified Born2Flap.Math.WingGeometry as G
+import Control.Monad (forM_)
+import Data.Array.ST (runSTUArray, newArray, readArray, writeArray)
+import Data.Array.Unboxed ((!))
+
+type Matrix = [[Double]]
+type Pose = (Double,Double,Double)
+addM, subM :: Matrix -> Matrix -> Matrix
+addM=zipWith(zipWith (+))
+subM=zipWith(zipWith (-))
+diag :: [Double] -> Matrix
+diag ds=[[if i==j then d else 0|j<-[0..11::Int]]|(i,d)<-zip [0..] ds]
+xyz :: Vec3 -> [Double]
+xyz (Vec3 x y z)=[x,y,z]
+vec :: [Double] -> Vec3
+vec [x,y,z]=Vec3 x y z
+vec _=error "spatial vector dimension"
+
+-- Chord quadrature integrates both the uniform dry sheet and the plate's
+-- normal added mass exactly (including c^2/32 pitching variance).
+wingPoints :: WingModel -> Double -> Double -> Double -> Pose
+           -> [(Double,Double,Vec3,[Vec3])]
+wingPoints model cg incidence side (stroke,bend,twist) =
+  let wp=wmWing model; tab=wmElastic model; stations=wmStations model
+      area=sum(map spanChord stations); dr=etDr tab
+      columns frame pos b s t =
+        let rel=G.sub pos(Vec3 cg 0 0)
+            (jh,jb,jt)=G.pointJacobian side (wsRootHeightM wp) b s t (s*bend) frame pos
+            body=[Vec3 1 0 0,Vec3 0 1 0,Vec3 0 0 1]
+              ++ map (`G.cross` rel) [Vec3 1 0 0,Vec3 0 1 0,Vec3 0 0 1]
+        in body ++ [jh,jb,jt]
+  in [(dry,fluid,G.sfNormal frame,columns frame pos b s t)
+     | (station,(b,s,t))<-zip stations(zip3(etBendShape tab)(etSlopeShape tab)(etTwistShape tab))
+     , let c=spanChord station
+           frame=G.sectionFrame wp station side stroke incidence (b*bend) (s*bend) (t*twist)
+     , isFluid<-[False,True], k<-[-1,1]
+     , let pos=G.sectionPoint c (0.5+k/if isFluid then sqrt 32 else sqrt 12) frame
+           dry=if isFluid then 0 else referenceWingMassKg*c/area/2
+           fluid=if isFluid then pi*c*c*dr/8 else 0]
+
+wingMass :: WingModel -> Double -> Double -> Double -> Double -> Pose -> (Matrix,Matrix)
+wingMass model cg incidence density side pose =
+  let indices=[0..5]++if side<0 then [6,8,9] else [7,10,11]
+      entries=runSTUArray $ do
+        a<-newArray (0,287) 0
+        forM_ (wingPoints model cg incidence side pose) $ \(dry,fluid,n,js)->do
+          let columns=zip3 indices js(map(G.dot n)js)
+          forM_ columns $ \(i,ji,ni)->forM_ columns $ \(j,jj,nj)->
+            if i>j then pure () else do
+              let k=i*12+j; d=dry*G.dot ji jj; f=density*fluid*ni*nj
+              previousDry<-readArray a k
+              previousWet<-readArray a (144+k)
+              writeArray a k $! previousDry+d
+              writeArray a (144+k) $! previousWet+d+f
+        pure a
+      matrix offset=[[entries!(offset+min i j*12+max i j)|j<-[0..11]]|i<-[0..11]]
+  in (matrix 0,matrix 144)
+
+flexibleMasses :: WingModel -> Double -> Double -> (Double,Double,Double)
+               -> Double -> Double -> (Pose,Pose) -> (Matrix,Matrix)
+flexibleMasses model mass cg (ix,iy,iz) density incidence (left,right) =
+  let (flatL,_)=wingMass model cg 0 0 (-1) (0,0,0)
+      (flatR,_)=wingMass model cg 0 0 1 (0,0,0)
+      flat=addM flatL flatR
+      locked=[[if i<6&&j<6 then v else 0|(j,v)<-zip[0::Int ..]row]|(i,row)<-zip[0::Int ..]flat]
+      base=subM (diag [mass,mass,mass,ix,iy,iz,reflectedDriveInertia,reflectedDriveInertia,0,0,0,0]) locked
+      (dl,ml)=wingMass model cg incidence density (-1) left
+      (dr,mr)=wingMass model cg incidence density 1 right
+  in (addM base(addM dl dr),addM base(addM ml mr))
+
+-- Contract mass derivatives before assembling bias. Only geometry is
+-- differenced, never forces or time history; the Newton solve reuses this
+-- frame's matrix and bias. The energy gradient includes all elastic DOFs.
+flexibleSpatialSystem :: WingModel -> Double -> Double -> (Double,Double,Double)
+                      -> Double -> Double -> (Pose,Pose) -> [Double] -> Vec3
+                      -> (Matrix,[Double],[Double])
+flexibleSpatialSystem model mass cg inertia density incidence poses@(left,right) velocity gravity =
+  let (dry,m)=flexibleMasses model mass cg inertia density incidence poses
+      eps=1e-5
+      posePlus (h,b,t) [dh,db,dt] a=(h+a*dh,b+a*db,t+a*dt)
+      posePlus _ _ _=error "wing pose dimension"
+      contract side pose indices =
+        let rates=map(velocity!!) indices
+            localVelocity=take 6 velocity++rates
+            points q=wingPoints model cg incidence side q
+            momentum ps=foldl' (zipWith (+)) (replicate 9 0)
+              [let v=foldl' G.add (Vec3 0 0 0)(zipWith G.scale localVelocity js)
+                   force=G.add (G.scale d v)(G.scale(density*f*G.dot n v)n)
+               in map (`G.dot` force) js |(d,f,n,js)<-ps]
+            energy ps=sum
+              [let v=foldl' G.add (Vec3 0 0 0)(zipWith G.scale localVelocity js)
+                   normalSpeed=G.dot n v
+               in 0.5*(d*G.dot v v+density*f*normalSpeed*normalSpeed) |(d,f,n,js)<-ps]
+            directional=zipWith (\a b->(a-b)/(2*eps))
+              (momentum(points(posePlus pose rates eps))) (momentum(points(posePlus pose rates (-eps))))
+            gradient=[(energy(points(posePlus pose axis eps))-energy(points(posePlus pose axis (-eps))))/(2*eps)
+                     |axis<-[[1,0,0],[0,1,0],[0,0,1]]]
+            localBias=zipWith (-) directional(replicate 6 0++gradient)
+        in [sum[g|(j,g)<-zip ([0..5]++indices) localBias,j==i]|i<-[0..11]]
+      shapeBias=zipWith (+)(contract (-1) left [6,8,9])(contract 1 right [7,10,11])
+      momentum=multiply m velocity
+      v=vec(take 3 velocity); omega=vec(take 3(drop 3 velocity))
+      p=vec(take 3 momentum); angular=vec(take 3(drop 3 momentum))
+      coadjoint=xyz(G.cross omega p)++xyz(G.add(G.cross omega angular)(G.cross v p))++replicate 6 0
+      fluidP=vec(take 3(multiply(subM m dry)velocity))
+      -- The steady section polar already accounts for the Kutta/Munk couple.
+      overlap=replicate 3 0++xyz(G.cross v fluidP)++replicate 6 0
+      basis=multiply m (xyz(G.cross omega v)++replicate 9 0)
+      bias=zipWith (-)(zipWith (+)shapeBias coadjoint)(zipWith (+)overlap basis)
+  in (m,bias,multiply dry(xyz gravity++replicate 9 0))

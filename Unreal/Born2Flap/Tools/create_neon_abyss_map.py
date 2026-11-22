@@ -120,8 +120,9 @@ def _unit_sphere():
 # --------------------------------------------------------------------------- #
 # A huge inverted sphere reads as the aether: deep indigo floor -> violet zenith.
 # Two-sided so the inner face is visible from inside the volume. Scaled well past
-# every cosmos object so nothing is occluded by the opaque shell.
-place('AetherBackdrop', (0, 0, 0), meshes['Sphere'], MAT_AETHER, scale=(600, 600, 600))
+# every cosmos object AND the bird's flight bound (400 m) so the player can never
+# fly out of the shell — exiting it reads as a giant solid sphere / empty void.
+place('AetherBackdrop', (0, 0, 0), meshes['Sphere'], MAT_AETHER, scale=(2000, 2000, 2000))
 
 # Nebula clouds: large overlapping additive sprites clumped into soft rainbow clouds.
 for i in range(16):

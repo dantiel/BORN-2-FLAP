@@ -35,7 +35,7 @@ module Born2Flap
 
         FLIGHT_PROFILES = %w[CRUISE THERMAL AEROBATIC CALM].freeze
 
-        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur].freeze
+        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta].freeze
 
         # Dossier for the selected craft, in BIRD_KEYS order. Mirrors the native
         # C++ flight-desk dossier (name, role, full wingspan, dry mass).
@@ -45,7 +45,8 @@ module Born2Flap
           { name: "COMMON KESTREL", role: "coast falcon",        span: "1.10 m", mass: "50 g" },
           { name: "NEON TURTLE",    role: "aether swimmer",      span: "1.10 m", mass: "50 g" },
           { name: "KESTREL LIGHT",  role: "light membrane",      span: "1.10 m", mass: "25 g" },
-          { name: "PTEROSAUR",      role: "desert glider",       span: "1.10 m", mass: "50 g" }
+          { name: "PTEROSAUR",      role: "desert glider",       span: "1.10 m", mass: "50 g" },
+          { name: "AETHER MANTA",   role: "broad-fin flyer",     span: "0.95 m", mass: "29 g" }
         ].freeze
 
         def self.craft_info_text(index)

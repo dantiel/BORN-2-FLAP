@@ -137,7 +137,7 @@ void MenuSettingsSetTuning(FMenuSettings& S, ETuningField Field, float Value)
 
 FString MenuSettingsModelTuningSection(int32 Model)
 {
-    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 5));
+    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 6));
 }
 
 namespace
@@ -169,7 +169,7 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model)
 
 void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
 {
-    if (Model < 0 || Model > 5)
+    if (Model < 0 || Model > 6)
         return;
     // Control authority is global (CONTROL SETTINGS) — preserved across the
     // per-model load so a silhouette can never shadow the shared rates.
@@ -282,7 +282,7 @@ void MenuSettingsLoad(FMenuSettings& Out)
     // Bird model: only persist an explicit choice. -1 means "level default".
     int32 Model = -1;
     Config.GetInt(TEXT("Flight"), TEXT("BirdModel"), Model);
-    Out.BirdModel = (Model >= 0 && Model <= 5) ? Model : -1;
+    Out.BirdModel = (Model >= 0 && Model <= 6) ? Model : -1;
 
     // Per-model profile: a saved override wins; otherwise this model starts from
     // its factory defaults (not another model's edits).
@@ -400,7 +400,7 @@ void MenuSettingsSave(const FMenuSettings& In)
         if (born2flap::tuning::IsControlField(Field))
             Config.SetFloat(TEXT("Controls"), born2flap::tuning::Key(Field), MenuSettingsGetTuning(In, Field));
     }
-    if (In.BirdModel >= 0 && In.BirdModel <= 5)
+    if (In.BirdModel >= 0 && In.BirdModel <= 6)
     {
         const FString Section = MenuSettingsModelTuningSection(In.BirdModel);
         for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
@@ -414,7 +414,7 @@ void MenuSettingsSave(const FMenuSettings& In)
         Config.SetFloat(*Section, TEXT("CgOffsetMm"), In.CgOffsetMm);
         Config.SetInt64(*Section, born2flap::tuning::FlightProfileKey(), In.FlightProfile);
     }
-    if (In.BirdModel >= 0 && In.BirdModel <= 5)
+    if (In.BirdModel >= 0 && In.BirdModel <= 6)
         Config.SetInt64(TEXT("Flight"), TEXT("BirdModel"), In.BirdModel);
     Config.SetBool(TEXT("Avatar"), TEXT("Enabled"), In.bAvatarEnabled);
     Config.SetInt64(TEXT("Avatar"), TEXT("Person"), In.AvatarPerson);
@@ -464,7 +464,7 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
         Pawn->SetTuning(ETuningField(I), MenuSettingsGetTuning(In, ETuningField(I)));
     // Select the model first so the CG offset is clamped to the correct
     // length-derived range (a larger craft allows a wider CG travel).
-    if (In.BirdModel >= 0 && In.BirdModel <= 5)
+    if (In.BirdModel >= 0 && In.BirdModel <= 6)
         Pawn->SelectBirdModel(In.BirdModel);
     Pawn->SetAvatarEnabled(In.bAvatarEnabled);
     Pawn->SetAvatarPerson(In.AvatarPerson);

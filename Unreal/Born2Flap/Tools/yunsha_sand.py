@@ -66,9 +66,11 @@ def normal_code():
     return RELIEF + r'''
 float2 q=float2(Flow.x*100.0,dot(P.xy,float2(-0.5735764,0.8191520)));
 float2 uv0=q/Widths.x,uv1=q/Widths.y,uv2=q/Widths.z;
-float2 g0=(Texture2DSample(R0,R0Sampler,uv0).rg*2.0-1.0)*2.0;
-float2 g1=(Texture2DSample(R1,R1Sampler,uv1).rg*2.0-1.0)*2.0;
-float2 g2=(Texture2DSample(R2,R2Sampler,uv2).rg*2.0-1.0)*2.0;
+// Gradient scale x5.0 (was x2.0): deepens the ripple normal relief by +150%
+// so the wind ripples read clearly from flight altitude instead of vanishing.
+float2 g0=(Texture2DSample(R0,R0Sampler,uv0).rg*2.0-1.0)*5.0;
+float2 g1=(Texture2DSample(R1,R1Sampler,uv1).rg*2.0-1.0)*5.0;
+float2 g2=(Texture2DSample(R2,R2Sampler,uv2).rg*2.0-1.0)*5.0;
 float region=saturate(0.5+1.4*relief.gnoise(P.xy/1300.0));
 float2 grad=lerp(lerp(g0,g1,smoothstep(0.0,0.5,region)),g2,smoothstep(0.5,1.0,region));
 // Texture mips filter the simulated slopes at distance, without an abrupt

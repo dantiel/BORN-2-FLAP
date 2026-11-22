@@ -12,7 +12,7 @@ OrniFlight Configurator -----> OrniConfig JSON <----- In-Game Hangar
                     |                                   |
                     v                                   v
              OrniCore Runtime                    Offline Toolchain
-     Kinematics | Aero | Control            PteraSoftware | Fitting
+     Kinematics | Aero | Control            Offline-VLM  | Fitting
                     |                                   |
                     v                                   v
              Unreal / Chaos <---------- Calibration datasets
@@ -49,7 +49,7 @@ OrniCore soll ohne Unreal in Unit Tests, Kommandozeilenwerkzeugen und Benchmarks
 ### Offline-Aerodynamik
 
 - Import derselben OrniConfig-Dateien
-- Erzeugung von [PteraSoftware](https://dantiel.github.io/PteronautOS/)-Studien
+- Erzeugung externer Offline-Vergleichsstudien (Potentialströmung/VLM)
 - Parameter-Sweeps und Konvergenzanalysen
 - Export von Referenzkräften und Korrekturtabellen
 - Vergleich mit Prüfstand und realen Fluglogs
@@ -75,4 +75,3 @@ Ein Replay speichert mindestens Konfigurationshash, Physikversion, Eingaben, Anf
 ## Verwandte Projekte
 
 - [OrniFlight](https://dantiel.github.io/OrniFlight/) — der Configurator, aus dem Konfigurationen importiert werden.
-- [PteronautOS](https://dantiel.github.io/PteronautOS/) — das offene Firmware-/OS-Projekt (PteraSoftware).

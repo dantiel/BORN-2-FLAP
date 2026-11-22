@@ -120,6 +120,7 @@ encodeSpars inv = JObject
   , ("twist_scale", JNumber (siTwistScale inv))
   , ("membrane_gj", JNumber (siMembraneGJ inv))
   , ("brace_scale", JNumber (siBraceScale inv))
+  , ("damping_ratio", JNumber (siDampingRatio inv))
   , ("rods", JArray (map encodeRod (siSpars inv)))
   ]
 
@@ -217,8 +218,9 @@ decodeSpars value = do
   twistScale <- expectNumber "twist_scale" =<< reqField "twist_scale" fields
   membraneGj <- expectNumber "membrane_gj" =<< reqField "membrane_gj" fields
   braceScale <- expectNumber "brace_scale" =<< reqField "brace_scale" fields
+  dampingRatio <- expectNumber "damping_ratio" =<< reqField "damping_ratio" fields
   rods <- decodeRods =<< reqField "rods" fields
-  Right (SparInventory youngs shear bendScale twistScale membraneGj braceScale rods)
+  Right (SparInventory youngs shear bendScale twistScale membraneGj braceScale dampingRatio rods)
 
 decodeRods :: JValue -> Either String [Spar]
 decodeRods (JArray xs) = traverse decodeRod xs

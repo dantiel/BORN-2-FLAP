@@ -146,7 +146,7 @@ Die langjährigen Experimente und Strömungsbeobachtungen des Projektautors bild
 3. eigener Kraft-/Momentenprüfstand und reale Fluglogs
 4. analytische Grenzfälle, Symmetrien und numerische Konvergenz
 5. veröffentlichte experimentelle Daten
-6. PteraSoftware ausschließlich in geeigneten, überwiegend anliegenden Potentialströmungsfällen
+6. externe Potentialströmungs-/VLM-Vergleichssimulation ausschließlich in geeigneten, überwiegend anliegenden Fällen
 7. höherwertige CFD für ausgewählte Einzelfälle
 
 Jede Physikversion erhält einen Satz goldener Szenarien mit tolerierten Abweichungen.

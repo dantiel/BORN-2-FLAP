@@ -15,6 +15,7 @@ Run (editor closed, headless commandlet):
     UnrealEditor-Cmd Born2Flap.uproject -ExecutePythonScript="V:/BORN 2 FLAP/Unreal/Born2Flap/Tools/import_avatar_anubis.py" -unattended -nop4 -nosplash -stdout
 """
 from pathlib import Path
+import sys
 import unreal as u
 
 TOOLS = u.AssetToolsHelpers.get_asset_tools()
@@ -23,10 +24,23 @@ MEL = u.MaterialEditingLibrary
 
 _HERE = Path(__file__).resolve()
 _PROJECT = _HERE.parents[1]
+sys.path.insert(0, str(_HERE.parent))
 
 BASE = 'SK_Anubis'
 SRC = _PROJECT / 'SourceAssets/NewChars/SK_Anubis.fbx'
+CLEAN = _PROJECT / 'SourceAssets/NewChars/SK_Anubis_clean.fbx'
 _CLIP_DIR = _PROJECT / 'SourceAssets/Mixamo/Clips_Colon'
+
+# Body-only mesh whitelist (drops weapons Khopesh/Spear, wings Kridla_Krk,
+# and every AutoRig Pro control-shape mesh).
+_BODY_MESHES = (
+    'SK_Anubis,Head,Chestplate,Hand_01,'
+    'Body_Main.001,Body_Main.002,Body_Main.003,Body_Main.004,'
+    'Boots,Belt,Belt.001,Belt.002,Belt_Neck'
+)
+# Weapon bones to strip entirely (they'd otherwise linger as extra roots and
+# confuse UE's skeleton-root detection).
+_DROP_NAMES = ('Khopesh_Bone,Spear_Bone')
 
 CLIPS = [
     ('Idle.fbx',         'Idle'),
@@ -38,6 +52,30 @@ CLIPS = [
     ('StrafeRight.fbx',  'StrafeRight'),
     ('WalkBackward.fbx', 'WalkBackward'),
 ]
+
+
+def _prepare_fbx():
+    """Filter to body-only meshes + root-rename rig->mixamorig:Hips (swap with
+    the existing hip back to root.x), producing SK_Anubis_clean.fbx. Pure
+    Python FBX surgery, run before the UE import so the editor sees a clean
+    single-body file with the Mixamo-compatible root."""
+    import fbx_filter_meshes
+    import fbx_rename_bones
+    import json
+
+    if not SRC.exists():
+        print('ERROR missing source %s' % SRC)
+        return False
+
+    data = SRC.read_bytes()
+    body = fbx_filter_meshes.filter_fbx(
+        data, set(_BODY_MESHES.split(',')), set(_DROP_NAMES.split(',')))
+    rootfix = json.loads(
+        (_HERE.parent / 'map_anubis_rootfix.json').read_text(encoding='utf-8'))
+    clean = fbx_rename_bones.rename_fbx(body, {k.encode(): v.encode() for k, v in rootfix.items()})
+    CLEAN.write_bytes(clean)
+    print('PREP_ANUBIS wrote %s (%d bytes)' % (CLEAN, len(clean)))
+    return CLEAN.exists()
 
 
 def _delete_folder(path):
@@ -297,10 +335,10 @@ def _build_materials():
 
 def main():
     _delete_folder('/Game/Actor/' + BASE)
-    if not SRC.exists():
-        print('ERROR missing source %s' % SRC)
+    if not _prepare_fbx():
+        print('ERROR: FBX prep failed (missing %s?)' % SRC)
         return
-    skeleton = _import_mesh(BASE, BASE, SRC)
+    skeleton = _import_mesh(BASE, BASE, CLEAN)
     if skeleton is None:
         print('ERROR %s has no skeleton' % BASE)
         return

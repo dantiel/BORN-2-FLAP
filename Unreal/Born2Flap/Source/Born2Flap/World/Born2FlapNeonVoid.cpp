@@ -2,7 +2,10 @@
 #include "ProceduralMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
 #include "Materials/MaterialInterface.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/Pawn.h"
@@ -24,6 +27,35 @@ ABorn2FlapNeonVoid::ABorn2FlapNeonVoid()
 void ABorn2FlapNeonVoid::BeginPlay()
 {
     Super::BeginPlay();
+
+    // The saved map bakes the AetherBackdrop as a fixed ~300 m sphere (scale 600),
+    // but the bird's flight bound reaches 400 m (FlightSafetyReset BoundR). A far
+    // flight crosses the shell, so the player suddenly sees the backdrop as a
+    // giant solid sphere with empty void beyond ("noise"). Re-scale the largest
+    // sphere mesh (the backdrop) to 1000 m radius — always outside any reachable
+    // point — and pin every cosmos primitive with never-distance-cull so the VIEW
+    // DISTANCE knob only culls far scenery, never the aether or the bird.
+    UStaticMeshComponent* Backdrop = nullptr;
+    float LargestSphereScale = 0.f;
+    for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+    {
+        UStaticMeshComponent* SMC = It->GetStaticMeshComponent();
+        if (!SMC)
+            continue;
+        SMC->bNeverDistanceCull = true;
+        if (UStaticMesh* Mesh = SMC->GetStaticMesh();
+            Mesh && Mesh->GetName().Contains(TEXT("Sphere")))
+        {
+            const float S = SMC->GetComponentScale().GetAbsMax();
+            if (S > LargestSphereScale)
+            {
+                LargestSphereScale = S;
+                Backdrop = SMC;
+            }
+        }
+    }
+    if (Backdrop)
+        Backdrop->SetWorldScale3D(FVector(2000.f, 2000.f, 2000.f));
 
     // Swarm layer (instanced specks at distance).
     if (UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")))

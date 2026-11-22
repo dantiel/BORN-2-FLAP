@@ -253,7 +253,11 @@ B2F_API int32_t b2f_math_get_tail_incidence(B2F_MathContext* context, double* de
  * or 0 without writes on invalid input. */
 B2F_API int32_t b2f_math_get_hang_state(B2F_MathContext* context, double* angle_rate);
 
-#define B2F_TAIL_PATCHES 18
+/* Maximum number of solved tail-membrane patches returned by
+ * b2f_math_get_tail_fields. The actual count varies per model: the kestrel fan
+ * has 18 patches, the aether-manta tail membrane 108. The function writes at
+ * most `capacity` patches and returns the count actually written (0 on fail). */
+#define B2F_TAIL_PATCHES 128
 /* Last solved sum of surface forces, body frame, N; three doubles.
  * Use this when shifting the aerodynamic moment to the CG, not the host force
  * which also includes added-mass, gravity correction and inertial recoil.

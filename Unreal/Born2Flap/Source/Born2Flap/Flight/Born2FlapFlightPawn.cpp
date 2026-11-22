@@ -397,6 +397,7 @@ void ABorn2FlapFlightPawn::BuildGeometry()
         // constructor without the ClassDefaultObject flag and disable collision.
         if (!HasAnyFlags(RF_ClassDefaultObject))
             C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        C->bNeverDistanceCull = true;
         C->ComponentTags.Add(FName(Palette));
         return C;
     };
@@ -557,7 +558,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         int32 TestBirdModel = BirdModel;
         if (FParse::Value(FCommandLine::Get(), TEXT("B2FTestBirdModel="), TestBirdModel))
-            BirdModel = FMath::Clamp(TestBirdModel, 0, 4);
+            BirdModel = FMath::Clamp(TestBirdModel, 0, 6);
     }
     SelectBirdModel(BirdModel);   // applies the loaded mass + CG for this model
     // Sparse wind motes: a few tiny specks advected by the atmospheric field so
@@ -982,7 +983,8 @@ void ABorn2FlapFlightPawn::SweepWingColliders(float Dt)
     for (USceneComponent* Shoulder : { LeftShoulder.Get(), RightShoulder.Get(),
             RavenLeftShoulder.Get(), RavenRightShoulder.Get(),
             MembraneLeftShoulder.Get(), MembraneRightShoulder.Get(),
-            TurtleLeftShoulder.Get(), TurtleRightShoulder.Get() })
+            TurtleLeftShoulder.Get(), TurtleRightShoulder.Get(),
+            MantaLeftShoulder.Get(), MantaRightShoulder.Get() })
     {
         if (!Shoulder) continue;
         for (USceneComponent* Child : Shoulder->GetAttachChildren())
@@ -1122,7 +1124,17 @@ void ABorn2FlapFlightPawn::RequestHandLaunch()
 
 void ABorn2FlapFlightPawn::GetThrowAim(float& OutYaw, float& OutPitch) const
 {
-    // The throw follows the pilot's gaze (the camera direction):
+    // While the bird is in hand for the throw (charging or mid-throw), the aim
+    // is a locked world-space direction steered ONLY by plain mouse. MMB orbits
+    // the camera independently, so the aim must NOT be derived from the camera
+    // orbit here — that would drag the throw along with a lens swing.
+    if (bThrowCharging || (bBirdHeld && !bBirdCarried))
+    {
+        OutYaw = ThrowAimYaw;
+        OutPitch = ThrowAimPitch;
+        return;
+    }
+    // Otherwise the throw follows the pilot's gaze (the camera direction):
     //   - ground 1st: tracking gaze + free-look (body + head when the follow
     //     is off)
     //   - pilot 3rd:  the over-the-shoulder orbit camera (which aims at the
@@ -1357,6 +1369,11 @@ void ABorn2FlapFlightPawn::StartThrowCharge()
     if (const APlayerController* PC = Cast<APlayerController>(GetController()))
         if (PC->PlayerCameraManager)
             StartLook = PC->PlayerCameraManager->GetCameraRotation();
+    // Lock the throw aim to the captured look NOW: while SPACE is held, plain
+    // mouse steers this absolute direction and MMB orbits the camera without
+    // touching it — the two modes are fully independent from this point on.
+    ThrowAimYaw = float(StartLook.Yaw);
+    ThrowAimPitch = float(StartLook.Pitch);
     if (!Avatar)
         return;
     // Only pick up a grounded bird for the wind-up. A flying bird never enters
@@ -1551,6 +1568,16 @@ bool ABorn2FlapFlightPawn::HoldBird()
     // start cleanly from the current facing, exactly like carrying.
     ThrowBaseYaw = Avatar->GetFacingYaw();
     ActorOrbitYaw = 0.f;
+    // A fresh grip always starts the throw aim at the camera. Lock the absolute
+    // direction here (RequestHandLaunch / handcatch also enter through HoldBird),
+    // so MMB can orbit the lens later without dragging the aim with it.
+    if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+        if (PC->PlayerCameraManager)
+        {
+            const FRotator Cam = PC->PlayerCameraManager->GetCameraRotation();
+            ThrowAimYaw = float(Cam.Yaw);
+            ThrowAimPitch = float(Cam.Pitch);
+        }
     Body->SetSimulatePhysics(false);
     Body->AttachToComponent(Avatar->GetCarrySocket(),
         FAttachmentTransformRules::SnapToTargetNotIncludingScale, NAME_None);
@@ -1643,22 +1670,13 @@ void ABorn2FlapFlightPawn::UpdateAvatarState(float Dt)
     {
         PrevAvatarFeet = Feet;
         Avatar->SetLocalVelocity(FVector::ZeroVector);
-        const float AimYaw = bGroundView
-            ? float(bAutoFollowBird ? GroundGaze.Yaw + GroundLookYaw : PilotFacingYaw + GroundLookYaw)
-            : (bWalkModeActive ? PilotFacingYaw : ThrowBaseYaw + ActorOrbitYaw);
-        Avatar->SetPlacement(Feet, AimYaw);
-        // Height articulation: pass the gaze pitch through so the throw arc
-        // leans back (high lob) or forward (flat throw) with the aim.
-        float AimPitch;
-        if (bGroundView)
-            AimPitch = float(bAutoFollowBird ? GroundGaze.Pitch + GroundLookPitch : GroundLookPitch);
-        else
-        {
-            FVector CamPos; FRotator CamRot;
-            ComputePilotOrbit(CamPos, CamRot);
-            AimPitch = CamRot.Pitch;
-        }
-        Avatar->SetThrowAimPitch(AimPitch);
+        // The avatar faces the locked throw AIM (world-space, steered only by
+        // plain mouse), not the camera, so the body/head stay aimed where the
+        // bird will go even while the player orbits the lens with MMB.
+        Avatar->SetPlacement(Feet, ThrowAimYaw);
+        // Height articulation: the same locked aim pitch leans the throw arc
+        // back (high lob) or forward (flat throw).
+        Avatar->SetThrowAimPitch(ThrowAimPitch);
         Avatar->SetFirstPerson(bGroundView);
         return;
     }
@@ -1879,25 +1897,27 @@ bool ABorn2FlapFlightPawn::StepMath(float DeltaSeconds)
         CgPitchMomentCorrection = Mcg.Y - M.Y;
         if (Steps == 0 && FParse::Param(FCommandLine::Get(), TEXT("B2FTailControlTrace")))
         {
-            B2F_TailField Tail[18];
+            B2F_TailField Tail[B2F_TAIL_PATCHES];
             B2F_WingField Fields[2][B2F_WING_STATIONS];
             B2F_WingLoads Loads[2][B2F_WING_STATIONS];
-            if (MathBridge->ReadTailFields(Tail) && MathBridge->ReadWingFields(Fields[0], Fields[1]) &&
+            const int32 TailCount = MathBridge->ReadTailFields(Tail);
+            if (TailCount > 0 && MathBridge->ReadWingFields(Fields[0], Fields[1]) &&
                 MathBridge->ReadWingLoads(Loads[0], Loads[1]))
             {
                 auto V3 = [](const double* Values) { return FVector(Values[0], Values[1], Values[2]); };
                 FVector TailForce = FVector::ZeroVector, TailMoment = FVector::ZeroVector;
                 FVector TailFlow = FVector::ZeroVector, Normal = FVector::ZeroVector, WingMoment = FVector::ZeroVector;
                 double Alpha = 0, Lift[2]{}, MeanU[2]{}, Motor[8]{};
-                for (const auto& Patch : Tail)
+                for (int32 I = 0; I < TailCount; ++I)
                 {
+                    const auto& Patch = Tail[I];
                     const FVector Force = V3(Patch.lift_n) + V3(Patch.pressure_n) + V3(Patch.drag_n);
                     const FVector Flow = V3(Patch.air_velocity_m_s), N = V3(Patch.normal);
                     const double Vn = FVector::DotProduct(Flow, N);
                     TailForce += Force;
                     TailMoment += V3(Patch.moment_nm) - FVector::CrossProduct(CgBody, Force);
-                    TailFlow += Flow / 18.;
-                    Alpha += FMath::RadiansToDegrees(FMath::Atan2(-Vn, (Flow - Vn * N).Size())) / 18.;
+                    TailFlow += Flow / TailCount;
+                    Alpha += FMath::RadiansToDegrees(FMath::Atan2(-Vn, (Flow - Vn * N).Size())) / TailCount;
                 }
                 for (int Side = 0; Side < 2; ++Side)
                     for (uint32 I = 0; I < B2F_WING_STATIONS; ++I)
@@ -2259,8 +2279,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         MuteMouseRoll = bFpvAirView && RmbDown;
         RmbPressed = PC->WasInputKeyJustPressed(EKeys::RightMouseButton);
         RmbReleased = PC->WasInputKeyJustReleased(EKeys::RightMouseButton);
+        // LMB/Space centre the mouse stick on a fresh press; RMB must NOT — it
+        // owns the zoom, and zeroing the stick would snap the bird back to
+        // level mid-manoeuvre.
         ResetMouse = PC->WasInputKeyJustPressed(EKeys::LeftMouseButton) ||
-                      RmbPressed ||
                       PC->WasInputKeyJustPressed(EKeys::SpaceBar);
         // RMB temporary zoom+aim: hold to snap the camera to the bird and zoom
         // in, release to restore the chosen view. FPV keeps RMB as the flight
@@ -2422,7 +2444,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // Walk/look mode also works in flight (cinematic ground-level shots while
     // the bird is still airborne). The bird is never carried along — it stays
     // put and only the pilot (ground observer) walks.
-    const bool bGroundWalk = MmbDown && !bMenuOpen;
+    const bool bGroundWalk = MmbDown && !bMenuOpen && !bThrowCharging;
     bWalkModeActive = bGroundWalk;
     if (bGroundWalk)
     {
@@ -2683,25 +2705,39 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // into the flight stick on the non-held (avatar-less) charge path.
     if (bThrowCharging)
     {
-        const float AimSens = 0.22f;   // degrees per raw mouse count (as MMB orbit)
-        if (bGroundView)
+        const float AimSens = 0.22f;   // degrees per raw mouse count
+        if (MmbDown)
         {
-            const float Inv = bFreeLookInvert ? -1.f : 1.f;
-            GroundLookYaw   -= Inv * MouseX * AimSens;
-            GroundLookPitch -= Inv * MouseY * AimSens;
-            GroundLookPitch  = FMath::Clamp(GroundLookPitch, -80.f, 89.f);
-        }
-        else if (bThirdPersonActor)
-        {
-            ActorOrbitYaw   -= MouseX * AimSens;
-            ActorOrbitPitch -= MouseY * AimSens;
-            ActorOrbitPitch  = FMath::Clamp(ActorOrbitPitch, -80.f, 80.f);
+            // MMB held: orbit the CAMERA (around the pilot/bird) only — the
+            // locked throw aim stays exactly where it was.
+            if (bGroundView)
+            {
+                const float Inv = bFreeLookInvert ? -1.f : 1.f;
+                GroundLookYaw   -= Inv * MouseX * AimSens;
+                GroundLookPitch -= Inv * MouseY * AimSens;
+                GroundLookPitch  = FMath::Clamp(GroundLookPitch, -80.f, 89.f);
+            }
+            else if (bThirdPersonActor)
+            {
+                ActorOrbitYaw   -= MouseX * AimSens;
+                ActorOrbitPitch -= MouseY * AimSens;
+                ActorOrbitPitch  = FMath::Clamp(ActorOrbitPitch, -80.f, 80.f);
+            }
+            else
+            {
+                ChaseOrbitYaw   -= MouseX * AimSens;
+                ChaseOrbitPitch -= MouseY * AimSens;
+                ChaseOrbitPitch  = FMath::Clamp(ChaseOrbitPitch, -80.f, 10.f);
+            }
         }
         else
         {
-            ChaseOrbitYaw   -= MouseX * AimSens;
-            ChaseOrbitPitch -= MouseY * AimSens;
-            ChaseOrbitPitch  = FMath::Clamp(ChaseOrbitPitch, -80.f, 10.f);
+            // Plain mouse: steer the locked throw aim directly (the trajectory),
+            // fully independent of the lens. Moving the camera (MMB) never
+            // touches this direction.
+            ThrowAimYaw   -= MouseX * AimSens;
+            ThrowAimPitch -= MouseY * AimSens;
+            ThrowAimPitch  = FMath::Clamp(ThrowAimPitch, -80.f, 80.f);
         }
         ThrowCharge = FMath::Clamp(ThrowCharge + Wheel * 0.15f, 0.f, 1.f);
         // Strength-shaped wind-up: the avatar's cock pose follows the charge
@@ -3020,16 +3056,18 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             if (HaveFields && FParse::Param(FCommandLine::Get(), TEXT("B2FWingAirTrace")))
             {
                 FVector AuditTailMomentWorld = FVector::ZeroVector;
-                B2F_TailField TailFields[18];
-                if (MathBridge->ReadTailFields(TailFields))
+                B2F_TailField TailFields[B2F_TAIL_PATCHES];
+                const int32 TailCount = MathBridge->ReadTailFields(TailFields);
+                if (TailCount > 0)
                 {
                     FVector TailForce = FVector::ZeroVector, TailMoment = FVector::ZeroVector;
                     FVector LiftMoment = FVector::ZeroVector, PressureMoment = FVector::ZeroVector;
                     FVector DragMoment = FVector::ZeroVector;
                     double TailAlpha = 0;
                     const FQuat PhysicalRotation = Body->GetBodyInstance()->GetUnrealWorldTransform(false, true).GetRotation();
-                    for (const auto& Field : TailFields)
+                    for (int32 I = 0; I < TailCount; ++I)
                     {
+                        const auto& Field = TailFields[I];
                         auto V3 = [](const double* V) { return FVector(V[0], V[1], V[2]); };
                         const FVector R = V3(Field.position_m) - FVector(-CgOffsetMm * .001, 0, 0);
                         const FVector L = V3(Field.lift_n), P = V3(Field.pressure_n), D = V3(Field.drag_n);
@@ -3038,7 +3076,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                         PressureMoment += FVector::CrossProduct(R, P);
                         DragMoment += FVector::CrossProduct(R, D);
                         TailAlpha += FMath::RadiansToDegrees(FMath::Atan2(-Field.normal[0], Field.normal[2]) +
-                            FMath::Atan2(-Field.air_velocity_m_s[2], Field.air_velocity_m_s[0])) / 18.;
+                            FMath::Atan2(-Field.air_velocity_m_s[2], Field.air_velocity_m_s[0])) / TailCount;
                     }
                     TailMoment = PhysicalRotation.RotateVector(LiftMoment + PressureMoment + DragMoment);
                     AuditTailMomentWorld = TailMoment;
@@ -3399,6 +3437,11 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     if(PterosaurRightShoulder) PterosaurRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
     if(TurtleLeftShoulder) TurtleLeftShoulder->SetRelativeRotation(LeftShoulder->GetRelativeRotation());
     if(TurtleRightShoulder) TurtleRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
+    // The manta is a membrane wing: same flap-only shoulder rotation as the
+    // kestrel membrane (no vertical mount pitch) — the 13° horizontal mount
+    // sweep lives in the physics model, not the shoulder Euler.
+    if(MantaLeftShoulder) MantaLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+    if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
     // Read the physics tail incidence. The tail is FIXED to the fuselage and
     // rotates with it: mounting trim + the elevator stick's tail-servo command.
     double TailPitch = 0;
@@ -3424,12 +3467,12 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     B2F_WingSection LeftShape[B2F_WING_STATIONS], RightShape[B2F_WING_STATIONS];
     if(MathBridge && MathBridge->ReadWingShape(LeftShape,RightShape))
     {
-        for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get()})
+        for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get(),MantaLeftShoulder.Get(),MantaRightShoulder.Get()})
             if(Shoulder)
                 for(USceneComponent* Child : Shoulder->GetAttachChildren())
                     if(auto* Wing=Cast<UBorn2FlapWingMesh>(Child))
-                        Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder) ? LeftShape : RightShape,
-                            Wing->GetWingDesign()==2 ? FMath::DegreesToRadians(double(MountPitch)) : 0.);
+                        Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder || Shoulder==MantaLeftShoulder) ? LeftShape : RightShape,
+                            (Wing->GetWingDesign()==2 || Wing->GetWingDesign()==6) ? FMath::DegreesToRadians(double(MountPitch)) : 0.);
     }
     SweepWingColliders(Dt);
     UpdateAeroAudio(Dt);
@@ -3521,15 +3564,17 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             VectorTail = TEXT("Tail patch diagnostics unavailable for this model/backend.");
             VectorPitch = FString::Printf(TEXT("Pitch about CG (+nose-down), Nm | Wing forward force %+.4f | Vertical force %+.4f | Section %+.4f"),
                 ForwardPitch,VerticalPitch,SectionPitch);
-            if (MathBridge->ReadTailFields(TailFields))
+            const int32 TailCount = MathBridge->ReadTailFields(TailFields);
+            if (TailCount > 0)
             {
                 FVector TailForceWorld = FVector::ZeroVector, TailMomentWorld = FVector::ZeroVector;
                 const double TailIncidence = FMath::DegreesToRadians(TailPitch);
                 const FVector TailChord(FMath::Cos(TailIncidence),0,FMath::Sin(TailIncidence));
                 const FVector CgArmWorld = (Body->GetCenterOfMass()-Origin)/100.;
                 double AlphaSin=0, AlphaCos=0, NormalForce=0;
-                for (const auto& Patch : TailFields)
+                for (int32 I = 0; I < TailCount; ++I)
                 {
+                    const auto& Patch = TailFields[I];
                     const FVector PatchOrigin = Origin + WorldVector(Patch.position_m) * 100.0;
                     const FVector PatchLift = WorldVector(Patch.lift_n);
                     const FVector PatchPressure = WorldVector(Patch.pressure_n);

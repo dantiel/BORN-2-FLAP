@@ -25,7 +25,7 @@ Konfigurationen aus dem OrniFlight Configurator sollen optional importiert werde
 - C/C++ für Unreal, Chaos, Plattformanbindung, FFI und den vorläufigen getesteten Physik-Fallback
 - segmentiertes dreidimensionales Flügelmodell mit dynamischem partiellem Stall und spannweitem Crossflow
 - experimentelle Strömungsbeobachtungen des Projektautors als primäre Grundlage des reduzierten Echtzeitmodells
-- [PteraSoftware](https://dantiel.github.io/PteronautOS/) ausschließlich als sekundärer Offline-Vergleich in geeigneten Potentialströmungsfällen
+- externe Potentialströmungs-/VLM-Vergleichssimulation ausschließlich als sekundärer Offline-Vergleich in geeigneten Fällen
 - versioniertes JSON-Austauschformat zwischen Configurator, Werkzeugen und Spiel
 
 ## Dokumentation
@@ -34,7 +34,6 @@ Konfigurationen aus dem OrniFlight Configurator sollen optional importiert werde
 - [Systemarchitektur](docs/architecture.md)
 - [Physikkonzept](docs/physics.md)
 - [Configurator-Integration](docs/configurator-integration.md)
-- [PteraSoftware-Strategie](docs/pterasoftware.md)
 - [Ornithopter-Editor](docs/ornithopter-editor.md)
 - [Spielmodi und Training](docs/game-design.md)
 - [ADR: Sprach- und Laufzeitarchitektur](docs/decisions/0001-language-and-runtime-architecture.md)

@@ -9,6 +9,6 @@ tree=ast.parse(source.read_text(encoding='utf-8'))
 defs=[n for n in tree.body if isinstance(n,(ast.Import,ast.ImportFrom,ast.FunctionDef))]
 scope=dict(__file__=str(source),assets=u.AssetToolsHelpers.get_asset_tools(),lib=u.MaterialEditingLibrary,ela=u.EditorAssetLibrary)
 exec(compile(ast.Module(body=defs,type_ignores=[]),str(source),'exec'),scope)
-scope['water_material']('Water',(0.08,0.52,0.66),rough=0.02,specular=1.0,shore_color=(0.12,0.54,0.60))
-scope['water_material']('Shallows',(.08,.50,.60),shore_color=(.12,.56,.58))
+scope['water_material']('Water',(0.02,0.13,0.50),rough=0.02,specular=1.0,shore_color=(0.04,0.24,0.58))
+scope['water_material']('Shallows',(.02,.12,.48),shore_color=(.04,.22,.56))
 u.log('SHIOMORI_WATER_REPAIR_READY')

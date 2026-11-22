@@ -203,7 +203,68 @@ dark=material('DeepCopper',(.19,.075,.038))
 jade=material('JadeTiles',(.07,.26,.19),metal=.25)
 cinnabar=material('Cinnabar',(.35,.055,.028))
 gold=material('SunGold',(.65,.38,.075),metal=.72)
-water=material('JadeSpring',(.025,.22,.17),metal=.55)
+def custom1(mat,code,inputs):
+    n=expr(mat,'Custom',code=code,output_type=u.CustomMaterialOutputType.CMOT_FLOAT1)
+    pins=[]
+    for name in inputs:
+        p=u.CustomInput();p.set_editor_property('input_name',name);pins.append(p)
+    n.set_editor_property('inputs',pins)
+    for name,value in inputs.items():link(value,n,name)
+    return n
+
+_RIPPLE_DECL='''float2 W=normalize(Wind.xy+float2(1e-4,1e-4));
+float2 Pw=float2(dot(P.xy,W),dot(P.xy,float2(-W.y,W.x)));
+float spd=clamp(length(Wind.xy)*0.10,2.0,45.0);
+float tt=Time*spd;'''
+
+def lake_water_material():
+    """Mirror lake: a strongly sky-reflecting surface with only a hint of depth
+    blue underneath. The Fresnel base is raised and its exponent lowered so the
+    sky reads as a near-mirror even head-on (not only at grazing); opacity is
+    raised so the shore is no longer see-through. Wind-aligned ripples from
+    MPC_Weather.Wind keep the mirror alive without breaking the reflection."""
+    mpc=u.load_asset('/Game/Weather/MPC_Weather');assert mpc,'MPC_Weather missing'
+    path=ROOT+'/Materials/M_JadeSpring'
+    mat=u.load_asset(path) if E.does_asset_exist(path) else A.create_asset('M_JadeSpring',ROOT+'/Materials',u.Material,u.MaterialFactoryNew())
+    for _ in range(64):
+        if not M.get_material_expressions(mat):break
+        M.delete_all_material_expressions(mat)
+    mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property('blend_mode',u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property('two_sided',True)
+    mat.set_editor_property('tangent_space_normal',False)
+    mat.set_editor_property('refraction_method',u.RefractionMode.RM_NONE)
+    p=expr(mat,'WorldPosition');sd=expr(mat,'SceneDepth');pd=expr(mat,'PixelDepth')
+    fr=expr(mat,'Fresnel',exponent=1.2,base_reflect_fraction=0.30);t=expr(mat,'Time')
+    wind=expr(mat,'CollectionParameter',collection=mpc,parameter_name='Wind')
+    bc=custom(mat,'''float d=max(SceneDepth-PixelDepth,0.0);
+float3 shallow=float3(0.12,0.46,0.68);
+float3 deep=float3(0.02,0.10,0.34);
+float k=1.0-exp(-d*0.0016);
+float3 col=lerp(shallow,deep,k);
+float3 sky=float3(0.44,0.68,1.00);
+float refl=clamp(Fresnel,0.0,1.0);
+col=lerp(col,sky,refl);
+return col;''',{'SceneDepth':sd,'PixelDepth':pd,'Fresnel':fr})
+    out(bc,'BASE_COLOR')
+    opc=custom1(mat,'''float d=max(SceneDepth-PixelDepth,0.0);
+return clamp(0.70+0.30*(1.0-exp(-d*0.0016)),0.0,1.0);''',{'SceneDepth':sd,'PixelDepth':pd})
+    out(opc,'OPACITY')
+    nrm=custom(mat,_RIPPLE_DECL+'''float e=3.0;
+float h0=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin((Pw.x+Pw.y)*0.055+tt*0.8);
+float hx=0.85*sin((Pw.x+e)*0.16+tt)+0.6*sin((Pw.x+e)*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin(((Pw.x+e)+Pw.y)*0.055+tt*0.8);
+float hy=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin((Pw.y+e)*0.12+tt*0.5)+0.3*sin((Pw.x+(Pw.y+e))*0.055+tt*0.8);
+float gx=(hx-h0)/e;float gy=(hy-h0)/e;float s=2.5;
+return normalize(float3(-(gx*W.x+gy*(-W.y))*s,-(gx*W.y+gy*W.x)*s,1.0));''',{'P':p,'Time':t,'Wind':wind})
+    out(nrm,'NORMAL')
+    wpo=custom(mat,_RIPPLE_DECL+'''float h=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin((Pw.x+Pw.y)*0.055+tt*0.8);
+return float3(0.0,0.0,h*1.2);''',{'P':p,'Time':t,'Wind':wind})
+    out(wpo,'WORLD_POSITION_OFFSET')
+    out(scalar(mat,0.04),'ROUGHNESS');out(scalar(mat,1.0),'SPECULAR');out(scalar(mat,0.0),'METALLIC')
+    M.recompile_material(mat);assert E.save_loaded_asset(mat)
+    return mat
+
+water=lake_water_material()
 mirror=material('SilverMirror',(.40,.52,.58),metal=.96)
 cloud=material('StandingCloud',(.64,.69,.68),cloud=True)
 pigment=material('SunGlass',(.88,.38,.09),mural=True)
@@ -365,62 +426,175 @@ def water_surface(ground,x0,x1,y0,y1,cell,z=0.0):
 verts,tris=water_surface(ground,-15800,15800,-62000,-42000,80)
 actor('Lunya crescent spring',mesh('Lunya',verts,tris,water,False),collision=False)
 
-# Lotus: a floating pad and a cup of petals scattered on the crescent so the
-# lake reads inhabited and alive. One shared pad + one shared flower mesh are
-# instanced via batch actors, not dozens of unique meshes.
-lotus_pad_mat=material('LotusPad',(.08,.36,.19))
-lotus_petal_mat=material('LotusPetal',(.86,.46,.60))
+# Lotus: a notched floating pad, a cupped multi-whorl flower and a golden heart,
+# instanced via three batch actors (pad / petal / heart) sharing one transform
+# each — no dozens of unique meshes.
+lotus_pad_mat=material('LotusPad',(.10,.42,.22))
+lotus_petal_mat=material('LotusPetal',(.88,.42,.58))
+lotus_heart_mat=material('LotusHeart',(.96,.80,.24))
 lotus_petal_mat.set_editor_property('two_sided',True)
 M.recompile_material(lotus_pad_mat);E.save_loaded_asset(lotus_pad_mat)
 M.recompile_material(lotus_petal_mat);E.save_loaded_asset(lotus_petal_mat)
-def fan(radius,z,n):
+M.recompile_material(lotus_heart_mat);E.save_loaded_asset(lotus_heart_mat)
+def fan(radius,z,n,notch=0):
+    # A round pad with an optional V-notch cut to one edge (a real lily pad has
+    # a slit to the centre). The notch drops `notch` consecutive rim segments.
     v=[(0,0,z)];t=[]
     for j in range(n):
         a=math.tau*j/n;v.append((radius*math.cos(a),radius*math.sin(a),z))
-    for j in range(n):t.append((0,j+1,(j+1)%n+1))
+    for j in range(n):
+        if notch and j<notch:continue
+        t.append((0,j+1,(j+1)%n+1))
     return v,t
-padv,patris=fan(85,2,26)
+padv,patris=fan(85,2,26,notch=1)
 petv=[];pettris=[]
-def petal(a0,abase,rbase,rtip,ztip):
-    b1=(rbase*math.cos(a0-abase),rbase*math.sin(a0-abase),2)
-    b2=(rbase*math.cos(a0+abase),rbase*math.sin(a0+abase),2)
-    tip=(rtip*math.cos(a0),rtip*math.sin(a0),ztip)
-    k=len(petv);petv.extend([b1,b2,tip]);pettris.append((k,k+1,k+2))
-for j in range(7):petal(math.tau*j/7,.34,16,42,32)
-for j in range(5):petal(math.tau*j/5+math.tau/10,.30,8,12,52)
+def petal(a0,a1,rbase,rtip,ztip,cup):
+    am=(a0+a1)/2
+    b1=(rbase*math.cos(a0),rbase*math.sin(a0),2)
+    b2=(rbase*math.cos(a1),rbase*math.sin(a1),2)
+    keel=(rbase*.5*math.cos(am),rbase*.5*math.sin(am),2+cup)
+    tip=(rtip*math.cos(am),rtip*math.sin(am),ztip)
+    k=len(petv);petv.extend([b1,b2,tip,keel])
+    pettris.extend([(k,k+1,k+2),(k,k+2,k+3)])
+for j in range(12):petal(math.tau*j/12,math.tau*(j+1)/12,14,44,30,12)
+for j in range(8):petal(math.tau*j/8+math.tau/16,math.tau*(j+1)/8+math.tau/16,10,22,42,9)
+for j in range(6):petal(math.tau*j/6,math.tau*(j+1)/6,7,12,52,7)
+heartv,hearttris=fan(7,48,10)
 pad_mesh=mesh('LotusPad',padv,patris,lotus_pad_mat,False)
 petal_mesh=mesh('LotusPetal',petv,pettris,lotus_petal_mat,False)
+heart_mesh=mesh('LotusHeart',heartv,hearttris,lotus_heart_mat,False)
 pad_batch=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
 pad_batch.set_actor_label('Yunsha lotus pads');pad_batch.tags=['Yunsha','YunshaLakeFlora']
 pad_batch.instances.set_static_mesh(pad_mesh);pad_batch.instances.set_collision_profile_name('NoCollision')
 flower_batch=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
 flower_batch.set_actor_label('Yunsha lotus flowers');flower_batch.tags=['Yunsha','YunshaLakeFlora']
 flower_batch.instances.set_static_mesh(petal_mesh);flower_batch.instances.set_collision_profile_name('NoCollision')
+heart_batch=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
+heart_batch.set_actor_label('Yunsha lotus hearts');heart_batch.tags=['Yunsha','YunshaLakeFlora']
+heart_batch.instances.set_static_mesh(heart_mesh);heart_batch.instances.set_collision_profile_name('NoCollision')
 lotus_rng=random.Random(110519)
-# Lotus grows in colonies, not a uniform sprinkle: a few distinct stands hug
-# the water while long stretches of the crescent stay clear, so the spring
-# reads inhabited and natural. Bounded rejection-sampling picks colony centres
-# inside the crescent; each centre scatters a gaussian stand of varying size.
-clusters=[]
+# Realistic Sketchfab lotus replaces the procedural pad/flower once its GLB has
+# been imported (Tools/import_yunsha_flora.py). Colonies still concentrate into
+# a few inhabited beds; the fallback procedural pad+petal+heart keeps the map
+# generating before any source art is dropped in.
+real_lotus=[]
+for nm in ('LotusPlants','LotusFlower02','LotusLeafCluster'):
+    f='/Game/WorldAssets/Yunsha/'+nm
+    if E.does_directory_exist(f):
+        objs=[u.load_asset(p) for p in E.list_assets(f)]
+        sm=[o for o in objs if isinstance(o,u.StaticMesh) and o.get_bounds().sphere_radius < 300]
+        if sm:real_lotus.append(sm[0])
+# Lotus beds concentrate into three large distinct stands (the spring reads as a
+# few inhabited beds, not a thin sprinkle). Bounded rejection-sampling picks
+# three well-separated colony centres; each centre scatters a wide gaussian bed.
+colonies=[]
 for _ in range(6000):
-    if len(clusters)>=15:break
-    cx=lotus_rng.uniform(-14500,14500);cy=lotus_rng.uniform(-61000,-43000)
+    if len(colonies)>=3:break
+    cx=lotus_rng.uniform(-13500,13500);cy=lotus_rng.uniform(-60000,-44000)
     if not u.Born2FlapYunsha.spring_contains(cx,cy) or ground(cx,cy)>-8:continue
-    if any(math.hypot(cx-ox,cy-oy)<2600 for ox,oy in clusters):continue
-    clusters.append((cx,cy))
-placed=0
-for cx,cy in clusters:
-    stand_n=lotus_rng.choice([5,6,7,8,9,10])
-    sigma=lotus_rng.choice([260,360,520,700])
-    for _ in range(stand_n):
-        if placed>=120:break
-        ang=lotus_rng.uniform(0,360);r=abs(lotus_rng.gauss(0,sigma))
-        x=cx+r*math.cos(ang);y=cy+r*math.sin(ang)
-        if not u.Born2FlapYunsha.spring_contains(x,y) or ground(x,y)>-8:continue
-        s=lotus_rng.uniform(.7,1.4);yaw=lotus_rng.uniform(0,360)
-        tr=u.Transform(location=u.Vector(x,y,0),rotation=u.Rotator(yaw=yaw),scale=u.Vector(s,s,s))
-        pad_batch.instances.add_instance(tr,False);flower_batch.instances.add_instance(tr,False)
-        placed+=1
+    if any(math.hypot(cx-ox,cy-oy)<9000 for ox,oy in colonies):continue
+    colonies.append((cx,cy))
+if real_lotus:
+    lotus_batches=[]
+    for sm in real_lotus:
+        b=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
+        b.set_actor_label('Yunsha lotus '+sm.get_name());b.tags=['Yunsha','YunshaLakeFlora']
+        b.instances.set_static_mesh(sm);b.instances.set_collision_profile_name('NoCollision')
+        lotus_batches.append(b)
+    placed=0
+    for cx,cy in colonies:
+        stand_n=lotus_rng.choice([24,32,40])
+        sigma=lotus_rng.choice([1200,1600,2000])
+        for _ in range(stand_n*3):
+            if placed>=110:break
+            ang=lotus_rng.uniform(0,360);r=abs(lotus_rng.gauss(0,sigma))
+            x=cx+r*math.cos(ang);y=cy+r*math.sin(ang)
+            if not u.Born2FlapYunsha.spring_contains(x,y) or ground(x,y)>-8:continue
+            sm=lotus_rng.choice(real_lotus);b=lotus_batches[real_lotus.index(sm)]
+            bb=sm.get_bounds();s=70.0/max(1.0,2*bb.box_extent.z)
+            s*=lotus_rng.uniform(.8,1.3);yaw=lotus_rng.uniform(0,360)
+            tr=u.Transform(location=u.Vector(x,y,0),rotation=u.Rotator(yaw=yaw),scale=u.Vector(s,s,s))
+            b.instances.add_instance(tr,False)
+            placed+=1
+else:
+    placed=0
+    for cx,cy in colonies:
+        stand_n=lotus_rng.choice([45,55,65])
+        sigma=lotus_rng.choice([1500,1900,2300])
+        for _ in range(stand_n*3):
+            if placed>=180:break
+            ang=lotus_rng.uniform(0,360);r=abs(lotus_rng.gauss(0,sigma))
+            x=cx+r*math.cos(ang);y=cy+r*math.sin(ang)
+            if not u.Born2FlapYunsha.spring_contains(x,y) or ground(x,y)>-8:continue
+            s=lotus_rng.uniform(.75,1.5);yaw=lotus_rng.uniform(0,360)
+            tr=u.Transform(location=u.Vector(x,y,0),rotation=u.Rotator(yaw=yaw),scale=u.Vector(s,s,s))
+            pad_batch.instances.add_instance(tr,False);flower_batch.instances.add_instance(tr,False);heart_batch.instances.add_instance(tr,False)
+            placed+=1
+
+def build_reed_meshes():
+    """Procedural lakeshore reeds authored with their base at local Z=0 so they
+    sit exactly on the ground/waterline: cattails (green blades + brown spike),
+    feathery reed grass (Phragmites plume) and a dense sedge tuft. Crossed
+    two-sided blades read from above, where the player flies."""
+    reed_green=material('Reed',(.16,.37,.20))
+    reed_dry=material('ReedDry',(.50,.43,.26))
+    cattail_head=material('CattailHead',(.44,.30,.16))
+    rng=random.Random(7701)
+    # Realistic imported cattail cluster (Tools/import_yunsha_flora.py) replaces
+    # the procedural body+head pair once its GLB has been dropped in.
+    real_cattail=None
+    f='/Game/WorldAssets/Yunsha/Cattails'
+    if E.does_directory_exist(f):
+        objs=[u.load_asset(p) for p in E.list_assets(f)]
+        sm=[o for o in objs if isinstance(o,u.StaticMesh)]
+        if sm:real_cattail=sm[0]
+    real_reeds=None
+    f='/Game/WorldAssets/Yunsha/Reeds'
+    if E.does_directory_exist(f):
+        objs=[u.load_asset(p) for p in E.list_assets(f)]
+        sm=[o for o in objs if isinstance(o,u.StaticMesh)]
+        if sm:real_reeds=sm[0]
+    def _quad(v,t,a,b,c,d):
+        k=len(v);v.extend([a,b,c,d]);t.extend([(k,k+1,k+2),(k,k+2,k+3)])
+    def blade(v,t,bx,by,bz,h,w,lean,yaw):
+        ca,sa=math.cos(yaw),math.sin(yaw)
+        tx,ty,tz=bx+lean*ca,by+lean*sa,bz+h
+        w0,w1=w,w*.3;px,py=-sa,ca
+        _quad(v,t,(bx+px*w0,by+py*w0,bz),(bx-px*w0,by-py*w0,bz),(tx-px*w1,ty-py*w1,tz),(tx+px*w1,ty+py*w1,tz))
+        _quad(v,t,(bx+ca*w0,by+sa*w0,bz),(bx-ca*w0,by-sa*w0,bz),(tx-ca*w1,ty-sa*w1,tz),(tx+ca*w1,ty+sa*w1,tz))
+    def cylinder(v,t,cx,cy,z0,z1,r,sides=8):
+        i0=len(v)
+        for j in range(sides):
+            a=math.tau*j/sides;v.append((cx+r*math.cos(a),cy+r*math.sin(a),z0))
+        i1=len(v)
+        for j in range(sides):
+            a=math.tau*j/sides;v.append((cx+r*math.cos(a),cy+r*math.sin(a),z1))
+        for j in range(sides):
+            n=(j+1)%sides;t.extend([(i0+j,i0+n,i1+n),(i0+j,i1+n,i1+j)])
+        for j in range(1,sides-1):
+            t.append((i0,i0+j,i0+j+1));t.append((i1,i1+j+1,i1+j))
+    v=[];t=[]
+    for _ in range(7):
+        blade(v,t,0,0,0,rng.uniform(200,270),7,rng.uniform(20,55),rng.uniform(0,math.tau))
+    blade(v,t,0,0,0,230,5,4,0.0)
+    cattail_body=mesh('ReedCattail',v,t,reed_green,False,recompute_normals=True)
+    v=[];t=[];cylinder(v,t,0,0,205,252,5,8)
+    cattail_head=mesh('ReedCattailHead',v,t,cattail_head,False,recompute_normals=True)
+    v=[];t=[]
+    for _ in range(9):
+        blade(v,t,0,0,0,rng.uniform(150,210),6,rng.uniform(15,45),rng.uniform(0,math.tau))
+    for _ in range(16):
+        blade(v,t,0,0,185,rng.uniform(18,40),3,rng.uniform(8,30),rng.uniform(0,math.tau))
+    reed_plume=mesh('ReedPhragmites',v,t,reed_dry,False,recompute_normals=True)
+    v=[];t=[]
+    for _ in range(14):
+        blade(v,t,0,0,0,rng.uniform(45,90),5,rng.uniform(10,35),rng.uniform(0,math.tau))
+    sedge=mesh('ReedSedge',v,t,reed_green,False,recompute_normals=True)
+    if real_reeds:
+        reed_plume=real_reeds;sedge=real_reeds
+    if real_cattail:
+        return {'cattail_body':real_cattail,'cattail_head':None,'reed_plume':reed_plume,'sedge':sedge}
+    return {'cattail_body':cattail_body,'cattail_head':cattail_head,'reed_plume':reed_plume,'sedge':sedge}
 
 # Authored architecture preserves its source geometry, UVs and weathering.
 def imported(name):
@@ -447,7 +621,8 @@ def temple(name,x,y,z,size=1.,summit=False):
 from yunsha_palace import build as build_palace
 build_palace(imported,place_asset,mesh,actor,material,ground,scan,expr,custom,out)
 plant_oasis(imported,ground)
-plant_lake(imported,ground)
+reeds=build_reed_meshes()
+plant_lake(imported,ground,reeds)
 from yunsha_excavation import build as build_excavation
 # Regional translation preserves authored dimensions, including tiny fossils.
 def shifted_actor(offset):
@@ -517,7 +692,15 @@ for side in (-1,1):pillar('Narrows buttress %d'%side,4500+side*8500,74000,18000,
 
 # Grottoes excavated in one continuous mountain, with broad uncarved ribs.
 from yunsha_escarpment import build as build_escarpment, front as cliff_front
-mouths=build_escarpment(mesh,shifted_actor(-80000),rock,pigment)
+living, temples, forum = build_escarpment(mesh, shifted_actor(-80000), rock, pigment)
+# Atlantean dressing: temple facades, the flight-platform forum, hero columns,
+# faint sandstone wall bands and carved doors set into the living grottoes.
+from yunsha_atlantean import build as build_atlantean
+try:
+    build_atlantean(imported, place_asset, actor, material, mesh, ground, cliff_front,
+                    living, temples, forum, expr, link, out, scalar, color)
+except (AssertionError, RuntimeError) as _e:
+    u.log_warning('YUNSHA_ATLANTEAN_SKIP (models not imported yet): ' + str(_e))
 for i in range(54):
     y=rng.uniform(-67000,13000);x=cliff_front(y,0)-80000+rng.uniform(200,3800)
     place_asset('Escarpment fallen rock %d'%i,scan,x,y,ground(x,y)-100,rng.uniform(400,1500),rng.uniform(0,360))

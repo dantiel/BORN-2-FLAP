@@ -230,6 +230,11 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
         break;
     case 5:  // PTEROSAUR — kestrel physics, desert glider skin.
         break;
+    case 6:  // AETHER MANTA — 29 g broad-fin flyer, Blue Arrow AF D43S-6.0-MG.
+        T.servo_no_load_speed_deg_s = 1200;
+        T.servo_stall_torque_nm = 0.5;
+        T.body_mass_kg = 0.029;
+        break;
     default:
         break;
     }

@@ -22,11 +22,19 @@ constexpr float ThrowReleaseFraction = 0.45f;
 // the reach-back pose (a fraction of the measured hand apex), well BEFORE the
 // apex itself, which already looks like the released throw.
 constexpr float ThrowWindupRate = 0.5f;
-// The reach-back hold scales with the charged strength: a weak throw cocks at
-// a shallow reach-back, a strong one sweeps the arm further back — the throw
-// then starts from that deeper wind-up on release.
-constexpr float ThrowCockMin = 0.35f;   // of the hand apex at charge 0
-constexpr float ThrowCockMax = 0.85f;   // of the hand apex at charge 1
+// The reach-back hold scales with the charged strength, compressed toward the
+// END of the throw: even the strongest throw stays past halfway up (no more
+// "hands down" start) and the weakest is almost the release itself. The narrow
+// band keeps the wheel control fine-grained.
+constexpr float ThrowCockMin = 0.80f;   // of the hand apex at charge 1 (strong wind-up)
+constexpr float ThrowCockMax = 0.96f;   // of the hand apex at charge 0 (near release)
+// On release the arm sweeps BACK this much (clip seconds) — the actor winds up
+// a little more — before the forward release sweep.
+constexpr float ThrowBackwindDepth = 0.06f;
+// Offset of the bird's centre from the carrying hand bone (cm, hand-bone-local
+// +Z = out of the palm toward the fingers). 13 cm lifts the fuselage out of the
+// wrist so it sits in the grip.
+const FVector CarryHandOffset(0.f, 0.f, 13.f);
 // Catch animation: fallback duration when SK_FounderCatch is missing.
 constexpr float CatchDuration = 1.0f;
 // Normalise any imported character to this standing height (cm).
@@ -120,6 +128,8 @@ const TArray<FB2FAvatarPersonDef>& AvatarPersons()
         { TEXT("Anubis"),  TEXT("/Game/Actor/SK_Anubis"),  TEXT("SK_Anubis"),  TEXT("SK_Anubis"),  nullptr, 200.f, 224.f, 448.f, 122.f, 232.f,
           { nullptr, nullptr, nullptr, nullptr } },
         { TEXT("Canary"),  TEXT("/Game/Actor/SK_Canary"),  TEXT("SK_Canary"),  TEXT("SK_Canary"),  nullptr, 130.f, 205.f, 410.f, 112.f, 214.f,
+          { nullptr, nullptr, nullptr, nullptr } },
+        { TEXT("Arabic Guy"), TEXT("/Game/Actor/SK_ArabicGuy"), TEXT("SK_ArabicGuy"), TEXT("SK_ArabicGuy"), nullptr, 180.f, 220.f, 440.f, 120.f, 230.f,
           { nullptr, nullptr, nullptr, nullptr } },
     };
     return Persons;
@@ -466,19 +476,28 @@ void ABorn2FlapAvatar::Tick(float DeltaSeconds)
             Body->SetPosition(ThrowTime, false);
     }
 
-    // Throw release (SPACE released): reach back FIRST — finish the wind-up
-    // part at the slow rate until the hand apex (the arm sweeps up behind the
-    // head) — then play forth at normal speed for the throw; the release fires
-    // inside the fast part at its natural frame. Auto-return to idle/walk
-    // when the clip ends.
+    // Throw release (SPACE released): first wind the arm BACK a little more
+    // (slow — the actor re-cocks), then play the clip forth at its natural
+    // throw speed; the release fires at its authored frame. Auto-return to
+    // idle/walk when the clip ends.
     if (bThrowing)
     {
         const float ThrowDur = AnimThrow ? AnimThrow->GetPlayLength() : ThrowDuration;
-        const float ApexTime = ThrowHaltTime >= 0.f ? ThrowHaltTime : ThrowDur * ThrowReleaseFraction;
-        if (ThrowTime < ApexTime)
-            ThrowTime = FMath::Min(ThrowTime + DeltaSeconds * ThrowWindupRate, ApexTime);
+        if (bThrowBackwind)
+        {
+            // Ease back down toward the re-cock pose; once there, sweep forward.
+            ThrowTime = FMath::Max(ThrowTime - DeltaSeconds * ThrowWindupRate, ThrowBackwindTarget);
+            if (ThrowTime <= ThrowBackwindTarget + KINDA_SMALL_NUMBER)
+            {
+                ThrowTime = ThrowBackwindTarget;
+                bThrowBackwind = false;
+            }
+        }
         else
+        {
+            // Forward release sweep at the clip's natural throw speed.
             ThrowTime += DeltaSeconds;
+        }
         if (AnimThrow)
             Body->SetPosition(ThrowTime, false);
         if (!bReleaseFired && ThrowTime >= ThrowDur * ThrowReleaseFraction)
@@ -490,6 +509,7 @@ void ABorn2FlapAvatar::Tick(float DeltaSeconds)
         {
             bThrowing = false;
             ThrowTime = 0.f;
+            bThrowBackwind = false;
             CurrentAnim = nullptr;   // re-select idle/walk next tick
         }
     }
@@ -509,15 +529,26 @@ void ABorn2FlapAvatar::Tick(float DeltaSeconds)
         }
     }
 
+    // The throw/wind-up scrubs the clip manually (SetPosition) each tick; the
+    // cached bone transforms lag one frame unless refreshed, which made the
+    // held bird jitter in the hand. Refresh so the carry socket reads the
+    // exact hand pose set this tick.
+    if (bThrowing || bThrowWindup)
+        Body->RefreshBoneTransforms();
+
     UpdateCarrySocket(DeltaSeconds);
 
     // Head-follow gaze: drive the Head bone (not the body) toward the bird.
-    // The throw/catch one-shots animate the head themselves, so suspend the
-    // look while one of those plays.
+    // The throw/catch one-shots animate the head themselves, but the throw
+    // still layers a gaze nod along the launch curve (up = lob, down = dive)
+    // so the pilot watches the trajectory the bird is about to take.
     if (UBorn2FlapAvatarAnimInstance* HeadAnim = Cast<UBorn2FlapAvatarAnimInstance>(Body->GetAnimInstance()))
     {
         const bool bLookAtBird = !bThrowing && !bThrowWindup && !bCatching;
-        HeadAnim->SetHeadLook(bLookAtBird ? HeadLookPitch : 0.f, ForwardYawOffset, BoneHead);
+        const float LookPitch = (bThrowing || bThrowWindup)
+            ? FMath::Clamp(ThrowAimPitch, -45.f, 45.f)
+            : (bLookAtBird ? HeadLookPitch : 0.f);
+        HeadAnim->SetHeadLook(LookPitch, ForwardYawOffset, BoneHead);
     }
 }
 
@@ -686,11 +717,14 @@ void ABorn2FlapAvatar::BeginThrow()
     bCatching = false;
     CatchTime = 0.f;
     // Complete the throw from wherever the wind-up left the clock: a long hold
-    // is already at the cocked position (the bird leaves on the next tick), a
-    // quick tap finishes the remaining wind-up first.
+    // is already at the cocked position, a quick tap starts lower. On release
+    // the arm first winds back a little more (the actor re-cocks), then sweeps
+    // forward to the release.
     bThrowWindup = false;
     bThrowing = true;
     bReleaseFired = false;
+    bThrowBackwind = true;
+    ThrowBackwindTarget = FMath::Max(0.f, ThrowTime - ThrowBackwindDepth);
 }
 
 void ABorn2FlapAvatar::BeginThrowWindup()
@@ -802,7 +836,7 @@ float ABorn2FlapAvatar::GetThrowCockTime(float ClipDuration) const
     // arm is still swept back. More throw strength = deeper wind-up, and the
     // release sweep then starts from that more wound-up position.
     const float Apex = ThrowHaltTime >= 0.f ? ThrowHaltTime : ClipDuration * ThrowReleaseFraction;
-    return Apex * FMath::Lerp(ThrowCockMin, ThrowCockMax, ThrowCharge);
+    return Apex * FMath::Lerp(ThrowCockMax, ThrowCockMin, ThrowCharge);
 }
 
 void ABorn2FlapAvatar::BeginCatch()
@@ -943,9 +977,18 @@ void ABorn2FlapAvatar::UpdateCarrySocket(float Dt)
     // carrying hand through the walk/run/catch/throw motion.
     const int32 HandBone = bCarryLeftHand ? BoneLHand : BoneRHand;
     FVector Hand = Body->GetComponentLocation();
+    FQuat HandRot = FQuat::Identity;
     if (HandBone != INDEX_NONE)
-        Hand = Body->GetBoneLocation(Body->GetBoneName(HandBone), EBoneSpaces::WorldSpace);
-    CarrySocket->SetRelativeLocation(Body->GetComponentTransform().InverseTransformPosition(Hand));
+    {
+        const FName HandName = Body->GetBoneName(HandBone);
+        Hand = Body->GetBoneLocation(HandName, EBoneSpaces::WorldSpace);
+        HandRot = Body->GetBoneQuaternion(HandName, EBoneSpaces::WorldSpace);
+    }
+    // The bird's centre sits on the hand bone (the wrist); nudge it out along
+    // the hand's local up so the fuselage lands in the fingers, not the palm.
+    // Hand-local keeps the bird in the grip through the whole throw arc.
+    const FVector SocketWorld = Hand + HandRot.RotateVector(CarryHandOffset);
+    CarrySocket->SetRelativeLocation(Body->GetComponentTransform().InverseTransformPosition(SocketWorld));
     // The skeleton's forward axis is not necessarily +X (the Founder rig faces
     // +Y), and the socket would inherit that offset from the mesh — a bird
     // attached with zero relative rotation would sit sideways in the hand.

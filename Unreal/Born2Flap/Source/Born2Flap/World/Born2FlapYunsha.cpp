@@ -27,6 +27,11 @@
 namespace {
 double Smooth(double A,double B,double V){const double T=FMath::Clamp((V-A)/(B-A),0.,1.);return T*T*(3-2*T);}
 const FVector ThermalCentres[]={FVector(-12000,-42000,0),FVector(13000,55000,0),FVector(-16000,204800,0),FVector(30400,269600,0),FVector(-9600,339800,0)};
+// Per-core updraft gain. Core #1 is the Narrows (canyon-mouth) assist: a slot
+// canyon should be threaded, not catapulted over, so it is tamed from the full
+// 8.5 m/s to a gentle ~1 m/s. The oasis and sky-temple cores keep full lift
+// (the temple summits are flight-only and depend on it).
+const double ThermalGain[]={1.,.12,1.,1.,1.};
 }
 ABorn2FlapYunsha::ABorn2FlapYunsha()
 {
@@ -118,13 +123,14 @@ FVector ABorn2FlapYunsha::SoaringWind(const FVector& P,double Time,const FBorn2F
     const double Season=C.Season==TEXT("cool")?.40:C.Season==TEXT("monsoon")?.65:1.;
     const double Sun=C.Time==TEXT("night")?.025:C.Time==TEXT("noon")?1.:.65;
     const double Alt=FMath::Max(0.,P.Z-GroundHeight(P.X,P.Y));
+    int32 Ti=0;
     for(const FVector& Centre:ThermalCentres)
     {
         const double Radius=2600+Alt*.075;
         const double R2=FVector2D(P.X-Centre.X,P.Y-Centre.Y).SizeSquared()/(Radius*Radius);
         const double Core=FMath::Exp(-R2);
         const double Ring=.16*FMath::Exp(-FMath::Square((FMath::Sqrt(R2)-1.7)/.65));
-        Ambient.Z+=8.5*(Core-Ring)*Season*Sun*Thermal*(1-Smooth(65000,85000,Alt))*(.92+.08*FMath::Sin(Time*.09));
+        Ambient.Z+=8.5*ThermalGain[Ti++]*(Core-Ring)*Season*Sun*Thermal*(1-Smooth(65000,85000,Alt))*(.92+.08*FMath::Sin(Time*.09));
     }
     // Direction-aware upwash on windward slopes, downdraft on lee slopes.
     const double DX=(GroundHeight(P.X+600,P.Y)-GroundHeight(P.X-600,P.Y))/1200;

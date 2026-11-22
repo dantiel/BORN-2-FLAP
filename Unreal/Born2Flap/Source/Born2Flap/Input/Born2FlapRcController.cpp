@@ -27,6 +27,44 @@ struct FBorn2FlapRcPlatform
 namespace
 {
 const TCHAR *ChannelNames[] = {TEXT("GAS"), TEXT("ROLL"), TEXT("PITCH"), TEXT("YAW"), TEXT("SPEED")};
+
+// DirectInput GUIDs arrive as "{XXXXXXXX-…}" from StringFromGUID2. Braces are
+// legal in INI *values* (the exporter quotes them) but FConfigFile strips them
+// on import, so a braced GUID used as a *section* name round-trips into a
+// brace-less one and silently desyncs LoadCalibration from SaveCalibration —
+// the "calibration never persists" bug. Strip them into a stable section key.
+FString DeviceSection(const FString &DeviceId)
+{
+    FString S = DeviceId;
+    S.ReplaceInline(TEXT("{"), TEXT(""));
+    S.ReplaceInline(TEXT("}"), TEXT(""));
+    S.TrimStartAndEndInline();
+    return S;
+}
+
+// FConfigSection is a TMultiMap: once a file has accumulated duplicate keys,
+// Set* only replaces the first match and the duplicates live forever. Remove
+// then set so every key stays single-valued.
+void SetCleanString(FConfigFile &C, const TCHAR *Section, const TCHAR *Key, const TCHAR *Value)
+{
+    C.RemoveKeyFromSection(Section, FName(Key));
+    C.SetString(Section, Key, Value);
+}
+void SetCleanInt(FConfigFile &C, const TCHAR *Section, const TCHAR *Key, int64 Value)
+{
+    C.RemoveKeyFromSection(Section, FName(Key));
+    C.SetInt64(Section, Key, Value);
+}
+void SetCleanDouble(FConfigFile &C, const TCHAR *Section, const TCHAR *Key, double Value)
+{
+    C.RemoveKeyFromSection(Section, FName(Key));
+    C.SetDouble(Section, Key, Value);
+}
+void SetCleanBool(FConfigFile &C, const TCHAR *Section, const TCHAR *Key, bool Value)
+{
+    C.RemoveKeyFromSection(Section, FName(Key));
+    C.SetBool(Section, Key, Value);
+}
 }
 FBorn2FlapRcController::FBorn2FlapRcController()
 {
@@ -63,18 +101,19 @@ void FBorn2FlapRcController::LoadCalibration()
     LaunchButton = ResetButton = -1;
     FConfigFile Config;
     Config.Read(ConfigPath);
+    const FString Section = DeviceSection(DeviceId);
     for (int32 I = 0; I < 5; ++I)
     {
         auto &C = Calibration.channels[I];
         const FString Prefix = FString::Printf(TEXT("Channel%d"), I);
-        Config.GetInt(*DeviceId, *(Prefix + TEXT("Axis")), C.axis);
-        Config.GetDouble(*DeviceId, *(Prefix + TEXT("Low")), C.low);
-        Config.GetDouble(*DeviceId, *(Prefix + TEXT("Centre")), C.centre);
-        Config.GetDouble(*DeviceId, *(Prefix + TEXT("High")), C.high);
-        Config.GetBool(*DeviceId, *(Prefix + TEXT("Invert")), C.inverted);
+        Config.GetInt(*Section, *(Prefix + TEXT("Axis")), C.axis);
+        Config.GetDouble(*Section, *(Prefix + TEXT("Low")), C.low);
+        Config.GetDouble(*Section, *(Prefix + TEXT("Centre")), C.centre);
+        Config.GetDouble(*Section, *(Prefix + TEXT("High")), C.high);
+        Config.GetBool(*Section, *(Prefix + TEXT("Invert")), C.inverted);
     }
-    Config.GetInt(*DeviceId, TEXT("LaunchButton"), LaunchButton);
-    Config.GetInt(*DeviceId, TEXT("ResetButton"), ResetButton);
+    Config.GetInt(*Section, TEXT("LaunchButton"), LaunchButton);
+    Config.GetInt(*Section, TEXT("ResetButton"), ResetButton);
     if (LaunchButton < -1 || LaunchButton >= 128)
         LaunchButton = -1;
     if (ResetButton < -1 || ResetButton >= 128)
@@ -88,20 +127,21 @@ void FBorn2FlapRcController::SaveCalibration()
     FConfigFile Config;
     Config.Read(ConfigPath);
     Config.bCanSaveAllSections = true;
-    Config.SetString(TEXT("Selection"), TEXT("Device"), *DeviceId);
-    Config.SetBool(TEXT("Selection"), TEXT("Enabled"), bEnabled);
+    SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
+    SetCleanBool(Config, TEXT("Selection"), TEXT("Enabled"), bEnabled);
+    const FString Section = DeviceSection(DeviceId);
     for (int32 I = 0; I < 5; ++I)
     {
         const auto &C = Calibration.channels[I];
         const FString Prefix = FString::Printf(TEXT("Channel%d"), I);
-                Config.SetInt64(*DeviceId, *(Prefix + TEXT("Axis")), C.axis);
-        Config.SetDouble(*DeviceId, *(Prefix + TEXT("Low")), C.low);
-        Config.SetDouble(*DeviceId, *(Prefix + TEXT("Centre")), C.centre);
-        Config.SetDouble(*DeviceId, *(Prefix + TEXT("High")), C.high);
-        Config.SetBool(*DeviceId, *(Prefix + TEXT("Invert")), C.inverted);
+        SetCleanInt(Config, *Section, *(Prefix + TEXT("Axis")), C.axis);
+        SetCleanDouble(Config, *Section, *(Prefix + TEXT("Low")), C.low);
+        SetCleanDouble(Config, *Section, *(Prefix + TEXT("Centre")), C.centre);
+        SetCleanDouble(Config, *Section, *(Prefix + TEXT("High")), C.high);
+        SetCleanBool(Config, *Section, *(Prefix + TEXT("Invert")), C.inverted);
     }
-        Config.SetInt64(*DeviceId, TEXT("LaunchButton"), LaunchButton);
-        Config.SetInt64(*DeviceId, TEXT("ResetButton"), ResetButton);
+    SetCleanInt(Config, *Section, TEXT("LaunchButton"), LaunchButton);
+    SetCleanInt(Config, *Section, TEXT("ResetButton"), ResetButton);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
     UE_LOG(LogTemp, Display, TEXT("RcCalibration saved device=%s enabled=%d"), *DeviceName, bEnabled);
@@ -111,8 +151,9 @@ void FBorn2FlapRcController::SaveButtons()
     FConfigFile Config;
     Config.Read(ConfigPath);
     Config.bCanSaveAllSections = true;
-    Config.SetInt64(*DeviceId, TEXT("LaunchButton"), LaunchButton);
-    Config.SetInt64(*DeviceId, TEXT("ResetButton"), ResetButton);
+    const FString Section = DeviceSection(DeviceId);
+    SetCleanInt(Config, *Section, TEXT("LaunchButton"), LaunchButton);
+    SetCleanInt(Config, *Section, TEXT("ResetButton"), ResetButton);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
 }
@@ -121,8 +162,8 @@ void FBorn2FlapRcController::SaveEnabled()
     FConfigFile Config;
     Config.Read(ConfigPath);
     Config.bCanSaveAllSections = true;
-    Config.SetString(TEXT("Selection"), TEXT("Device"), *DeviceId);
-    Config.SetBool(TEXT("Selection"), TEXT("Enabled"), bEnabled);
+    SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
+    SetCleanBool(Config, TEXT("Selection"), TEXT("Enabled"), bEnabled);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
 }
@@ -151,7 +192,7 @@ void FBorn2FlapRcController::SelectDevice(int32 Index)
     FConfigFile Config;
     Config.Read(ConfigPath);
     Config.bCanSaveAllSections = true;
-    Config.SetString(TEXT("Selection"), TEXT("Device"), *DeviceId);
+    SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
     UE_LOG(LogTemp, Display, TEXT("RcDevice selected=%s connected=%d id=%s"), *DeviceName, bConnected, *DeviceId);
@@ -329,10 +370,10 @@ void FBorn2FlapRcController::Tick(APlayerController *Player, float Dt)
         bool bAutoEnabled = false;
         if (!bConnected)
         {
-            // 1) A freshly plugged USB transmitter is selected automatically
-            //    (its id was not present in the previous scan).
+            // 1) Prefer the remembered transmitter — the one already set up as
+            //    the RC controller — re-selecting it the moment it (re)appears.
             for (int32 I = 0; I < Present.Num(); ++I)
-                if (!PrevDeviceIds.Contains(Present[I]))
+                if (DeviceId == Present[I])
                 {
                     SelectDevice(I);
                     bAutoEnabled = true;
@@ -341,13 +382,21 @@ void FBorn2FlapRcController::Tick(APlayerController *Player, float Dt)
         }
         if (!bConnected)
         {
-            // 2) Otherwise re-select the remembered device (or the first one).
+            // 2) Otherwise a freshly plugged USB transmitter is selected
+            //    automatically (its id was not present in the previous scan).
             for (int32 I = 0; I < Present.Num(); ++I)
-                if (DeviceId == Present[I] || (DeviceId.IsEmpty() && I == 0))
+                if (!PrevDeviceIds.Contains(Present[I]))
                 {
                     SelectDevice(I);
+                    bAutoEnabled = true;
                     break;
                 }
+        }
+        if (!bConnected && DeviceId.IsEmpty() && Present.Num() > 0)
+        {
+            // 3) First launch with no remembered device: take the first one.
+            SelectDevice(0);
+            bAutoEnabled = true;
         }
         // A freshly connected transmitter is armed only when its calibration is
         // already known; otherwise it stays disabled until the user calibrates.
@@ -483,11 +532,12 @@ void FBorn2FlapRcController::WriteChannel(int32 Channel)
     FConfigFile Config;
     Config.Read(ConfigPath);
     Config.bCanSaveAllSections = true;
-        Config.SetInt64(*DeviceId, *(Prefix + TEXT("Axis")), C.axis);
-    Config.SetDouble(*DeviceId, *(Prefix + TEXT("Low")), C.low);
-    Config.SetDouble(*DeviceId, *(Prefix + TEXT("Centre")), C.centre);
-    Config.SetDouble(*DeviceId, *(Prefix + TEXT("High")), C.high);
-    Config.SetBool(*DeviceId, *(Prefix + TEXT("Invert")), C.inverted);
+    const FString Section = DeviceSection(DeviceId);
+    SetCleanInt(Config, *Section, *(Prefix + TEXT("Axis")), C.axis);
+    SetCleanDouble(Config, *Section, *(Prefix + TEXT("Low")), C.low);
+    SetCleanDouble(Config, *Section, *(Prefix + TEXT("Centre")), C.centre);
+    SetCleanDouble(Config, *Section, *(Prefix + TEXT("High")), C.high);
+    SetCleanBool(Config, *Section, *(Prefix + TEXT("Invert")), C.inverted);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
 }
@@ -524,8 +574,8 @@ void FBorn2FlapRcController::AssignChannelAxis(int32 Channel, int32 Axis)
         FConfigFile Config;
         Config.Read(ConfigPath);
         Config.bCanSaveAllSections = true;
-        Config.SetString(TEXT("Selection"), TEXT("Device"), *DeviceId);
-        Config.SetBool(TEXT("Selection"), TEXT("Enabled"), bEnabled);
+        SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
+        SetCleanBool(Config, TEXT("Selection"), TEXT("Enabled"), bEnabled);
         IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
         Config.Write(ConfigPath);
         Notice = TEXT("Sender bereit.");

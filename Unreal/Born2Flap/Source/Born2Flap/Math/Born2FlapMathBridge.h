@@ -32,7 +32,7 @@ public:
     bool ReadWingFields(B2F_WingField* Left, B2F_WingField* Right) const;
     bool ReadWingLoads(B2F_WingLoads* Left, B2F_WingLoads* Right) const;
     bool ReadTailIncidence(double& Degrees) const;
-    bool ReadTailFields(B2F_TailField* Fields) const;
+    int32 ReadTailFields(B2F_TailField* Fields) const; // returns patch count written, 0 on failure
     bool ReadExternalForce(double* Force) const;
     bool ReadRollBalance(double* Values) const;
     bool SetMassFrame(double CgX, double PitchInertia, double YawInertia) const;

@@ -7,6 +7,7 @@
   "battery.warn_preset": "⚠ OVER-VOLTAGE  ·  %.1f V pack over-drives the %s (max %.1f V) — the actuator runs faster and hotter than rated.",
   "bird.kestrel": "COMMON KESTREL  /  falcon",
   "bird.kestrel_light": "Kestrel Light",
+  "bird.manta": "AETHER MANTA  /  broad-fin flyer",
   "bird.prototype": "PROTOTYPE  /  elliptical feathers",
   "bird.pterosaur": "Pterosaur",
   "bird.ravencrow": "RAVENCROW  /  folded obsidian & comb pinions",

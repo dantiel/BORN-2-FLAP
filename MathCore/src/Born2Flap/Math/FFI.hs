@@ -6,7 +6,7 @@ import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Airframe
 import Born2Flap.Math.Vehicle
 import Born2Flap.Math.LiftField (PressureField(..))
-import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel)
+import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel)
 import Born2Flap.Math.Planform (shapeChord, shapeTwistRad)
 import Born2Flap.Math.PhaseEnvelope (phaseEnvelope, phaseCoverage)
 import Born2Flap.Math.ResponsePhase (rpPhaseError)
@@ -127,7 +127,7 @@ b2f_math_get_external_force pointer output
 
 b2f_math_get_tail_fields :: Ptr () -> Word32 -> Ptr () -> IO Int32
 b2f_math_get_tail_fields pointer capacity output
-  | pointer==nullPtr || output==nullPtr || capacity<18 = pure 0
+  | pointer==nullPtr || output==nullPtr || capacity==0 = pure 0
   | otherwise = run `catch` failure
  where
   run = do
@@ -137,9 +137,10 @@ b2f_math_get_tail_fields pointer capacity output
         xyz (Vec3 a b c) = [a,b,c]
         values = concatMap (\f -> concatMap xyz [tfPosition f,tfNormal f,tfVelocity f,
                     tfLift f,tfPressure f,tfDrag f,tfMoment f]) fields
-    if length fields/=18 || not(all (\v -> not(isNaN v || isInfinite v)) values) then pure 0 else do
+        n = length fields
+    if n==0 || fromIntegral n > capacity || not(all (\v -> not(isNaN v || isInfinite v)) values) then pure 0 else do
       sequence_ [pokeElemOff (castPtr output :: Ptr CDouble) i (CDouble v) | (i,v)<-zip [0..] values]
-      pure 18
+      pure (fromIntegral n)
   failure :: SomeException -> IO Int32
   failure _ = pure 0
 
@@ -529,6 +530,7 @@ modelById 1 = prototypeModel   -- Prototype (training arena)
 modelById 2 = kestrelModel     -- Kestrel / falcon (Shiomori coast)
 modelById 3 = turtleModel      -- Neon turtle (void level)
 modelById 4 = kestrelLightModel -- Kestrel light (25 g, thinner rods, D43S servo)
+modelById 6 = aetherMantaModel -- AetherManta (29 g, 13° horizontal mount, D43S servo)
 modelById _ = kestrelModel     -- unknown ??? safe reference default
 
 -- | A model's dry mass by id — the C++ host reads this to set the Chaos body

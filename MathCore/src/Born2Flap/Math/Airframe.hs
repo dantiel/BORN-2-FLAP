@@ -1,5 +1,11 @@
 -- Explicit dry mass budget. Collision geometry never enters these calculations.
-module Born2Flap.Math.Airframe (airframeInertia, airframeMasses, fuselageDimensions, tailRootX, tailOutline, tailSamples) where
+module Born2Flap.Math.Airframe
+  ( airframeInertia, airframeMasses, fuselageDimensions
+  , tailRootX, tailOutline, tailSamples
+  , polygonSamples
+  , mantaNoseX, mantaBodyOutline, mantaBodySamples
+  , mantaTailRootX, mantaTailOutline, mantaTailSamples
+  ) where
 import Born2Flap.Math.Model (WingModel(..), kestrelGeometryScale)
 import Born2Flap.Math.Planform
 
@@ -7,6 +13,11 @@ import Born2Flap.Math.Planform
 -- uniformly filled with the 38 g of battery, servos, electronics and structure.
 fuselageDimensions :: (Double,Double,Double)
 fuselageDimensions = (0.42,0.03,0.03)
+
+-- AetherManta lifting-body core (flat disc, dorsal/ventral membrane): the SVG
+-- "fuselage membrane" is a lens 27.4 cm long x 20.7 cm wide, ~3 mm thick foam.
+mantaFuselageDimensions :: (Double,Double,Double)
+mantaFuselageDimensions = (0.274,0.207,0.003)
 
 airframeMasses :: Double -> (Double,Double,Double)
 airframeMasses total = (max 0.0001 (total-2*wing-tailMass),wing,tailMass)
@@ -29,17 +40,69 @@ tailOutline = [(mapX x*kestrelGeometryScale,y*1.15425/100*kestrelGeometryScale) 
    (-109.8579,17.1992),(-108.1518,21.9963)]]
   where mapX x = (-38 + (x+61)/(-112.0293+61)*(-77.5+38))/100
 
--- Triangle quadrature exact for second moments of a uniform sheet.
-tailSamples :: [(Double,Double,Double)]
-tailSamples = concat [points a b c | (b,c) <- zip (drop 1 outline) (drop 2 outline)]
+-- Fan-triangulate a simple polygon from its first vertex into area-weighted
+-- quadrature samples (area/3, centroid x, centroid y). Exact for the second
+-- moments of a uniform sheet; the first vertex must be a star centre (root /
+-- nose tip) so every fan triangle is non-degenerate.
+polygonSamples :: [(Double,Double)] -> [(Double,Double,Double)]
+polygonSamples poly = concat [tri a b c | (b,c) <- zip (drop 1 poly) (drop 2 poly)]
  where
-  -- Triangulate from the centreline root, so the quadrature is mirrored too.
-  outline = drop 1 tailOutline ++ take 1 tailOutline
-  a = head outline
-  points (ax,ay) (bx,by) (cx,cy) =
+  a = head poly
+  tri (ax,ay) (bx,by) (cx,cy) =
    let area=abs ((bx-ax)*(cy-ay)-(by-ay)*(cx-ax))/2
    in [(area/3,wa*ax+wb*bx+wc*cx,wa*ay+wb*by+wc*cy) |
        (wa,wb,wc) <- [(2/3,1/6,1/6),(1/6,2/3,1/6),(1/6,1/6,2/3)]]
+
+-- Triangle quadrature exact for second moments of a uniform sheet.
+tailSamples :: [(Double,Double,Double)]
+tailSamples = polygonSamples (drop 1 tailOutline ++ take 1 tailOutline)
+
+-- ---------------------------------------------------------------------------
+-- AetherManta (bird model 6) rigid surfaces, in body metres. +X forward = nose,
+-- CG at the origin; the same frame the fin (mantaMembraneWing) uses. Extracted
+-- from Tools/_aether-manta.svg "fuselage membrane" + "tail membrane" (the
+-- "right side" group mirrored across the sagittal centreline), matching the
+-- C++ arrays in Born2FlapRavenCrow.cpp: nose at +0.17 m, tail base at -0.1028 m.
+-- Both are FLAT horizontal membranes (normal +z), so they are genuine lifting
+-- surfaces — the manta glides on its body, not on a slim kestrel fuselage.
+-- ---------------------------------------------------------------------------
+
+mantaNoseX :: Double
+mantaNoseX = 0.17
+
+mantaBodyOutline :: [(Double,Double)]
+mantaBodyOutline =
+  [ (0.170000,0.000000), (0.123500,0.090200), (0.116400,0.103700), (0.107200,0.101800)
+  , (0.075100,0.094900), (0.054100,0.090300), (0.031200,0.085400), (-0.016500,0.075100)
+  , (-0.039400,0.070100), (-0.078100,0.061600), (-0.092100,0.058500), (-0.104100,0.055600)
+  , (-0.103000,0.000400)
+  , (-0.104100,-0.055600), (-0.092100,-0.058500), (-0.078100,-0.061600), (-0.039400,-0.070100)
+  , (-0.016500,-0.075100), (0.007400,-0.080200), (0.054100,-0.090300), (0.075100,-0.094900)
+  , (0.107200,-0.101800), (0.116400,-0.103700), (0.123500,-0.090200)
+  ]
+
+mantaBodySamples :: [(Double,Double,Double)]
+mantaBodySamples = polygonSamples mantaBodyOutline
+
+mantaTailRootX :: Double
+mantaTailRootX = -0.1028
+
+mantaTailOutline :: [(Double,Double)]
+mantaTailOutline =
+  [ (-0.102800,0.000000), (-0.111600,0.071100), (-0.120300,0.085500), (-0.139900,0.113300)
+  , (-0.150100,0.126600), (-0.169900,0.151900), (-0.172500,0.148900), (-0.190300,0.129000)
+  , (-0.203300,0.115500), (-0.232200,0.089000), (-0.245800,0.079300), (-0.281600,0.060200)
+  , (-0.299500,0.052800), (-0.339600,0.041000), (-0.363300,0.036200), (-0.453300,0.024100)
+  , (-0.525400,0.017200), (-0.669900,0.006500), (-0.728500,0.003000), (-0.783700,-0.000000)
+  , (-0.728500,-0.003100), (-0.669900,-0.006600), (-0.525400,-0.017300), (-0.453300,-0.024200)
+  , (-0.363300,-0.036300), (-0.339600,-0.041100), (-0.299500,-0.052900), (-0.281600,-0.060300)
+  , (-0.245800,-0.079400), (-0.232200,-0.089100), (-0.203300,-0.115500), (-0.190300,-0.129100)
+  , (-0.172500,-0.148900), (-0.169900,-0.152000), (-0.150100,-0.126700), (-0.139900,-0.113400)
+  , (-0.120300,-0.085600), (-0.111600,-0.071200)
+  ]
+
+mantaTailSamples :: [(Double,Double,Double)]
+mantaTailSamples = polygonSamples mantaTailOutline
 
 -- Dry locked-wing diagonal tensor about the requested total CG. The body
 -- core centroid is solved from the component first moments, so subtracting
@@ -51,19 +114,21 @@ airframeInertia model total cgX = (ix,iy,iz)
  where
   (body,wing,tailMass)=airframeMasses total
   wp=wmWing model
+  isManta = wmName model == "aether-manta"
   n=128 :: Int
   strips=[(shapeChord wp f, shapeLeadingEdgeX wp f, wsShoulderM wp+wsSpanM wp*f) |
           i <- [0..n-1], let f=(fromIntegral i+0.5)/fromIntegral n]
   area=sum [c | (c,_,_) <- strips]
   -- Distributed chord mass, with its analytic chordwise second moment.
   wings=[(wing*c/area, -lead-c/2, r, c*c/12) | (c,lead,r) <- strips]
-  ta=sum [w | (w,_,_) <- tailSamples]
-  legacyTailScale=if wmName model `elem` ["kestrel","kestrel-light"] then 1 else 1/kestrelGeometryScale
-  ts=[(tailMass*w/ta,x*legacyTailScale,y*legacyTailScale) | (w,x,y) <- tailSamples]
+  tailSamp = if isManta then mantaTailSamples else tailSamples
+  ta=sum [w | (w,_,_) <- tailSamp]
+  legacyTailScale=if isManta || wmName model `elem` ["kestrel","kestrel-light"] then 1 else 1/kestrelGeometryScale
+  ts=[(tailMass*w/ta,x*legacyTailScale,y*legacyTailScale) | (w,x,y) <- tailSamp]
   wingZ=wsRootHeightM wp
   bodyX=(total*cgX-2*sum [m*x | (m,x,_,_) <- wings]-sum [m*x | (m,x,_) <- ts])/body
   bodyZ= -2*wing*wingZ/body
-  (len,width,height)=fuselageDimensions
+  (len,width,height)=if isManta then mantaFuselageDimensions else fuselageDimensions
   -- All inertias use the same centre of mass, including the vertical offset.
   -- The /25 core factor models the mass as concentrated toward the spine
   -- (battery/servo near the shoulder) rather than filling the 0.42 m feather

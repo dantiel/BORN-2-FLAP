@@ -7,6 +7,7 @@
   "battery.warn_preset": "⚠ ÜBERSPANNUNG  ·  %.1f-V-Akku übersteuert %s (max. %.1f V) — der Aktuator läuft schneller und heißer als spezifiziert.",
   "bird.kestrel": "TURMFALKE  /  Falke",
   "bird.kestrel_light": "Kestrel Light",
+  "bird.manta": "AETHER MANTA  /  Breitflossen-Gleiter",
   "bird.prototype": "PROTOTYP  /  elliptische Federn",
   "bird.pterosaur": "Pterosaur",
   "bird.ravencrow": "RAVENCROW  /  gefaltetes Obsidian & Kammfeder",

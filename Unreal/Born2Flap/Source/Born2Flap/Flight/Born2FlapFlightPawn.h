@@ -206,6 +206,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         case 1:  return 144.f;   // prototype: beak +59 -> tail plate -85
         case 5:  return 150.f;  // pterosaur: extended crest and counterweighted bill
         case 3:  return 90.f;    // neon turtle: nose +43 -> hind-fin tip -46
+        case 6:  return 95.f;    // aether manta: nose +17 -> tail tip -78 (SVG fuselage+tail membrane)
         default: return 182.f;   // ravencrow: beak +70 -> tail tip -112
         }
     }
@@ -262,6 +263,10 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> TurtleLeftShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> TurtleRightShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> TurtleTailPivot;
+    UPROPERTY() TObjectPtr<USceneComponent> MantaRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> MantaLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> MantaRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> MantaTailPivot;
     UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> CameraBoom;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> SkyDome;
@@ -337,6 +342,12 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float ThrowCharge = 0.f;
     float PendingThrowCharge = 0.f;
     bool bThrowCharging = false;
+    // Absolute throw direction (degrees, world space), locked while the bird is
+    // in hand for the throw. While SPACE is held, plain mouse (no MMB) steers
+    // this direction and MMB orbits the camera WITHOUT touching it — the two
+    // modes are fully independent.
+    float ThrowAimYaw = 0.f;
+    float ThrowAimPitch = 0.f;
     // Handcatch window (cm / cm / m/s): the bird must be this close to the
     // pilot's head, within this vertical band, and flying no faster than this
     // for SPACE to catch it out of the air.

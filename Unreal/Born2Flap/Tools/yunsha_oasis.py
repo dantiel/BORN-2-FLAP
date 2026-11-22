@@ -56,55 +56,43 @@ def plant(imported,ground):
         assert placed==count,(name,placed,count)
 
 
-def plant_lake(imported,ground):
-    """Reeds, ferns and a few palms ring the crescent shore; lotus is on the
-    water itself (built in create_yunsha_map). Ground height selects the band,
-    so planting hugs the actual waterline rather than an analytic ellipse."""
+def plant_lake(imported,ground,reeds=None):
+    """Reeds ring the whole crescent shore with real lakeshore species —
+    cattails, reed grass and sedge tufts — instead of Shiomori's grass. Lotus
+    sits on the water itself (built in create_yunsha_map). Ground height selects
+    the band, so planting hugs the actual waterline. Multi-part plants (cattail
+    body + brown head) share one transform so they stay aligned."""
     rng=random.Random(110520)
-    grass=u.load_asset('/Game/Nature/SM_Grass1');meadow=u.load_asset('/Game/Nature/SM_Grass2')
     fern=u.load_asset('/Game/Nature/SM_Fern0');palm=imported('OasisPalm')
     def radius(x,y):return math.hypot(x/15600,(y+52000)/9600)
-    def scatter(sm,count,band,ground_lo,ground_hi,height_range,block,clumps=0,clump_sigma=0):
-        a=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
-        a.set_actor_label('Yunsha lake shore '+sm.get_name());a.tags=['Yunsha','YunshaLakeShore']
-        c=a.instances;c.set_static_mesh(sm);c.set_collision_profile_name('BlockAll' if block else 'NoCollision')
-        bounds=sm.get_bounds();placed=0
-        def in_band(x,y):
-            r=radius(x,y)
-            return band[0]<r<band[1] and ground_lo<ground(x,y)<ground_hi
-        # Natural vegetation grows in stands, not a uniform carpet: pick clump
-        # anchors inside the band, then gaussian-scatter each species around
-        # them. Reeds therefore read as tufts hugging the waterline.
-        anchors=[]
-        if clumps:
-            for _ in range(clumps*60):
-                if len(anchors)>=clumps:break
-                x=rng.uniform(-17500,17500);y=rng.uniform(-62800,-41600)
-                if not in_band(x,y):continue
-                if any(math.hypot(x-ax,y-ay)<clump_sigma*2.4 for ax,ay in anchors):continue
-                anchors.append((x,y))
-            if len(anchors)<2:clumps=0
-        for attempt in range(count*18):
+    def scatter(meshes,count,band,ground_lo,ground_hi,height_range,block):
+        primary=meshes[0]
+        batches=[]
+        for sm in meshes:
+            a=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
+            a.set_actor_label('Yunsha lake shore '+sm.get_name());a.tags=['Yunsha','YunshaLakeShore']
+            c=a.instances;c.set_static_mesh(sm);c.set_collision_profile_name('BlockAll' if block else 'NoCollision')
+            batches.append(c)
+        bounds=primary.get_bounds();placed=0
+        for _ in range(count*18):
             if placed>=count:break
-            if clumps:
-                ax,ay=rng.choice(anchors)
-                x=ax+rng.gauss(0,clump_sigma);y=ay+rng.gauss(0,clump_sigma)
-            else:
-                x=rng.uniform(-17500,17500);y=rng.uniform(-62800,-41600)
+            x=rng.uniform(-17500,17500);y=rng.uniform(-62800,-41600)
             r=radius(x,y)
             if not(band[0]<r<band[1]):continue
             gh=ground(x,y)
             if not(ground_lo<gh<ground_hi):continue
             height=rng.uniform(*height_range);sc=height/(2*bounds.box_extent.z)
-            c.add_instance(u.Transform(location=u.Vector(x,y,gh-sc*(bounds.origin.z-bounds.box_extent.z)),
-                rotation=u.Rotator(yaw=rng.uniform(0,360)),scale=u.Vector(sc,sc,sc)),False)
+            z=gh-sc*(bounds.origin.z-bounds.box_extent.z)
+            tr=u.Transform(location=u.Vector(x,y,z),rotation=u.Rotator(yaw=rng.uniform(0,360)),scale=u.Vector(sc,sc,sc))
+            for c in batches:c.add_instance(tr,False)
             placed+=1
-    # The oasis term flattens the bank to 140 cm; ground bands must sit inside
-    # that plateau or they silently place nothing (the old 2-70 cm reed band
-    # never matched the terrain, so the shore read bare). Reeds stand in the
-    # shallow water and at the exact waterline; weeds/ferns fill the damp slope
-    # above; palms anchor the high rim.
-    scatter(grass,1600,(0.93,1.06),-30,45,(70,130),False,clumps=34,clump_sigma=220)   # tall reeds in dense shoreline stands
-    scatter(meadow,1200,(0.96,1.12),30,150,(30,70),False,clumps=26,clump_sigma=160)   # low weeds in shore clumps
-    scatter(fern,560,(1.00,1.30),40,160,(50,140),False,clumps=18,clump_sigma=200)     # leafy weeds up the bank in tufts
-    scatter(palm,26,(1.06,1.45),90,180,(700,1400),True)                                # palms on the high bank
+    # Reeds stand in the shallow water and at the exact waterline and cover the
+    # entire shoreline (no clumping gaps); weeds/ferns fill the damp slope above;
+    # palms anchor the high rim.
+    if reeds:
+        cattail=[reeds['cattail_body']]+([reeds['cattail_head']] if reeds.get('cattail_head') else [])
+        scatter(cattail,900,(0.93,1.04),-40,25,(180,270),False)  # cattails in shallow water + waterline
+        scatter([reeds['reed_plume']],1100,(0.95,1.06),-20,45,(150,210),False)                          # reed grass at the waterline
+        scatter([reeds['sedge']],1500,(0.98,1.12),20,100,(45,90),False)                                 # rushes up the damp slope
+    scatter([fern],700,(1.02,1.30),40,160,(50,140),False)                                                # leafy weeds up the bank
+    scatter([palm],26,(1.06,1.45),90,180,(700,1400),True)                                                # palms on the high bank

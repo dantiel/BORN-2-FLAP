@@ -164,6 +164,11 @@ private:
     bool bThrowWindup = false;
     float ThrowTime = 0.f;
     bool bReleaseFired = false;
+    // On release the throw first winds the arm back a little (re-cock), then
+    // sweeps forward: bThrowBackwind flags that phase and ThrowBackwindTarget
+    // is the clip time it eases back down to.
+    bool bThrowBackwind = false;
+    float ThrowBackwindTarget = 0.f;
     // Measured halt of the throw clip (seconds). -1 = not yet measured.
     float ThrowHaltTime = -1.f;
     bool bThrowHaltComputed = false;

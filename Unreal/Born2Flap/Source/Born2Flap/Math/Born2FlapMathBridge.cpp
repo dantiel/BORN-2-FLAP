@@ -296,9 +296,9 @@ bool FBorn2FlapMathBridge::ReadTailIncidence(double& Degrees) const
     return Context && GetTailIncidence && GetTailIncidence(Context, &Degrees) == 1;
 }
 
-bool FBorn2FlapMathBridge::ReadTailFields(B2F_TailField* Fields) const
+int32 FBorn2FlapMathBridge::ReadTailFields(B2F_TailField* Fields) const
 {
-    return Context && GetTailFields && GetTailFields(Context, B2F_TAIL_PATCHES, Fields) == B2F_TAIL_PATCHES;
+    return Context && GetTailFields ? GetTailFields(Context, B2F_TAIL_PATCHES, Fields) : 0;
 }
 
 bool FBorn2FlapMathBridge::ReadRollBalance(double* Values) const

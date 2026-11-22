@@ -30,7 +30,10 @@ import Born2Flap.Math.Servo
 import Born2Flap.Math.RollDynamics (solveImplicitSystemCached)
 import Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, multiply)
 import Born2Flap.Math.Model (WingModel(..))
-import Born2Flap.Math.Airframe (airframeMasses, tailRootX, tailOutline, tailSamples)
+import Born2Flap.Math.Airframe
+  ( airframeMasses, tailRootX, tailOutline, tailSamples
+  , mantaNoseX, mantaBodyOutline, mantaBodySamples
+  , mantaTailRootX, mantaTailOutline, mantaTailSamples )
 import Born2Flap.Math.Planform
   ( referenceWingMassKg, shapeAspectRatio, WingShape(..) )
 import Born2Flap.Math.Simulation
@@ -476,15 +479,21 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
           -- silhouette against the body). That silhouette is not tracked here;
           -- until then the body sees the freestream everywhere, a small
           -- over-estimate of body drag/lift when the wing is in front.
-          bodyLoadsAt rates deltaVelocity =
-            let velocity = addVec deltaVelocity (originVelocity rates)
-                drag = scaleVec (-0.5*airDensity*0.0004*magnitude velocity) velocity
-                flow = addVec velocity (crossVec rates fuselageAftArm)
-                sidePolar = if fixedFan then kestrelSidePolar else bodyLiftPolar
-                (sx,sy) = panelSurface sidePolar fuselageAftArea 0 (x flow) (y flow)
-                (tx,tz) = panelSurface bodyLiftPolar fuselageAftArea 0 (x flow) (z flow)
-                panelsForce = Vec3 (sx+tx) sy tz
-            in (addVec drag panelsForce,crossVec fuselageAftArm panelsForce)
+          isManta = wmName model == "aether-manta"
+          bodyLoadsAt rates deltaVelocity
+            | isManta =
+                let fields = mantaBodyLoads 0 (addVec deltaVelocity (originVelocity rates)) rates
+                in (foldr (addVec . tailFieldForce) zeroVec fields,
+                    foldr (addVec . tfMoment) zeroVec fields)
+            | otherwise =
+                let velocity = addVec deltaVelocity (originVelocity rates)
+                    drag = scaleVec (-0.5*airDensity*0.0004*magnitude velocity) velocity
+                    flow = addVec velocity (crossVec rates fuselageAftArm)
+                    sidePolar = if fixedFan then kestrelSidePolar else bodyLiftPolar
+                    (sx,sy) = panelSurface sidePolar fuselageAftArea 0 (x flow) (y flow)
+                    (tx,tz) = panelSurface bodyLiftPolar fuselageAftArea 0 (x flow) (z flow)
+                    panelsForce = Vec3 (sx+tx) sy tz
+                in (addVec drag panelsForce,crossVec fuselageAftArm panelsForce)
           -- Legacy non-Kestrel inverted-V approximation. Each panel sees
           -- its own local flow and produces force at its own arm; the resulting
           -- pitch/yaw coupling is geometric, not an added torque. The cant sets
@@ -521,9 +530,11 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
                 panelForce = addVec (Vec3 fx 0 0) (scaleVec fn normal)
             in (panelForce, crossVec arm panelForce)
           fanAt rates deltaVelocity = kestrelTailLoads tailIncidence (addVec deltaVelocity (originVelocity rates)) rates
-          panelsAt rates deltaVelocity = if fixedFan
-            then [(tailFieldForce f,tfMoment f) | f <- fanAt rates deltaVelocity]
-            else map (tailPanel rates deltaVelocity) [-1,1]
+          mantaFanAt rates deltaVelocity = mantaTailLoads 0 (addVec deltaVelocity (originVelocity rates)) rates
+          panelsAt rates deltaVelocity
+            | fixedFan  = [(tailFieldForce f,tfMoment f) | f <- fanAt rates deltaVelocity]
+            | isManta   = [(tailFieldForce f,tfMoment f) | f <- mantaFanAt rates deltaVelocity]
+            | otherwise = map (tailPanel rates deltaVelocity) [-1,1]
           -- Include the tail in the same implicit roll solve as the wings.
           -- Holding its damping at the old rate can reverse roll too far when
           -- the small fuselage inertia is exposed during a wing transition.
@@ -587,7 +598,9 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
             , fvResponsePhase = nextResponsePhase
             , fvFlapHz = mixFlapHz mix
             , fvTailIncidenceDeg = tailIncidence
-            , fvTailFields = if fixedFan then fanAt bodyRatesNext velocityDeltaNext else []
+            , fvTailFields = if fixedFan then fanAt bodyRatesNext velocityDeltaNext
+                             else if isManta then mantaFanAt bodyRatesNext velocityDeltaNext
+                             else []
             , fvExternalForce = externalForce
             , fvSolvedBodyRates = bodyRatesNext
             , fvDriveTorques = (torqueL,torqueR)
@@ -674,15 +687,15 @@ data TailField = TailField
 tailFieldForce :: TailField -> Vec3
 tailFieldForce f = addVec (tfLift f) (addVec (tfPressure f) (tfDrag f))
 
-kestrelTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
-kestrelTailLoads incidenceDeg velocity rates = map at tailSamples
+membraneLoads :: [(Double,Double)] -> Double -> [(Double,Double,Double)] -> Double -> Vec3 -> Vec3 -> [TailField]
+membraneLoads outlinePts rootX samples incidenceDeg velocity rates = map at samples
   where
     incidence = radians incidenceDeg
     ci = cos incidence; si = sin incidence
     normal = Vec3 (-si) 0 ci
-    area = sum [a | (a,_,_) <- tailSamples]
-    point px py = Vec3 (tailRootX+ci*(px-tailRootX)) py (si*(px-tailRootX))
-    outline = [point px py | (px,py)<-tailOutline]
+    area = sum [a | (a,_,_) <- samples]
+    point px py = Vec3 (rootX+ci*(px-rootX)) py (si*(px-rootX))
+    outline = [point px py | (px,py)<-outlinePts]
     dot (Vec3 a b c) (Vec3 d e f) = a*d+b*e+c*f
     at (patchArea,px,py) =
       let position = point px py
@@ -743,6 +756,20 @@ kestrelTailLoads incidenceDeg velocity rates = map at tailSamples
           moment = addVec (crossVec position (addVec pressure skin))
                           (crossVec liftPosition (addVec lift induced))
       in TailField position normal flow lift pressure drag moment
+
+-- Fixed Kestrel fan: same polygon, root and triangulation as the visible mesh.
+kestrelTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
+kestrelTailLoads incidenceDeg = membraneLoads tailOutline tailRootX tailSamples incidenceDeg
+
+-- AetherManta flat lifting body (SVG "fuselage membrane"). Incidence is 0: the
+-- body is the reference plane gliding at the bird's own angle of attack — the
+-- manta-ray glide, sized exactly like the disc (0.0407 m2, AR ~1.05).
+mantaBodyLoads :: Double -> Vec3 -> Vec3 -> [TailField]
+mantaBodyLoads incidenceDeg = membraneLoads mantaBodyOutline mantaNoseX mantaBodySamples incidenceDeg
+
+-- AetherManta tail membrane (SVG "tail membrane"), hinged flat at the tail base.
+mantaTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
+mantaTailLoads incidenceDeg = membraneLoads mantaTailOutline mantaTailRootX mantaTailSamples incidenceDeg
 
 -- | Round lifting-body polar.
 -- lift than a flat plate (its sides/top are curved, so the Kutta condition is

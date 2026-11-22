@@ -10,6 +10,7 @@ import unreal as u
 
 def build(imported, place, mesh, actor, material, ground, rock, expr, custom, out):
     hall=imported('GoldenHall');gate=imported('Paifang');bonsai=imported('Bonsai')
+    horus_falcon=imported('HorusFalcon');horus_statuette=imported('HorusStatuette')
     stone=material('MoonJadeStone',(.66,.74,.65),'/Game/Nature/T_CampusMossStone_Diffuse')
     paving=material('GardenLimestone',(.74,.72,.62),'/Game/Shiomori/Textures/T_ConcreteWorn_Diffuse')
     moss=material('GardenMoss',(.50,.62,.37),'/Game/Nature/T_CampusGrass_Diffuse')
@@ -17,6 +18,7 @@ def build(imported, place, mesh, actor, material, ground, rock, expr, custom, ou
     jade=material('CeladonGlaze',(.035,.34,.21),metal=.12)
     deep=material('CarvedNephrite',(.025,.16,.10),'/Game/Nature/T_CampusMossStone_Diffuse',metal=.08)
     lacquer=material('CinnabarLacquer',(.48,.20,.13),metal=.10)
+    basalt=material('HorusBasalt',(.11,.11,.13),'/Game/Nature/T_CampusMossStone_Diffuse',metal=.22)
     # Mineral veins and a waxy polish distinguish jade from gold or green paint.
     out(custom(jade,'''float v=Texture2DSample(T,TSampler,P.xy/90).r;
 float mineral=Texture2DSample(T,TSampler,P.yz/230).g;
@@ -127,6 +129,53 @@ return lerp(stone,c,base);''',{'P':expr(pav_mat,'LocalPosition')}),'BASE_COLOR')
         for j in range(6):
             a=rng.uniform(0,math.tau);x=cx+rx*.86*math.cos(a);y=cy+ry*.86*math.sin(a)
             place('Garden scholar rock %d %d'%(g,j),rock,x,y,ground(x,y)-30,rng.uniform(140,380),rng.uniform(0,360))
+
+    # Two Horus statuettes anchor the gardens beside the bonsai collection — a
+    # falcon wearing the double crown, and its standing companion. Both are cast
+    # from the same basalt so they read as a matched pair of garden statuary.
+    def statue(name,sm,x,y,h,yaw):
+        a=place(name,sm,x,y,ground(x,y)+6,h,yaw,tags=['YunshaGarden','YunshaStatue'])
+        for slot in range(a.static_mesh_component.get_num_materials()):
+            a.static_mesh_component.set_material(slot,basalt)
+        return a
+    statue('Horus falcon statuette',horus_falcon,2100,-55300,250,25)
+    statue('Horus statuette',horus_statuette,-3900,-49800,120,205)
+
+    # Fallen foliage litters the moss so the planted gardens read as inhabited,
+    # not swept sand. Flat two-sided leaves and thin twigs are instanced per
+    # material (no thousands of actors); each lies on the ground with a slight
+    # random tilt and scale.
+    def leaf(name,mat,length,width):
+        v=[];t=[];n=10;up=[];lo=[]
+        for j in range(n+1):
+            s=j/n;x=-length/2+length*s;w=width/2*math.sin(math.pi*s)
+            up.append((x,w,0.0));lo.append((x,-w,0.0))
+        for p in up:v.append(p)
+        for p in lo:v.append(p)
+        for j in range(n):
+            a=j;b=j+1;c=n+1+j;d=n+1+j+1;t.extend([(a,c,b),(b,c,d)])
+        return mesh(name,v,t,mat,False,recompute_normals=True)
+    litter_gold=leaf('LeafLitterOvate',material('LeafLitterGold',(.50,.38,.17)),20,9)
+    litter_brown=leaf('LeafLitterRound',material('LeafLitterBrown',(.36,.25,.13)),12,10)
+    litter_twig=leaf('TwigLitter',material('TwigLitter',(.20,.16,.12)),24,2.5)
+    frng=random.Random(241025)
+    specs=[(litter_gold,210,.6,1.5,5.5,12),(litter_brown,150,.5,1.4,5.5,12),(litter_twig,55,.7,1.6,5.0,10)]
+    batches=[]
+    for sm,*_ in specs:
+        b=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
+        b.set_actor_label('Yunsha garden leaf litter');b.tags=['Yunsha','YunshaGarden']
+        b.instances.set_static_mesh(sm);b.instances.set_collision_profile_name('NoCollision')
+        batches.append(b)
+    for cx,cy,rx,ry in gardens:
+        for bi,(sm,count,smin,smax,off,tilt) in enumerate(specs):
+            for _ in range(count):
+                ang=frng.uniform(0,math.tau);rr=math.sqrt(frng.uniform(0,1))*.9
+                x=cx+rx*rr*math.cos(ang);y=cy+ry*rr*math.sin(ang)
+                s=frng.uniform(smin,smax)
+                tr=u.Transform(location=u.Vector(x,y,ground(x,y)+off),
+                    rotation=u.Rotator(roll=frng.uniform(-tilt,tilt),pitch=frng.uniform(-tilt,tilt),yaw=frng.uniform(0,360)),
+                    scale=u.Vector(s,s,s))
+                batches[bi].instances.add_instance(tr,False)
 
     # Continuous bank walk traces the enlarged crescent, with intimate branches
     # into the gardens and a spacious approach from the desert.

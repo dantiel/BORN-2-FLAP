@@ -21,6 +21,7 @@ module Born2Flap.Math.Model
   , prototypeModel
   , turtleModel
   , kestrelLightModel
+  , aetherMantaModel
   , withWingCamberBias
   , mkWingModel
   ) where
@@ -101,7 +102,10 @@ kestrelModel = mkWingModel "kestrel" kestrelMembraneWing flightSpars 0.050
     -- Bend 5.4 -> 4.8 is the stiffness scale only — the rods and geometry are
     -- unchanged. Bend is intentionally stiffened 10% (4.8 -> 5.28) so the wing
     -- flexes LESS, while twist gets MORE elastic washout.
-    flightSpars = kestrelSpars { siBendScale = 5.28, siTwistScale = 5.44 }
+    -- Keep the main spar's arc restrained while letting the membrane rotate
+    -- around it: +25% bending stiffness, -20% torsional stiffness. These are
+    -- independent material gains; forces and inertia receive no extra boost.
+    flightSpars = kestrelSpars { siBendScale = 6.60, siTwistScale = 4.352 }
 
 -- Matches the current native KestrelMeshScale and KestrelScale. Shoulder
 -- placement is (3, +/-1, 2) cm; it is not scaled by the renderer.
@@ -201,6 +205,104 @@ turtleModel = mkWingModel "turtle" defaultBirdWing kestrelSpars 0.050
 -- bird's natural cadence.
 kestrelLightModel :: WingModel
 kestrelLightModel = mkWingModel "kestrel-light" kestrelMembraneWing kestrelLightSpars 0.025
+
+-- | AetherManta — the user's own production ornithopter (29 g, Blue Arrow AF
+-- D43S-6.0-MG micro servo). The flap-hinge axis is mounted at a 13° horizontal
+-- angle ('wsMountAngleDeg'), so each stroke sweeps the fin fore/aft in the
+-- horizontal plane instead of pure vertical dihedral — the manta's signature
+-- thrust signature. The fin is its OWN broad low-aspect-ratio membrane outline
+-- (extracted from Tools/_aether-manta.svg "wing membrane"), not a scaled
+-- kestrel. Its spars are the EXACT ones drawn in the SVG (same layer names,
+-- same stroke-width = rod diameter, same lengths), scaled only by the fin span.
+-- The wing membrane is Orcon closed-cell foam, 0.2 mm (see foam constants).
+aetherMantaMountAngleDeg :: Double
+aetherMantaMountAngleDeg = 13.0
+
+-- | AetherManta fin half-span [m]. The SVG fin spans 371.73 units root→tip; its
+-- mean chord is ~1.33× the kestrel outline's, so the span is set to 0.477 m to
+-- keep the single-wing area (and thus the D43S micro servo's force budget)
+-- equal to the kestrel's proven reference. This same scale makes the SVG's
+-- 239-unit outer mainspar land at 307 mm — nearly the kestrel's own 310 mm rod —
+-- confirming the fin is kestrel-sized despite its broad, stubby planform.
+mantaGeometryScale :: Double
+mantaGeometryScale = 0.477
+
+-- | SVG-units → metres for the fin: span (371.73 u) maps to 0.477 m. Every spar
+-- length and lever below is its drawn SVG length times this factor.
+mantaUnitM :: Double
+mantaUnitM = mantaGeometryScale / 371.73
+
+-- | AetherManta spar inventory — the EXACT spars of the SVG "right side" layer.
+-- Rod diameters are the SVG stroke-widths verbatim (inner main Ø2.0, outer main
+-- Ø1.2, diagonal Ø0.8, wing base Ø0.7). The "frame spar" (Ø1.2, the root-chord
+-- rib) and "beak" (Ø1.0) are fuselage structure, not spanwise wing spars, so
+-- they live with the body, not this list. Orcon foam (vs the kestrel's film):
+-- a stiffer, more damped membrane — double the baseline torsional stiffness
+-- (holds surface tension) and 2.5× the modal damping ratio (less flutter).
+mantaSpars :: SparInventory
+mantaSpars = kestrelSpars
+  { siMembraneGJ   = 2.0e-2  -- foam holds surface tension ~2× the film baseline
+  , siDampingRatio = 0.05    -- closed-cell foam: damped recoil, flutter-resistant
+  , siSpars        = mantaSparList
+  }
+
+mantaSparList :: [Spar]
+mantaSparList =
+  [ Spar "inner mainspar" SparMain  2.0e-3 (164.11*mantaUnitM) 0.0 0.0 0.4267
+  , Spar "outer mainspar" SparMain  1.2e-3 (239.12*mantaUnitM) 0.0 0.3903 1.0
+  , Spar "diagonal spar"  SparBrace 0.8e-3 (119.96*mantaUnitM) (92.35*mantaUnitM) 0.0 0.1956
+  , Spar "wing base spar" SparBrace 0.7e-3 (128.53*mantaUnitM) (118.93*mantaUnitM) 0.0 0.1253
+  ]
+
+-- | Orcon closed-cell foam (0.2 mm) membrane — material correction vs the
+-- kestrel's thin film. Foam is stiffer in-plane, so it billows LESS under load
+-- (lower membrane compliance = fewer, shallower cups), but it damps the cup
+-- more slowly (longer relaxation) and resists flutter: a touch "tougher",
+-- holds surface tension better, oscillates more damped. These are provisional
+-- material calibrations (no measured constants yet), chosen from the physical
+-- reasoning above rather than hand-tuned.
+orconMembraneKScale :: Double
+orconMembraneKScale = 0.67
+
+orconMembraneTauScale :: Double
+orconMembraneTauScale = 2.0
+
+-- | AetherManta pectoral fin — its OWN broad low-aspect-ratio membrane outline,
+-- extracted from Tools/_aether-manta.svg "wing membrane" (path7), re-expressed
+-- in the same (span, chord) convention as 'kestrelMembraneWing' (span=100
+-- units, LE forward/positive, TE aft/negative). The chord peaks just outboard
+-- of the root (≈50 units) and stays broad to ~60% span before rounding to the
+-- tip — the manta's stubby fin, not the kestrel's steady taper.
+mantaMembraneWing :: WingShape
+mantaMembraneWing = defaultBirdWing
+  { wsSpanM = mantaGeometryScale
+  , wsShoulderM = 0.08   -- fins hinge at the disc's ±8 cm shoulder (RavenCrow Design 6)
+  , wsRootHeightM = 0.0
+  , wsStations = zipWith at [0..] outline }
+  where
+    outline = [(22.5874,-24.6188),(22.2105,-27.1451),(21.7725,-28.1795),
+      (21.2628,-27.8160),(20.6462,-26.6460),(19.8150,-25.2173),
+      (18.1623,-23.6445),(15.9048,-21.7336),(13.3220,-19.4062),
+      (10.4905,-16.5432),(7.4170,-12.9315),(4.0364,-8.1012),(-0.0000,0.0000)]
+    at i (le,te) =
+      let f = fromIntegral (i::Int)/12
+          profile = shapeSection defaultBirdWing f
+          attachment = min 1 (f/0.16)
+          freedom = attachment*attachment*(3-2*attachment)
+          scaleCm = mantaGeometryScale/100
+      in ShapeStation f (-(0.02+le*scaleCm)) ((le-te)*scaleCm)
+           (-3.0*f) 0   -- mild ~3° tip washout (broad fin needs less than a swept wing)
+           -- Orcon foam membrane: stiffer (less billow) and more damped than the
+           -- kestrel film. Reflex stays 0 (parabolic mean line, no trimmed TE).
+           (profile { spReflex=0, spRestCamber=freedom*spRestCamber profile,
+                      spMembraneK=freedom*spMembraneK profile*orconMembraneKScale,
+                      spMembraneTau=spMembraneTau profile*orconMembraneTauScale })
+           (shapeStructure defaultBirdWing f)
+
+aetherMantaModel :: WingModel
+aetherMantaModel = mkWingModel "aether-manta"
+  (mantaMembraneWing { wsMountAngleDeg = aetherMantaMountAngleDeg })
+  mantaSpars 0.029
 
 -- | Rod-diameter scale that halves stiffness: EI, GJ ∝ d⁴ ⇒ half stiffness at
 -- Ø × 0.5^(1/4).

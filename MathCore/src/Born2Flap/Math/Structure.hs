@@ -136,6 +136,7 @@ data SparInventory = SparInventory
   , siTwistScale    :: !Double  -- ^ torsional calibration
   , siMembraneGJ    :: !Double  -- ^ tensioned-membrane baseline torsional stiffness [N·m²]
   , siBraceScale    :: !Double  -- ^ braced arm-wing torsional calibration
+  , siDampingRatio  :: !Double  -- ^ modal damping ratio of the bend/twist modes (carbon film ~0.02, foam ~0.05)
   , siSpars         :: ![Spar]  -- ^ the spars (main + braces), any number
   } deriving stock (Eq, Show)
 
@@ -169,6 +170,7 @@ kestrelSpars = SparInventory
     , siTwistScale    = 5.0
     , siMembraneGJ    = 1.0e-2
     , siBraceScale    = 0.4
+    , siDampingRatio  = 0.02
   , siSpars         = kestrelSparList
   }
 
@@ -289,10 +291,11 @@ handStructure inv = StructureProfile
   }
 
 -- | Modal damping ratio for the wing's bending/torsion elastic coordinates.
--- 0.08 = glassfibre-like (absorbing, damped recoil); 0.02 = carbon-like
--- (fast, energetic snap-back with more overshoot and ring).
-structuralDampingRatio :: Double
-structuralDampingRatio = 0.02
+-- Now carried per-inventory as 'siDampingRatio': 0.08 = glassfibre-like
+-- (absorbing, damped recoil); 0.02 = carbon-film-like (fast, energetic
+-- snap-back with more overshoot and ring); 0.05 = closed-cell foam (Orcon,
+-- damped, flutter-resistant). A material difference, so it lives with the
+-- spars rather than as a global constant.
 
 -- | Rate-independent wing elasticity: mode shapes, generalized masses,
 -- stiffnesses and damping for one wing at a fixed strip count. Precomputed
@@ -346,8 +349,8 @@ mkWingElasticTable inv refMass rho chords spanM n =
       pitchInertias = zipWith3 (\m a c -> m * c * c / 3 + a * c * c / 4 + rho * pi * c ** 4 * dr / 128)
         masses airMasses chords
       twistMass = dotList pitchInertias (map (\x -> x * x) twistShape)
-      cb = 2 * structuralDampingRatio * sqrt (bendMass * bendK)
-      ct = 2 * structuralDampingRatio * sqrt (twistMass * twistK)
+      cb = 2 * siDampingRatio inv * sqrt (bendMass * bendK)
+      ct = 2 * siDampingRatio inv * sqrt (twistMass * twistK)
   in WingElasticTable dr bendShape slopeShape twistShape weights bendK twistK
        bendMass twistMass crossMass cb ct
 

@@ -94,7 +94,7 @@ void ABorn2FlapSpirit::SetupSpirit(const FB2FSpiritRecording &InRecording, bool 
     bChampion = bIsChampion;
     bReady = Recording.IsValid();
     SpiritTime = 0;
-    BirdModel = FMath::Clamp(Recording.BirdModel, 0, 5);
+    BirdModel = FMath::Clamp(Recording.BirdModel, 0, 6);
 
     // Rebuild the same airframe the player flew, so the ghost matches the
     // original model instead of always appearing as the raven-crow.
@@ -104,6 +104,9 @@ void ABorn2FlapSpirit::SetupSpirit(const FB2FSpiritRecording &InRecording, bool 
         {
         case 5:
             RavenRoot = Born2FlapRaven::Build(this, GetRootComponent(), LeftShoulder, RightShoulder, TailPivot, 5);
+            break;
+        case 6:
+            RavenRoot = Born2FlapRaven::Build(this, GetRootComponent(), LeftShoulder, RightShoulder, TailPivot, 6);
             break;
         case 3:
             RavenRoot = Born2FlapRaven::Build(this, GetRootComponent(), LeftShoulder, RightShoulder, TailPivot, 3);
