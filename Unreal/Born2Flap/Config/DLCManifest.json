@@ -1,37 +1,37 @@
 {
-    "version":  1,
-    "worlds":  [
-                   {
-                       "name":  "Murex",
-                       "chunk_id":  1,
-                       "world_version":  "1.0.0",
-                       "download_url":  "https://github.com/OWNER/born2flap-worlds/releases/download/murex-v1.0.0/Murex.b2f-world",
-                       "size_bytes":  0,
-                       "sha1":  ""
-                   },
-                   {
-                       "name":  "NeonAbyss",
-                       "chunk_id":  2,
-                       "world_version":  "1.0.0",
-                       "download_url":  "https://github.com/OWNER/born2flap-worlds/releases/download/neonabyss-v1.0.0/NeonAbyss.b2f-world",
-                       "size_bytes":  0,
-                       "sha1":  ""
-                   },
-                   {
-                       "name":  "Ravenstonefield",
-                       "chunk_id":  3,
-                       "world_version":  "1.0.0",
-                       "download_url":  "https://github.com/OWNER/born2flap-worlds/releases/download/ravenstonefield-v1.0.0/Ravenstonefield.b2f-world",
-                       "size_bytes":  0,
-                       "sha1":  ""
-                   },
-                   {
-                       "name":  "Yunsha",
-                       "chunk_id":  4,
-                       "world_version":  "1.0.0",
-                       "download_url":  "https://github.com/OWNER/born2flap-worlds/releases/download/yunsha-v1.0.0/Yunsha.b2f-world",
-                       "size_bytes":  0,
-                       "sha1":  ""
-                   }
-               ]
+    "version": 1,
+    "worlds": [
+        {
+            "name": "Murex",
+            "chunk_id": 1,
+            "world_version": "1.0.0",
+            "download_url": "https://github.com/dantiel/BORN-2-FLAP/releases/download/dlc/Murex.b2f-world",
+            "size_bytes": 45751893,
+            "sha1": "f5b6c686910a2ae0436eaabc2f916ceb66238f28"
+        },
+        {
+            "name": "NeonAbyss",
+            "chunk_id": 2,
+            "world_version": "1.0.0",
+            "download_url": "https://github.com/dantiel/BORN-2-FLAP/releases/download/dlc/NeonAbyss.b2f-world",
+            "size_bytes": 62211,
+            "sha1": "f11237ae74dab712dc6f3dd87c1b4e00f84d0dac"
+        },
+        {
+            "name": "Ravenstonefield",
+            "chunk_id": 3,
+            "world_version": "1.0.0",
+            "download_url": "https://github.com/dantiel/BORN-2-FLAP/releases/download/dlc/Ravenstonefield.b2f-world",
+            "size_bytes": 218896782,
+            "sha1": "7d70f3b032b71a422d955110430827f86bd54a9c"
+        },
+        {
+            "name": "Yunsha",
+            "chunk_id": 4,
+            "world_version": "1.0.0",
+            "download_url": "https://github.com/dantiel/BORN-2-FLAP/releases/download/dlc/Yunsha.b2f-world",
+            "size_bytes": 659141119,
+            "sha1": "c386aad1f49f1dbd34a9526a548a9df0f658abcd"
+        }
+    ]
 }
