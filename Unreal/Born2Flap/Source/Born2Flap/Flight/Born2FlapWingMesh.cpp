@@ -16,7 +16,7 @@ const FVector2D MembraneLE[13] = {
     FVector2D(100.0000, -6.1205),
 };
 const FVector2D MembraneTE[13] = {
-    FVector2D(0.0000, -38.3238), FVector2D(8.3333, -35.2478), FVector2D(16.6667, -34.5084),
+    FVector2D(0.0000, -32.0000), FVector2D(8.3333, -35.2478), FVector2D(16.6667, -34.5084),
     FVector2D(25.0000, -33.7690), FVector2D(33.3333, -33.0296), FVector2D(41.6667, -32.2902),
     FVector2D(50.0000, -30.8563), FVector2D(58.3333, -29.4212), FVector2D(66.6667, -27.9861),
     FVector2D(75.0000, -25.0872), FVector2D(83.3333, -20.0466), FVector2D(91.6667, -14.3027),

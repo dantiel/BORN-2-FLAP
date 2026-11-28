@@ -105,7 +105,9 @@ kestrelModel = mkWingModel "kestrel" kestrelMembraneWing flightSpars 0.050
     -- Keep the main spar's arc restrained while letting the membrane rotate
     -- around it: +25% bending stiffness, -20% torsional stiffness. These are
     -- independent material gains; forces and inertia receive no extra boost.
-    flightSpars = kestrelSpars { siBendScale = 6.60, siTwistScale = 4.352 }
+    -- User: ~170% wing twist (1.7× elastic washout) — siTwistScale 4.352 -> 2.56.
+    -- Carbon spars unchanged; this is a pure physics twist gain only.
+    flightSpars = kestrelSpars { siBendScale = 6.60, siTwistScale = 2.56 }
 
 -- Matches the current native KestrelMeshScale and KestrelScale. Shoulder
 -- placement is (3, +/-1, 2) cm; it is not scaled by the renderer.
@@ -120,7 +122,7 @@ kestrelMembraneWing = defaultBirdWing
   { wsSpanM=kestrelGeometryScale, wsShoulderM=0.01, wsRootHeightM=0.02,
     wsStations=zipWith at [0..] outline }
   where
-    outline = [(8.9537,-38.3238),(1.8829,-35.2478),(0.4742,-34.5084),
+    outline = [(8.9537,-32.0000),(1.8829,-35.2478),(0.4742,-34.5084),
       (0.2523,-33.7690),(0.0303,-33.0296),(-0.1917,-32.2902),
       (-0.8824,-30.8563),(-1.7554,-29.4212),(-2.6284,-27.9861),
       (-3.5014,-25.0872),(-4.3744,-20.0466),(-5.2475,-14.3027),
@@ -131,12 +133,13 @@ kestrelMembraneWing = defaultBirdWing
           attachment=min 1 (f/0.16)
           freedom=attachment*attachment*(3-2*attachment)
           scaleCm=kestrelGeometryScale/100
+          reflexBlend=max 0 (1-f/0.40)   -- base reflex, fading over the arm wing
       in ShapeStation f (-(0.03+le*scaleCm)) ((le-te)*scaleCm)
            ((shapeTwistRad defaultBirdWing f-shapeTwistRad defaultBirdWing 0)*180/pi) 0
-           -- The membrane mesh has a parabolic mean line, without a reflexed
-           -- trailing edge. Do not remove its pitching moment with a reflex
-           -- coefficient inherited from the feathered bird profile.
-           (profile {spReflex=0,spRestCamber=freedom*spRestCamber profile,
+           -- Owner: a few degrees of trailing-edge-up reflex concentrated at the
+           -- base (arm wing) trims the inboard nose-down moment; it fades to zero
+           -- by ~40% span so the outboard hand wing keeps its free washout.
+           (profile {spReflex=0.30*reflexBlend,spRestCamber=freedom*spRestCamber profile,
                      spMembraneK=freedom*spMembraneK profile,
                      spCamberCap=freedom*spCamberCap profile})
            (shapeStructure defaultBirdWing f)
@@ -246,7 +249,7 @@ mantaSpars = kestrelSpars
                              -- flap-hinge mount mean the outboard membrane bends
                              -- several cm under flap loads (owner flies it on
                              -- Blue Arrow D43S micro servos, it flexes a lot)
-  , siTwistScale   = 2.0     -- no mid-chord brace: twist SOFTER than the kestrel.
+  , siTwistScale   = 0.8     -- owner: MUCH more twist (fin read as bending "parallel")
                              -- The diagonal + wing-base braces stop at 20%/12.5%
                              -- span, so the mid/outboard fin carries only
                              -- membrane GJ + main-spar torsion and washes out
