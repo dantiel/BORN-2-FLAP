@@ -331,7 +331,6 @@ void UBorn2FlapWingMesh::InitializeWingArticulated(int32 Side, bool bOuter)
 }
 
 void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad)
-=======
 {
     if(Shape) { bReceivedShape=true; for(uint32 I=0;I<B2F_WING_STATIONS;++I) PeakBend=FMath::Max(PeakBend,FMath::Abs(Shape[I].bend_m)); }
     Vertices.SetNum(RestVertices.Num()); Normals.Init(FVector::ZeroVector,Vertices.Num()); Tangents.SetNum(Vertices.Num());

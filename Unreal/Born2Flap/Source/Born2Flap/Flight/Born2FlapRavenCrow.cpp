@@ -733,7 +733,6 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
     BirdModel = FMath::Clamp(Index, 0, 7);
-=======
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
