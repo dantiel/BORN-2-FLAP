@@ -5,6 +5,7 @@
   "battery.note": "Der Akku speist den Servo direkt — liegt die Spannung über der Servo-Nennspannung, wird der Aktuator übersteuert.",
   "battery.warn_custom": "⚠ ÜBERSPANNUNG  ·  %.1f-V-Akku übersteuert den Servo — alle gelisteten Servos sind für höchstens 8,4 V ausgelegt.",
   "battery.warn_preset": "⚠ ÜBERSPANNUNG  ·  %.1f-V-Akku übersteuert %s (max. %.1f V) — der Aktuator läuft schneller und heißer als spezifiziert.",
+  "bird.articulated_kestrel": "GELENK-TURMFALKE  /  Gelenkflügel",
   "bird.kestrel": "TURMFALKE  /  Falke",
   "bird.kestrel_light": "Kestrel Light",
   "bird.manta": "AETHER MANTA  /  Breitflossen-Gleiter",

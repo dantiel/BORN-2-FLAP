@@ -94,7 +94,7 @@ void ABorn2FlapSpirit::SetupSpirit(const FB2FSpiritRecording &InRecording, bool 
     bChampion = bIsChampion;
     bReady = Recording.IsValid();
     SpiritTime = 0;
-    BirdModel = FMath::Clamp(Recording.BirdModel, 0, 6);
+    BirdModel = FMath::Clamp(Recording.BirdModel, 0, 7);
 
     // Rebuild the same airframe the player flew, so the ghost matches the
     // original model instead of always appearing as the raven-crow.
@@ -113,6 +113,11 @@ void ABorn2FlapSpirit::SetupSpirit(const FB2FSpiritRecording &InRecording, bool 
             break;
         case 4:
         case 2:
+            RavenRoot = Born2FlapRaven::Build(this, GetRootComponent(), LeftShoulder, RightShoulder, TailPivot, 2);
+            break;
+        case 7:
+            // The articulated kestrel replays as the common kestrel ghost (the
+            // wrist spring is a live-visual detail not carried by the replay).
             RavenRoot = Born2FlapRaven::Build(this, GetRootComponent(), LeftShoulder, RightShoulder, TailPivot, 2);
             break;
         case 1:

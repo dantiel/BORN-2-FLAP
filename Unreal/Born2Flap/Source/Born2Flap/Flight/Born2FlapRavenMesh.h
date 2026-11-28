@@ -34,5 +34,7 @@ namespace Born2FlapRaven
                            TObjectPtr<USceneComponent>& OutTailPivot, int32 Design=0,
                            TArray<TObjectPtr<USceneComponent>>* OutTailSegments=nullptr,
                            UProceduralMeshComponent** OutMantaTailMesh=nullptr,
-                           FMantaTailMeshData* OutMantaTailData=nullptr);
+                           FMantaTailMeshData* OutMantaTailData=nullptr,
+                           TObjectPtr<USceneComponent>* OutLeftWrist=nullptr,
+                           TObjectPtr<USceneComponent>* OutRightWrist=nullptr);
 }

@@ -235,6 +235,8 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
         T.servo_stall_torque_nm = 0.5;
         T.body_mass_kg = 0.029;
         break;
+    case 7:  // ARTICULATED COMMON KESTREL — kestrel physics, articulated wings.
+        break;
     default:
         break;
     }

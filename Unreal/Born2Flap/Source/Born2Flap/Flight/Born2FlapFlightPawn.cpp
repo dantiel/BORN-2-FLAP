@@ -563,7 +563,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         int32 TestBirdModel = BirdModel;
         if (FParse::Value(FCommandLine::Get(), TEXT("B2FTestBirdModel="), TestBirdModel))
-            BirdModel = FMath::Clamp(TestBirdModel, 0, 6);
+            BirdModel = FMath::Clamp(TestBirdModel, 0, 7);
     }
     SelectBirdModel(BirdModel);   // applies the loaded mass + CG for this model
     // Sparse wind motes: a few tiny specks advected by the atmospheric field so
@@ -976,6 +976,68 @@ void ABorn2FlapFlightPawn::UpdateWaterRipples(float DeltaSeconds)
         WaterRipples->MarkRenderStateDirty();
     }
     UpdateWaterDroplets(DeltaSeconds);
+}
+
+void ABorn2FlapFlightPawn::UpdateArticulatedWings(float Dt)
+{
+    // Only the articulated common kestrel (model 7) carries the wrist hinge.
+    if (BirdModel != 7 || !ArticulatedKestrelLeftWrist || !ArticulatedKestrelRightWrist)
+        return;
+    (void)Dt;
+
+    // Spring rest articulation follows the flap (servo) position: fully stretched
+    // (0°) at the top of the stroke, fully articulated downward (θ_max) at the
+    // bottom. The spring is a passive linkage — no extra motor — so its preload is
+    // purely a function of the up/down position.
+    const auto DownFraction = [](float Flap) -> float
+    {
+        return FMath::Clamp(-Flap / ArticulatedFlapAmplitudeDeg, 0.f, 1.f);
+    };
+    const float RestL = ArticulatedWristMaxArticulationDeg * DownFraction(LeftFlap);
+    const float RestR = ArticulatedWristMaxArticulationDeg * DownFraction(RightFlap);
+
+    // Aerodynamic torque on the OUTER hand wing about the wrist (the X hinge
+    // axis). On the downstroke the wing is pressed UP, so this torque lifts the
+    // hand wing toward straight — opposing the downward articulation — and the
+    // spring must therefore overcome it to articulate the wing down. On the
+    // upstroke the relative flow presses the hand wing DOWN, but the rest angle is
+    // already 0 there, so the wing stays straight. The wedge clamps θ ∈ [0, θ_max],
+    // so the hand wing can never hyperextend past 180° at the wrist.
+    double ForceL[B2F_WING_STATIONS], ForceR[B2F_WING_STATIONS];
+    B2F_WingSection ShapeL[B2F_WING_STATIONS], ShapeR[B2F_WING_STATIONS];
+    double AeroTorqueUpL = 0.0, AeroTorqueUpR = 0.0;   // [N·m], + = tip-up (opposes droop)
+    const float FlapDir = FMath::Sign(LeftFlap - PrevLeftFlap);  // + rising, - falling
+    if (MathBridge && MathBridge->ReadWingShape(ShapeL, ShapeR) && MathBridge->ReadWingForces(ForceL, ForceR))
+    {
+        constexpr double WristFrac = 0.55;   // wrist at 55% span (matches the hinge placement)
+        constexpr double HalfSpanM = 0.55;   // kestrel half-span
+        auto Torque = [&](const B2F_WingSection* S, const double* F) -> double
+        {
+            double T = 0.0;
+            for (uint32 I = 0; I < B2F_WING_STATIONS; ++I)
+                if (S[I].span_fraction > WristFrac)
+                    T += (S[I].span_fraction - WristFrac) * HalfSpanM * FMath::Abs(F[I]);
+            return T;
+        };
+        // Downstroke (FlapDir<0): air presses the wing UP → tip-up torque (+).
+        // Upstroke (FlapDir>0): air presses the wing DOWN → tip-down torque (-).
+        AeroTorqueUpL = -double(FlapDir) * Torque(ShapeL, ForceL);
+        AeroTorqueUpR = -double(FlapDir) * Torque(ShapeR, ForceR);
+    }
+
+    // Equilibrium articulation: spring preload minus the aero torque (as a droop
+    // reduction), clamped by the wedge to [0, θ_max].
+    const float AeroDegL = float(FMath::RadiansToDegrees(AeroTorqueUpL / ArticulatedWristSpringK));
+    const float AeroDegR = float(FMath::RadiansToDegrees(AeroTorqueUpR / ArticulatedWristSpringK));
+    LeftWristArticulationDeg  = FMath::Clamp(RestL - AeroDegL, 0.f, ArticulatedWristMaxArticulationDeg);
+    RightWristArticulationDeg = FMath::Clamp(RestR - AeroDegR, 0.f, ArticulatedWristMaxArticulationDeg);
+
+    // Apply. The hinge axis is parallel to the centreline (roll about the forward
+    // X axis); ArticulatedWristAxisYawDeg (0 here) is the reserved deviation for
+    // future birds. Left droop = negative roll, right = positive roll (mirrors the
+    // flap sign convention).
+    ArticulatedKestrelLeftWrist->SetRelativeRotation(FRotator(0, ArticulatedWristAxisYawDeg, -LeftWristArticulationDeg));
+    ArticulatedKestrelRightWrist->SetRelativeRotation(FRotator(0, ArticulatedWristAxisYawDeg, +RightWristArticulationDeg));
 }
 
 void ABorn2FlapFlightPawn::UpdateMantaTailBend(double Q)
@@ -2947,12 +3009,15 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             RightShoulder->SetRelativeRotation(FRotator(MountPitch, 0, -FlapR));
             if(MembraneLeftShoulder) MembraneLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
             if(MembraneRightShoulder) MembraneRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
+            if(ArticulatedKestrelLeftShoulder) ArticulatedKestrelLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+            if(ArticulatedKestrelRightShoulder) ArticulatedKestrelRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
             if(PterosaurLeftShoulder) PterosaurLeftShoulder->SetRelativeRotation(LeftShoulder->GetRelativeRotation());
             if(PterosaurRightShoulder) PterosaurRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
             if(TurtleLeftShoulder) TurtleLeftShoulder->SetRelativeRotation(LeftShoulder->GetRelativeRotation());
             if(TurtleRightShoulder) TurtleRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
             if(MantaLeftShoulder) MantaLeftShoulder->SetRelativeRotation(FRotator(0, -MantaMountSweepDeg, FlapL));
             if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0, +MantaMountSweepDeg, -FlapR));
+            UpdateArticulatedWings(Dt);
         }
         return;
     }
@@ -3645,6 +3710,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // incidence in the wrong order relative to flap/bending.
     if(MembraneLeftShoulder) MembraneLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
     if(MembraneRightShoulder) MembraneRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
+    // Articulated kestrel: same membrane-wing flap convention (mount incidence
+    // is baked into ApplyShape, not the shoulder).
+    if(ArticulatedKestrelLeftShoulder) ArticulatedKestrelLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+    if(ArticulatedKestrelRightShoulder) ArticulatedKestrelRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
     if(PterosaurLeftShoulder) PterosaurLeftShoulder->SetRelativeRotation(LeftShoulder->GetRelativeRotation());
     if(PterosaurRightShoulder) PterosaurRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
     if(TurtleLeftShoulder) TurtleLeftShoulder->SetRelativeRotation(LeftShoulder->GetRelativeRotation());
@@ -3691,13 +3760,22 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     B2F_WingSection LeftShape[B2F_WING_STATIONS], RightShape[B2F_WING_STATIONS];
     if(MathBridge && MathBridge->ReadWingShape(LeftShape,RightShape))
     {
-        for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get(),MantaLeftShoulder.Get(),MantaRightShoulder.Get()})
+        for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get(),MantaLeftShoulder.Get(),MantaRightShoulder.Get(),ArticulatedKestrelLeftShoulder.Get(),ArticulatedKestrelRightShoulder.Get()})
             if(Shoulder)
                 for(USceneComponent* Child : Shoulder->GetAttachChildren())
                     if(auto* Wing=Cast<UBorn2FlapWingMesh>(Child))
-                        Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder || Shoulder==MantaLeftShoulder) ? LeftShape : RightShape,
-                            (Wing->GetWingDesign()==2 || Wing->GetWingDesign()==6) ? FMath::DegreesToRadians(double(MountPitch)) : 0.);
+                        Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder || Shoulder==MantaLeftShoulder || Shoulder==ArticulatedKestrelLeftShoulder) ? LeftShape : RightShape,
+                            (Wing->GetWingDesign()==2 || Wing->GetWingDesign()==6 || Wing->GetWingDesign()==7) ? FMath::DegreesToRadians(double(MountPitch)) : 0.);
+        // Articulated kestrel OUTER hand wings hang from the wrist hinges (not the
+        // shoulders), each carrying its own spanwise twist.
+        for(USceneComponent* Wrist : {ArticulatedKestrelLeftWrist.Get(), ArticulatedKestrelRightWrist.Get()})
+            if(Wrist)
+                for(USceneComponent* Child : Wrist->GetAttachChildren())
+                    if(auto* Wing=Cast<UBorn2FlapWingMesh>(Child))
+                        Wing->ApplyShape((Wrist==ArticulatedKestrelLeftWrist.Get()) ? LeftShape : RightShape,
+                            FMath::DegreesToRadians(double(MountPitch)));
     }
+    UpdateArticulatedWings(Dt);
     SweepWingColliders(Dt);
     UpdateAeroAudio(Dt);
     UpdateWindMotes(Dt);

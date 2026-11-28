@@ -11,6 +11,11 @@ class BORN2FLAP_API UBorn2FlapWingMesh : public UProceduralMeshComponent
     GENERATED_BODY()
 public:
     void InitializeWing(int32 Side, int32 Design);
+    // Articulated common kestrel (Design 7): build one span band of the kestrel
+    // membrane — the INNER arm wing (bOuter=false, root -> wrist) or the OUTER
+    // hand wing (bOuter=true, wrist -> tip). Each band carries its own spanwise
+    // twist; the outer band is a free hinge (no root clamp).
+    void InitializeWingArticulated(int32 Side, bool bOuter);
     void ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad = 0);
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetPaintTexture(UTexture2D* Texture);
@@ -24,6 +29,11 @@ public:
 private:
     int32 WingSide = 1;
     int32 WingDesign = 0;
+    // Articulated-wing segmentation (Design 7 only). WingSpanOrigin is the
+    // absolute authored membrane span (0..100) where this band's root sits;
+    // WingSpanLength is the band's span extent. One-piece wings keep 0 / 100.
+    double WingSpanOrigin = 0.0;
+    double WingSpanLength = 100.0;
     bool bReceivedShape = false;
     double PeakBend = 0;
     TArray<FVector> Vertices, Normals, RestVertices;

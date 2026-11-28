@@ -87,7 +87,9 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float GetTuning(ETuningField Field) const;
     void SetTuning(ETuningField Field, float Value);
     int32 DefaultBirdModel() const;
-    int32 PhysicsBirdModel() const { return BirdModel==5 ? 2 : BirdModel; }
+    // The articulated kestrel (7) flies the common kestrel (2) aerodynamics: the
+    // wrist spring is a passive visual/kinematic joint on top of the same model.
+    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7) ? 2 : BirdModel; }
     bool IsPterosaur() const { return BirdModel==5; }
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetWingPaint(UTexture2D* Texture);
@@ -209,6 +211,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         {
         case 2:  return 58.3f;   // common kestrel: nose +15.7 -> tail -42.6 (0.55 scale)
         case 4:  return 58.3f;   // kestrel light: same silhouette as the common kestrel
+        case 7:  return 58.3f;   // articulated common kestrel: same silhouette as the common kestrel
         case 1:  return 144.f;   // prototype: beak +59 -> tail plate -85
         case 5:  return 150.f;  // pterosaur: extended crest and counterweighted bill
         case 3:  return 90.f;    // neon turtle: nose +43 -> hind-fin tip -46
@@ -273,6 +276,15 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> MantaLeftShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> MantaRightShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> MantaTailPivot;
+    // Articulated common kestrel (model 7): a kestrel silhouette whose wing is
+    // split at the wrist into an inner arm wing + outer hand wing, hinged on a
+    // spring-loaded joint. The wrist hinges are children of the flap shoulders.
+    UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelTailPivot;
+    UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelLeftWrist;
+    UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelRightWrist;
     // Chained whip segments of the manta tail (root -> tip), driven per-frame.
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
     // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
@@ -563,6 +575,11 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     bool bBrainPoiOpen = false;
     bool bBrainSettingsOpen = false;
     void BuildRavenCrow();
+    // Articulated common kestrel wrist-spring solver: computes the passive
+    // downward articulation of each outer hand wing from the flap (servo) position
+    // and the aerodynamic load on the outer wing, then applies it to the wrist
+    // hinges. Only runs for model 7; a no-op for every other silhouette.
+    void UpdateArticulatedWings(float Dt);
     void UpdateMantaTailBend(double Q);
     void SweepWingColliders(float Dt);
     // Fire a one-shot sand/dust burst through the wind-leaves system (landing,
@@ -583,6 +600,15 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void SaveTuningPreference(ETuningField Field);
     void LoadFlightPreferences();
     float Throttle = 0, RollInput = 0, YawInput = 0, PitchInput = 0, LeftFlap = 0, RightFlap = 0, BatterySoc = 1;
+    // Articulated common kestrel wrist-spring state (model 7 only). The hinge
+    // axis is parallel to the centreline (roll about the forward X axis); the
+    // reserved yaw is the hook for future birds with a deviating axis.
+    static constexpr float ArticulatedWristAxisYawDeg = 0.0f;      // 0 = parallel to centreline
+    static constexpr float ArticulatedWristMaxArticulationDeg = 35.0f; // wedge-clamped max downward fold
+    static constexpr float ArticulatedFlapAmplitudeDeg = 40.0f;    // reference stroke for the spring linkage
+    static constexpr double ArticulatedWristSpringK = 0.15;        // torsional spring stiffness [N·m/rad]
+    float LeftWristArticulationDeg = 0.f;    // live per-wing articulation (0 = straight, + = drooped)
+    float RightWristArticulationDeg = 0.f;
     // Last flight-channel values, held while walking (MMB/ALT) so the bird
     // keeps its last throttle + stick attitude instead of snapping to neutral.
     // Not applied while an RC transmitter owns the sticks (live channels win).

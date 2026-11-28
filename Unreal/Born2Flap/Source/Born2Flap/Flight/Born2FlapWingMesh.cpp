@@ -105,6 +105,10 @@ constexpr double AeroBendVisualGain     = 1.0;
 constexpr double AeroBendDownVisualGain = 1.0;
 constexpr double AeroTwistVisualGain    = 1.0;
 constexpr double KestrelMeshScale = 0.55; // authored at 100 cm half-span → 55 cm to match the 0.55 m physics half-span
+// Wrist articulation of the articulated common kestrel (Design 7), as a fraction
+// of the authored 100-unit membrane span. Matches Born2FlapRavenCrow's
+// KestrelWristSpanMesh so the hinge and the two wing bands never drift apart.
+constexpr double KestrelWristSpan = 55.0;
 constexpr double MantaMeshScale = 0.477;  // 100 cm half-span → 47.7 cm: the SVG fin's 371.73 units map to the 0.477 m physics half-span
 // Neon turtle flipper planform (Design 3), shared by the rest-mesh builder and
 // ApplyShape so the chord bounds never drift apart.
@@ -282,13 +286,107 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
     }
 }
 
+void UBorn2FlapWingMesh::InitializeWingArticulated(int32 Side, bool bOuter)
+{
+    WingSide = Side;
+    WingDesign = 7;
+    WingSpanOrigin = bOuter ? KestrelWristSpan : 0.0;
+    WingSpanLength = bOuter ? (100.0 - KestrelWristSpan) : KestrelWristSpan;
+    SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    bNeverDistanceCull = true;
+    UV.Reset(); Colours.Reset(); Triangles.Reset(); RestVertices.Reset();
+
+    // One span band of the kestrel membrane. Vertices keep the ABSOLUTE chordwise
+    // X (so the planform + twist + bend continue seamlessly from the inner band),
+    // but the span Y is re-based to the band's own root so the outer band's origin
+    // sits on the wrist hinge. UVs use the absolute span so the plumage raster
+    // stays continuous across the wrist split.
+    const int32 NS = 24, NC = 12;
+    const double Span0 = WingSpanOrigin, Span1 = WingSpanOrigin + WingSpanLength;
+    const FLinearColor Ink(.025, .038, .055);
+    for (int32 S = 0; S <= NS; ++S)
+    {
+        const double AbsY = FMath::Lerp(Span0, Span1, double(S) / NS);
+        const double LE = SampleMembrane(MembraneLE, 13, AbsY);
+        const double TE = SampleMembrane(MembraneTE, 13, AbsY);
+        for (int32 C = 0; C <= NC; ++C)
+        {
+            const double U = double(C) / NC;
+            const FVector P(LE + U * (TE - LE), AbsY - WingSpanOrigin, 0.0);
+            RestVertices.Add(FVector(P.X, Side * P.Y, P.Z));
+            UV.Add(FVector2D(0.007715591 * AbsY + 0.183350048, -0.019658545 * P.X + 0.241856176));
+            Colours.Add(Ink);
+            if (S < NS && C < NC)
+            {
+                const int32 A = S * (NC + 1) + C, B = A + 1, D = A + NC + 1, E = D + 1;
+                if (Side > 0) Triangles.Append({A, B, D, B, E, D}); else Triangles.Append({A, D, B, B, D, E});
+            }
+        }
+    }
+    ApplyShape(nullptr);
+    CreateMeshSection_LinearColor(0, Vertices, Triangles, Normals, UV, Colours, Tangents, false);
+    auto* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_FalconWing"));
+    if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_WingMembrane"));
+    SetMaterial(0, Mat);
+}
+
 void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad)
+=======
 {
     if(Shape) { bReceivedShape=true; for(uint32 I=0;I<B2F_WING_STATIONS;++I) PeakBend=FMath::Max(PeakBend,FMath::Abs(Shape[I].bend_m)); }
     Vertices.SetNum(RestVertices.Num()); Normals.Init(FVector::ZeroVector,Vertices.Num()); Tangents.SetNum(Vertices.Num());
     for(int32 I=0;I<Vertices.Num();++I)
     {
         const FVector R=RestVertices[I];
+        if (WingDesign == 7)
+        {
+            // Articulated kestrel membrane band. Same deformation as the one-piece
+            // kestrel (Design 2), but re-anchored to this band's absolute span: the
+            // planform, twist, camber and bend fields are all sampled at the band's
+            // own stations. The vertex Y stays LOCAL (band-rooted) so the outer
+            // band hangs from the wrist hinge; X stays ABSOLUTE so both bands meet
+            // seamlessly at the wrist.
+            const double V = FMath::Clamp(FMath::Abs(R.Y) / FMath::Max(WingSpanLength, 1e-6), 0.0, 1.0);
+            const double AbsSpan = WingSpanOrigin + V * WingSpanLength;
+            const double Station = FMath::Clamp(AbsSpan * (double(B2F_WING_STATIONS) / 100.0) - 0.5, 0.0, double(B2F_WING_STATIONS) - 1.0);
+            // The INNER band pins its root (elastic twist + bend ramp from zero at
+            // the shoulder). The OUTER band is a free hinge: its twist and bend
+            // continue smoothly from the wrist — each band carries its own twist.
+            const double Ramp = Shape
+                ? (WingSpanOrigin > 0.0 ? 1.0 : FMath::Clamp(AbsSpan / 100.0 / FMath::Max(Shape[0].span_fraction, 1e-9), 0.0, 1.0))
+                : 1.0;
+            const double Incidence = MountIncidenceRad + (Shape
+                ? SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::twist_geo_rad)
+                  + Ramp * SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::twist_elastic_rad)
+                : FMath::DegreesToRadians(FMath::Lerp(5.0, -2.0, V)));
+            const double Leading = SampleMembrane(MembraneLE, 13, AbsSpan);
+            const double Trailing = SampleMembrane(MembraneTE, 13, AbsSpan);
+            const double Chord = Trailing - Leading;
+            const double ChordLen = -Chord;
+            const double U = FMath::Clamp(ChordLen > 1e-6 ? (Leading - R.X) / ChordLen : 0.5, 0.0, 1.0);
+            const double ChordCm = ChordLen * KestrelMeshScale;
+            const double X = -U * ChordCm;
+            const double Cup = Shape
+                ? SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::camber) * Ramp
+                : FMath::Lerp(0.035, 0.025, V) * FMath::SmoothStep(0.0, 0.16, V);
+            const double Z = 4.0 * U * (1.0 - U) * Cup * ChordCm;
+            double Bend = 0.0, Slope = 0.0;
+            if (Shape)
+            {
+                const double BendM = SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::bend_m);
+                Bend = BendM * 100.0 * Ramp * (BendM < 0.0 ? AeroBendDownVisualGain : AeroBendVisualGain);
+                const int32 A = FMath::Clamp(FMath::FloorToInt(Station), 0, int32(B2F_WING_STATIONS) - 2);
+                const int32 B = A + 1;
+                Slope = (Shape[B].bend_m - Shape[A].bend_m) / ((Shape[B].span_fraction - Shape[A].span_fraction) * KestrelMeshScale);
+                Slope *= Ramp * (Shape[A].bend_m + Shape[B].bend_m < 0.0 ? AeroBendDownVisualGain : AeroBendVisualGain);
+            }
+            const double BendAngle = FMath::Atan(Slope);
+            const double SectionZ = X * FMath::Sin(Incidence) + Z * FMath::Cos(Incidence);
+            Vertices[I] = FVector(Leading * KestrelMeshScale + X * FMath::Cos(Incidence) - Z * FMath::Sin(Incidence),
+                                  R.Y * KestrelMeshScale - WingSide * SectionZ * FMath::Sin(BendAngle),
+                                  SectionZ * FMath::Cos(BendAngle) + Bend + R.Z * KestrelMeshScale);
+            continue;
+        }
         const double V=FMath::Clamp(FMath::Abs(R.Y)/(WingDesign==1?95.:(WingDesign==2||WingDesign==6?100.:(WingDesign==3?TurtleFlipperSpan:102.))),0.,1.);
         double Camber=FMath::Lerp(.035,.025,V),Twist=FMath::DegreesToRadians(FMath::Lerp(5.,-2.,V)),Bend=0;
         if(Shape)

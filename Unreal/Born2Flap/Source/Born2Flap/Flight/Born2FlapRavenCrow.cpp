@@ -252,6 +252,10 @@ void BuildTurtleHindFins(AActor* Owner, USceneComponent* Parent)
 // and scale factors below are the authored silhouette multiplied by this one
 // factor (the wing membrane is scaled separately, inside Born2FlapWingMesh).
 constexpr float KestrelScale = 0.55f;             // matches Born2FlapWingMesh::KestrelMeshScale
+// Articulated-wing wrist hinge: the joint sits at 55% of the authored 100-unit
+// membrane span (matches Born2FlapWingMesh::KestrelWristSpan), so the inner arm
+// wing spans 0..30.25 cm and the outer hand wing the remaining 30.25..55 cm.
+constexpr float KestrelWristSpanMesh = 55.0f;     // authored membrane span units (0..100)
 constexpr float KestrelNoseX = 28.5f * KestrelScale;                // nose position (+forward); shifted aft 4 cm
 constexpr float KestrelFuselageLengthCm = 82.f * KestrelScale;      // nose -> aft end of the body (elongated, slim)
 constexpr float KestrelFuselageWidthCm = 15.f * KestrelScale;       // full side-to-side width (de-bulked)
@@ -300,7 +304,7 @@ const FVector2D KestrelTailUV[8] = {
     FVector2D(0.88361, 0.93391), FVector2D(1.0, 0.91079),
 };
 
-void BuildKestrelTail(AActor* Owner, USceneComponent* Parent)
+void BuildKestrelTail(AActor* Owner, USceneComponent* Parent, int32 Design = 2)
 {
     TArray<FVector> V, N;
     TArray<FVector2D> UV;
@@ -318,7 +322,7 @@ void BuildKestrelTail(AActor* Owner, USceneComponent* Parent)
     // The material is two-sided. A coincident reversed fan double-blends the
     // translucent paint and creates unstable overlap at grazing angles.
 
-    auto* Mesh = NewObject<UProceduralMeshComponent>(Owner, TEXT("KestrelTail_2"));
+    auto* Mesh = NewObject<UProceduralMeshComponent>(Owner, *FString::Printf(TEXT("KestrelTail_%d"), Design));
     Owner->AddInstanceComponent(Mesh);
     Mesh->SetupAttachment(Parent);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -328,6 +332,28 @@ void BuildKestrelTail(AActor* Owner, USceneComponent* Parent)
     Mesh->CreateMeshSection_LinearColor(0, V, T, N, UV, C, {}, false);
     if (auto* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelTail")))
         Mesh->SetMaterial(0, Mat);
+}
+
+// Shared by the common kestrel (Design 2) and the articulated common kestrel
+// (Design 7): the authored fuselage static mesh plus the fanned tail membrane.
+void BuildKestrelBodyAndTail(AActor* Owner, USceneComponent* RavenRoot, USceneComponent* TailPivot, int32 Design)
+{
+    auto* Fuselage = NewObject<UStaticMeshComponent>(Owner, *FString::Printf(TEXT("KestrelFuselage_%d"), Design));
+    Owner->AddInstanceComponent(Fuselage);
+    Fuselage->SetupAttachment(RavenRoot);
+    Fuselage->SetRelativeLocation(FVector(KestrelNoseX, 0.f, 0.f));
+    Fuselage->SetRelativeRotation(FRotator(0, 180, 0));
+    Fuselage->SetRelativeScale3D(FVector(KestrelFuselageXScale, KestrelFuselageYScale, KestrelFuselageHeightScale));
+    Fuselage->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Fuselage->SetCastShadow(true);
+    Fuselage->bNeverDistanceCull = true;
+    if (auto* FusMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Birds/SM_KestrelFuselage")))
+        Fuselage->SetStaticMesh(FusMesh);
+    if (auto* FusMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelFuselage")))
+        Fuselage->SetMaterial(0, FusMat);
+    Fuselage->RegisterComponent();
+
+    BuildKestrelTail(Owner, TailPivot, Design);
 }
 }
 
@@ -451,11 +477,15 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
                                         TObjectPtr<USceneComponent>& OutTailPivot, int32 Design,
                                         TArray<TObjectPtr<USceneComponent>>* OutTailSegments,
                                         UProceduralMeshComponent** OutMantaTailMesh,
-                                        FMantaTailMeshData* OutMantaTailData)
+                                        FMantaTailMeshData* OutMantaTailData,
+                                        TObjectPtr<USceneComponent>* OutLeftWrist,
+                                        TObjectPtr<USceneComponent>* OutRightWrist)
 {
     if (!Owner || !Parent)
         return nullptr;
     OutLeftShoulder = OutRightShoulder = OutTailPivot = nullptr;
+    if (OutLeftWrist) *OutLeftWrist = nullptr;
+    if (OutRightWrist) *OutRightWrist = nullptr;
     auto Node = [&](FName Name,USceneComponent* P,FVector Position)
     {
         auto* C = NewObject<USceneComponent>(Owner,*FString::Printf(TEXT("%s_%d"),*Name.ToString(),Design));
@@ -467,7 +497,7 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
     // visible in the rendered bird. The pivot sits exactly at the tail's base
     // (where the fan meets the body) so it hinges there instead of swinging the
     // whole fan around the body origin and floating above/below the bird.
-    const float TailRootX = (Design == 2) ? KestrelTailRootX : (Design == 3) ? TurtleTailRootX : (Design == 6) ? MantaTailRootX : RavenTailRootX;
+    const float TailRootX = (Design == 2 || Design == 7) ? KestrelTailRootX : (Design == 3) ? TurtleTailRootX : (Design == 6) ? MantaTailRootX : RavenTailRootX;
     auto* TailPivot = Node(TEXT("TailPivot"), RavenRoot, FVector(TailRootX, 0.f, 0.f));
     OutTailPivot = TailPivot;
     if(Design==5)
@@ -524,22 +554,7 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
         // Common kestrel: the authored fuselage mesh + textured tail membrane.
         // The mesh is yawed 180 (nose forward) and scaled by the layout constants
         // above; the fuselage reaches aft past the wing TE to overlap the tail fan.
-        auto* Fuselage = NewObject<UStaticMeshComponent>(Owner, TEXT("KestrelFuselage_2"));
-        Owner->AddInstanceComponent(Fuselage);
-        Fuselage->SetupAttachment(RavenRoot);
-        Fuselage->SetRelativeLocation(FVector(KestrelNoseX, 0.f, 0.f));
-        Fuselage->SetRelativeRotation(FRotator(0, 180, 0));
-        Fuselage->SetRelativeScale3D(FVector(KestrelFuselageXScale, KestrelFuselageYScale, KestrelFuselageHeightScale));
-        Fuselage->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Fuselage->SetCastShadow(true);
-        Fuselage->bNeverDistanceCull = true;
-        if (auto* FusMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Birds/SM_KestrelFuselage")))
-            Fuselage->SetStaticMesh(FusMesh);
-        if (auto* FusMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelFuselage")))
-            Fuselage->SetMaterial(0, FusMat);
-        Fuselage->RegisterComponent();
-
-        BuildKestrelTail(Owner, TailPivot);
+        BuildKestrelBodyAndTail(Owner, RavenRoot, TailPivot, Design);
 
         // Authored shoulder lowered 2 cm so the wing sits on the scaled fuselage;
         // the span offset (Side * 1) is also present in the physics.
@@ -552,6 +567,47 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
             Wing->SetupAttachment(Shoulder);
             Wing->RegisterComponent();
             Wing->InitializeWing(Side, Design);
+        }
+        return RavenRoot;
+    }
+    if (Design == 7)
+    {
+        // Articulated common kestrel: the same authored fuselage + tail fan as the
+        // common kestrel, but each wing is split at the wrist into an INNER arm
+        // wing (shoulder -> wrist) and an OUTER hand wing (wrist -> tip) hinged on
+        // a spring-loaded joint. The hinge axis is PARALLEL to the bird's
+        // centreline (roll about the forward X axis); ArticulatedWristAxisYawDeg is
+        // the reserved sweep for future birds with a deviating articulation axis.
+        BuildKestrelBodyAndTail(Owner, RavenRoot, TailPivot, Design);
+
+        for (int Side : {-1, 1})
+        {
+            auto* Shoulder = Node(*FString::Printf(TEXT("RavenShoulder%d"), Side), RavenRoot, FVector(3, Side * 1., 2));
+            if (Side < 0) OutLeftShoulder = Shoulder; else OutRightShoulder = Shoulder;
+
+            // Inner arm wing hangs from the flap shoulder, exactly like the
+            // one-piece kestrel membrane (its own spanwise twist).
+            auto* InnerWing = NewObject<UBorn2FlapWingMesh>(Owner, *FString::Printf(TEXT("ArticKestrelInner%d_7"), Side));
+            Owner->AddInstanceComponent(InnerWing);
+            InnerWing->SetupAttachment(Shoulder);
+            InnerWing->RegisterComponent();
+            InnerWing->InitializeWingArticulated(Side, /*bOuter=*/false);
+
+            // Wrist hinge: sits on the wing's origin line at the wrist span. Its
+            // local X axis is parallel to the centreline (forward), so the
+            // articulation is a roll. A future deviating articulation axis would
+            // yaw this hinge by ArticulatedWristAxisYawDeg.
+            auto* Wrist = Node(*FString::Printf(TEXT("ArticKestrelWrist%d"), Side), Shoulder,
+                               FVector(0.f, Side * (KestrelWristSpanMesh * KestrelScale), 0.f));
+            if (Side < 0) { if (OutLeftWrist) *OutLeftWrist = Wrist; }
+            else          { if (OutRightWrist) *OutRightWrist = Wrist; }
+
+            // Outer hand wing hangs from the wrist hinge (its own spanwise twist).
+            auto* OuterWing = NewObject<UBorn2FlapWingMesh>(Owner, *FString::Printf(TEXT("ArticKestrelOuter%d_7"), Side));
+            Owner->AddInstanceComponent(OuterWing);
+            OuterWing->SetupAttachment(Wrist);
+            OuterWing->RegisterComponent();
+            OuterWing->InitializeWingArticulated(Side, /*bOuter=*/true);
         }
         return RavenRoot;
     }
@@ -670,11 +726,14 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
     PterosaurRoot = Born2FlapRaven::Build(this, VisualRoot, PterosaurLeftShoulder, PterosaurRightShoulder, PterosaurTailPivot, 5);
     TurtleRoot = Born2FlapRaven::Build(this, VisualRoot, TurtleLeftShoulder, TurtleRightShoulder, TurtleTailPivot, 3);
     MantaRoot = Born2FlapRaven::Build(this, VisualRoot, MantaLeftShoulder, MantaRightShoulder, MantaTailPivot, 6, &MantaTailSegments, &MantaTailMesh, &MantaTailMeshData);
+    ArticulatedKestrelRoot = Born2FlapRaven::Build(this, VisualRoot, ArticulatedKestrelLeftShoulder, ArticulatedKestrelRightShoulder, ArticulatedKestrelTailPivot, 7,
+                                                   nullptr, nullptr, nullptr, &ArticulatedKestrelLeftWrist, &ArticulatedKestrelRightWrist);
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
-    BirdModel = FMath::Clamp(Index, 0, 6);
+    BirdModel = FMath::Clamp(Index, 0, 7);
+=======
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
@@ -691,14 +750,19 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
     ApplyRoot(PterosaurRoot, BirdModel == 5);
     ApplyRoot(TurtleRoot, BirdModel == 3);
     ApplyRoot(MantaRoot, BirdModel == 6);
-    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s"),
+    ApplyRoot(ArticulatedKestrelRoot, BirdModel == 7);
+    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s"),
         BirdModel,
         PrototypeRoot ? TEXT("ok") : TEXT("NULL"),
         RavenRoot ? TEXT("ok") : TEXT("NULL"),
         MembraneRoot ? TEXT("ok") : TEXT("NULL"),
         PterosaurRoot ? TEXT("ok") : TEXT("NULL"),
         TurtleRoot ? TEXT("ok") : TEXT("NULL"),
-        MantaRoot ? TEXT("ok") : TEXT("NULL"));
+        MantaRoot ? TEXT("ok") : TEXT("NULL"),
+        ArticulatedKestrelRoot ? TEXT("ok") : TEXT("NULL"));
+    // Reset the wrist-spring state so a freshly selected articulated kestrel
+    // starts with its hand wings straight (no residual droop from another bird).
+    LeftWristArticulationDeg = RightWristArticulationDeg = 0.f;
     // Each silhouette is a distinct bird: its own dry mass (fed to Chaos) and
     // its own wing planform + carbon-rod inventory (fed to the Haskell solver
     // via SetWingModel). Per-model mass lives in the Haskell model config
