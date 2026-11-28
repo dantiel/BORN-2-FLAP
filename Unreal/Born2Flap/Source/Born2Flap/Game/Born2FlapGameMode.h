@@ -15,6 +15,7 @@ class UMaterialInstanceDynamic;
 class UTexture2D;
 class IInputProcessor;
 class FJsonObject;
+class UBorn2FlapDLCSubsystem;
 
 UCLASS()
 class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
@@ -96,6 +97,7 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
 
   private:
     void UpdateGateColors();
+    UBorn2FlapDLCSubsystem* GetDLC() const;
 
     TArray<FVector> Gates;
     UPROPERTY(Transient)
@@ -155,6 +157,10 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
         // world's scenario list index) — picked on the SCENARIOS tab.
         int32 MenuWorldStage = 0;
         TMap<FString, int32> MenuSelectedScenario;
+    // DLC delete confirmation: the world id armed by menu.delete.<id>, awaiting
+    // menu.confirm_delete.<id>. Empty = no confirmation pending. The Brain turns
+    // this into an inline "DELETE? CONFIRM / CANCEL" row on the world's card.
+    FString PendingDeleteWorld;
     bool bMenuInLevel = false;
 
     // Startup splash (image + loading bar), shown on real launches only.

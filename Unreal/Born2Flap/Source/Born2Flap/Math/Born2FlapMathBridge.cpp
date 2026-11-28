@@ -68,6 +68,9 @@ bool FBorn2FlapMathBridge::Load()
         SetMassFrameHook = &::b2f_math_set_mass_frame;
         SetWingCamberBiasHook = &::b2f_math_set_wing_camber_bias;
         GetTailFields = &::b2f_math_get_tail_fields;
+        GetBodyFields = &::b2f_math_get_body_fields;
+        GetTailBend = &::b2f_math_get_tail_bend;
+        GetTailBendShape = &::b2f_math_get_tail_bend_shape;
         SetStripWindHook = &::b2f_math_set_strip_wind;
         TransportAirfieldsHook = &::b2f_math_transport_airfields;
         SetWingModelHook = &::b2f_math_set_wing_model;
@@ -147,6 +150,9 @@ bool FBorn2FlapMathBridge::Load()
     if (!SetWingCamberBiasHook)
         UE_LOG(LogTemp, Warning, TEXT("Airfoil bias unavailable in this physics library; rebuild the Haskell backend."));
     GetTailFields = LoadExport<GetTailFieldsFn>(LibraryHandle, TEXT("b2f_math_get_tail_fields"));
+    GetBodyFields = LoadExport<GetBodyFieldsFn>(LibraryHandle, TEXT("b2f_math_get_body_fields"));
+    GetTailBend = LoadExport<GetTailBendFn>(LibraryHandle, TEXT("b2f_math_get_tail_bend"));
+    GetTailBendShape = LoadExport<GetTailBendShapeFn>(LibraryHandle, TEXT("b2f_math_get_tail_bend_shape"));
     TransportAirfieldsHook = LoadExport<TransportAirfieldsFn>(LibraryHandle, TEXT("b2f_math_transport_airfields"));
     SetStripWindHook = LoadExport<SetStripWindFn>(LibraryHandle, TEXT("b2f_math_set_strip_wind"));
     SetWingModelHook = LoadExport<SetWingModelFn>(LibraryHandle, TEXT("b2f_math_set_wing_model"));
@@ -237,6 +243,9 @@ void FBorn2FlapMathBridge::Unload()
     SetMassFrameHook = nullptr;
     SetWingCamberBiasHook = nullptr;
     GetTailFields = nullptr;
+    GetBodyFields = nullptr;
+    GetTailBend = nullptr;
+    GetTailBendShape = nullptr;
     SetStripWindHook = nullptr;
     TransportAirfieldsHook = nullptr;
     SetWingModelHook = nullptr;
@@ -299,6 +308,29 @@ bool FBorn2FlapMathBridge::ReadTailIncidence(double& Degrees) const
 int32 FBorn2FlapMathBridge::ReadTailFields(B2F_TailField* Fields) const
 {
     return Context && GetTailFields ? GetTailFields(Context, B2F_TAIL_PATCHES, Fields) : 0;
+}
+
+int32 FBorn2FlapMathBridge::ReadBodyFields(B2F_TailField* Fields) const
+{
+    return Context && GetBodyFields ? GetBodyFields(Context, B2F_BODY_PATCHES, Fields) : 0;
+}
+
+bool FBorn2FlapMathBridge::ReadTailBend(double& Q, double& V) const
+{
+    if (!Context || !GetTailBend)
+        return false;
+    double Out[2] = { 0.0, 0.0 };
+    if (GetTailBend(Context, Out) != 1)
+        return false;
+    Q = Out[0];
+    V = Out[1];
+    return true;
+}
+
+bool FBorn2FlapMathBridge::ReadTailBendShape(double* Stations, double* Shape) const
+{
+    return Context && GetTailBendShape &&
+        GetTailBendShape(Context, Stations, Shape) == B2F_TAIL_BEND_STATIONS;
 }
 
 bool FBorn2FlapMathBridge::ReadRollBalance(double* Values) const

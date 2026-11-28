@@ -24,6 +24,7 @@ void ABorn2FlapBayTerrain::BuildEasternStation()
     Wire->SetCullDistances(12000,90000);
     auto* Tetra=Group(TEXT("/Engine/BasicShapes/Cylinder"),TEXT("/Game/Shiomori/Materials/M_EastConcrete"));
     auto* TetraTip=Group(TEXT("/Engine/BasicShapes/Cone"),TEXT("/Game/Shiomori/Materials/M_EastConcrete"));
+    auto* TetraBall=Group(TEXT("/Engine/BasicShapes/Sphere"),TEXT("/Game/Shiomori/Materials/M_EastConcrete"));
     auto Box=[](UInstancedStaticMeshComponent* C,FVector P,FVector Size)
     {C->AddInstance(FTransform(FQuat::Identity,P,Size/100),true);};
     auto Rod=[](UInstancedStaticMeshComponent* C,FVector A,FVector B,double Radius)
@@ -103,31 +104,34 @@ void ABorn2FlapBayTerrain::BuildEasternStation()
     Rod(Poles,{58375,29275,GateZ},{58375,29275,GateZ+235},5);
     Rod(Poles,{58375,29725,GateZ},{58375,29725,GateZ+235},5);
     Box(Metal,{58360,29500,GateZ+115},{22,30,22});
-    // Heavy four-legged concrete armour, partially submerged at the outer tip.
-    // Each leg is a fat hub cylinder that tapers through a cone to a blunt
-    // point: massive at the crossing, clearly pointy at the tip. (The old
-    // full-cone legs read as a spiny sea-mine; the flat cylinders as blobs.)
+    // Heavy four-legged concrete armour, partially submerged at the waterline
+    // in front of the station, visible from the eastern woodland. Each leg is
+    // a truncated cone with a flat stump tip (no needle point), meeting a
+    // small central ball whose radius equals the leg base radius — just big
+    // enough for the four base circles to touch, no bulbous crossing.
     FRandomStream Random(18717);
+    const double Rb=120.,Rt=42.,Len=420.,Cap=Len*Rt/Rb;
     for(int I=0;I<30;++I)
     {
-        const double X=84200+I*420+Random.FRandRange(-280,280),Y=Born2FlapBay::EastShoreEdge(X)+Random.FRandRange(250,2200);
+        const double X=55600+I*640+Random.FRandRange(-320,320),Y=Born2FlapBay::EastShoreEdge(X)+Random.FRandRange(-200,700);
         const FVector C(X,Y,Born2FlapBay::Height(X,Y)+200);
         const FQuat Q=FRotator(Random.FRandRange(-16,16),Random.FRandRange(0,360),Random.FRandRange(-20,20)).Quaternion();
+        TetraBall->AddInstance(FTransform(FQuat::Identity,C,FVector(Rb/50,Rb/50,Rb/50)),true);
         for(FVector D:{FVector(0,0,1),FVector(.943,0,-.333),FVector(-.471,.816,-.333),FVector(-.471,-.816,-.333)})
         {
             const FVector Dir=Q.RotateVector(D);
-            Rod(Tetra,C,C+Dir*240,150);
-            // BasicShapes cone: base radius 50 at Z=-50, apex at +50. The base
-            // (radius 150) sits inside the hub cylinder; the apex is pulled
-            // 120 cm past the tip so the visible end keeps a ~50 cm radius
-            // instead of a needle point.
             const FQuat Aim=FQuat::FindBetweenNormals(FVector::UpVector,Dir);
-            TetraTip->AddInstance(FTransform(Aim,C+Dir*380,FVector(3.,3.,3.6)),true);
+            // BasicShapes cone: base radius 50 at Z=-50, apex at +50. Scaled so
+            // the base (radius Rb) sits at the centre and the apex at the tip; a
+            // short cylinder cap (radius Rt, height Cap) covers the pointed end,
+            // turning the leg into a frustum with a flat stump tip.
+            TetraTip->AddInstance(FTransform(Aim,C+Dir*(Len*.5),FVector(Rb/50,Rb/50,Len/100)),true);
+            Rod(Tetra,C+Dir*(Len-Cap),C+Dir*Len,Rt);
         }
     }
     auto* Sign=NewObject<UTextRenderComponent>(this);Sign->SetupAttachment(RootComponent);Sign->RegisterComponent();
     Sign->SetWorldLocationAndRotation(FVector(58375,29500,Born2FlapBay::Height(58400,29500)+180),FRotator(0,180,0));
     Sign->SetText(FText::FromString(TEXT("RESTRICTED\nNO ENTRY\nNO FLIGHT BEYOND EAST POINT")));
     Sign->SetWorldSize(16);Sign->SetTextRenderColor(FColor(210,193,141));
-    UE_LOG(LogTemp,Display,TEXT("EasternStation READY dishes=3 tetrapods=30 boundaryX=96000"));
+    UE_LOG(LogTemp,Display,TEXT("EasternStation READY dishes=3 tetrapods=30"));
 }

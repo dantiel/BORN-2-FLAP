@@ -118,7 +118,7 @@ void ABorn2FlapFlightPawn::CheckDesktopInputTest(float DeltaSeconds)
         // Only edges are injected for buttons; the engine maintains their held state.
         for (FKey K : {EKeys::W,EKeys::LeftControl,EKeys::LeftShift,EKeys::R,EKeys::LeftMouseButton,
                       EKeys::RightMouseButton,EKeys::Left,EKeys::Down,EKeys::A,EKeys::F2,EKeys::F7,
-                      EKeys::K,EKeys::F6,EKeys::V,EKeys::MiddleMouseButton})
+                      EKeys::C,EKeys::F6,EKeys::V,EKeys::MiddleMouseButton})
             if (PC->IsInputKeyDown(K)) Key(K,false);
         DesktopTestStage = Stage;
         switch (Stage)
@@ -149,7 +149,7 @@ void ABorn2FlapFlightPawn::CheckDesktopInputTest(float DeltaSeconds)
         case 32: Key(EKeys::V,true); Key(EKeys::V,false); Key(EKeys::RightMouseButton,true); Axis(EKeys::MouseWheelAxis,1); break;
         case 33: Key(EKeys::F6,true); Key(EKeys::F6,false); Key(EKeys::V,true); Key(EKeys::V,false);
                  Key(EKeys::MiddleMouseButton,true); Axis(EKeys::MouseX,1000); break;
-        case 34: Key(EKeys::K,true); Key(EKeys::K,false); break;
+        case 34: Key(EKeys::C,true); Key(EKeys::C,false); break;
         case 35: Key(EKeys::J,true); Key(EKeys::J,false); break;
         }
         if (Stage >= 36)

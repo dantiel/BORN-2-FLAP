@@ -38,6 +38,7 @@
 #include "Racing/Born2FlapRacing.h"
 #include "Water/Born2FlapWaterDirector.h"
 #include "Water/Born2FlapSurf.h"
+#include "Water/Born2FlapFluidWater.h"
 #include "Rendering/Born2FlapGraphics.h"
 #include "Audio/Born2FlapSoundscape.h"
 #include "GameFramework/PlayerController.h"
@@ -58,6 +59,7 @@
 #include "UnrealClient.h"
 #include "Platform/Born2FlapPlatformSubsystem.h"
 #include "Serialization/JsonWriter.h"
+#include "DLC/Born2FlapDLCSubsystem.h"
 #include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
 #include "Input/Born2FlapRcController.h"
@@ -617,6 +619,13 @@ void ABorn2FlapGameMode::BeginPlay()
     {
         Born2Flap::Loading::Report(0.40f, TEXT("BUILDING COASTLINE"));
         World->SpawnActor<ABorn2FlapBayTerrain>();
+        // Real Niagara Fluids Shallow-Water sim on desktop; the GPU-WPO surf
+        // strip stays as the mobile fallback (and the breaking-crest/spray
+        // layer) and remains spawned on all platforms.
+        if (ABorn2FlapFluidWater::IsFluidWaterEnabled())
+        {
+            World->SpawnActor<ABorn2FlapFluidWater>();
+        }
         World->SpawnActor<ABorn2FlapSurf>();
         World->SpawnActor<ABorn2FlapHarvestWatch>();
     }
@@ -1349,6 +1358,15 @@ bool ABorn2FlapGameMode::IsBrainActive() const
     return BrainBridge && BrainBridge->IsBrainActive();
 }
 
+UBorn2FlapDLCSubsystem* ABorn2FlapGameMode::GetDLC() const
+{
+    if (const UGameInstance* GI = GetGameInstance())
+    {
+        return GI->GetSubsystem<UBorn2FlapDLCSubsystem>();
+    }
+    return nullptr;
+}
+
 void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, const FString& Text)
 {
     if(Action==TEXT("graphics.quality")) {
@@ -1360,9 +1378,18 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if(Action.StartsWith(TEXT("keybind."))) {
         if(Action==TEXT("keybind.reset")) born2flap::keybinds::ResetAll();
         else {
-            const FString Id=Action.Mid(8); const FKey Key{FName(*Text)};
-            if(Key.IsValid()) for(const auto& A:born2flap::keybinds::Catalog())
-                if(Id==A.Id) { born2flap::keybinds::Set(A.Id,Key); break; }
+            const FString Id=Action.Mid(8);
+            FKey Key; uint8 Mods=0;
+            if(!Text.IsEmpty() && born2flap::keybinds::ParseComposite(Text,Key,Mods))
+                born2flap::keybinds::Set(*Id,Key,Mods);
+            else if(Text.IsEmpty())
+            {
+                // Mode-modifier dropdowns (WalkModifier/SprintModifier) send
+                // only the option index; map it to the fixed key slots.
+                static const FKey ModeKeys[] = { EKeys::LeftAlt, EKeys::LeftShift, EKeys::LeftControl, EKeys::Invalid };
+                const int32 Idx = FMath::Clamp(FMath::RoundToInt(Value),0,3);
+                born2flap::keybinds::Set(*Id,ModeKeys[Idx],0);
+            }
         }
         return;
     }
@@ -1418,6 +1445,42 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         const float Scale = FMath::Clamp(Value, 0.5f, 2.0f);
         Born2FlapGraphics::SaveViewDistance(Scale);
         Born2FlapGraphics::ApplyViewDistance(Scale);
+        return;
+    }
+    // WEATHER VISUALS — intensity sliders for the rain-wetness and foliage-
+    // wind material responses. Applied live: the weather actor multiplies the
+    // MPC_Weather values by these cached multipliers on its next tick, so the
+    // slider re-tints an active rain shower instantly.
+    if (Action == TEXT("visual.wetness"))
+    {
+        const float V = FMath::Clamp(Value, 0.f, 1.f);
+        Born2FlapGraphics::SaveWetnessIntensity(V);
+        Born2FlapGraphics::ApplyWetnessIntensity(V);
+        return;
+    }
+    if (Action == TEXT("visual.wind"))
+    {
+        const float V = FMath::Clamp(Value, 0.f, 2.f);
+        Born2FlapGraphics::SaveWindSwayIntensity(V);
+        Born2FlapGraphics::ApplyWindSwayIntensity(V);
+        return;
+    }
+    // WAVE SIMULATION — performance levers for the Shiomori breaking surf.
+    // Surf detail tiers the foam mesh fineness + update rate; surf spray
+    // scales the Niagara spray anchors. Both are cached and re-read by the
+    // surf actor on its next rebuild, so the sliders apply live.
+    if (Action == TEXT("visual.surf_detail"))
+    {
+        const int32 V = FMath::Clamp(FMath::RoundToInt(Value), 0, 2);
+        Born2FlapGraphics::SaveSurfDetail(V);
+        Born2FlapGraphics::ApplySurfDetail(V);
+        return;
+    }
+    if (Action == TEXT("visual.surf_spray"))
+    {
+        const float V = FMath::Clamp(Value, 0.f, 1.f);
+        Born2FlapGraphics::SaveSurfSpray(V);
+        Born2FlapGraphics::ApplySurfSpray(V);
         return;
     }
     auto* ActiveBird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this,0));
@@ -1885,6 +1948,16 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
             {
                 if (Id.Equals(MenuWorlds[I].Id, ESearchCase::IgnoreCase))
                 {
+                    // DLC worlds must be downloaded (and version-current) before
+                    // their overview opens — the picker's name button is disabled
+                    // for them and a download/update button sits alongside.
+                    if (UBorn2FlapDLCSubsystem* DLC = GetDLC())
+                    {
+                        if (DLC->IsDlcWorld(FName(*Id)) && !DLC->IsWorldAvailable(FName(*Id)))
+                        {
+                            return;
+                        }
+                    }
                     MenuWorldIndex = I;
                     MenuWorldStage = 1;
                     MenuPage = 0;  // land on the LOCATION tab of the overview
@@ -1892,7 +1965,60 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
                 }
             }
         }
-        if (Action == TEXT("menu.allWorlds")) { if (!bMenuInLevel) MenuWorldStage = 0; return; }
+        // Download / update a DLC world from its picker card (and overview).
+        if (Action.StartsWith(TEXT("menu.download.")))
+        {
+            const FString Id = Action.Mid(FCString::Strlen(TEXT("menu.download.")));
+            if (UBorn2FlapDLCSubsystem* DLC = GetDLC())
+            {
+                DLC->RequestWorldDownload(FName(*Id));
+            }
+            return;
+        }
+        // Cancel an in-flight DLC download from its picker card (and overview).
+        if (Action.StartsWith(TEXT("menu.cancel_download.")))
+        {
+            const FString Id = Action.Mid(FCString::Strlen(TEXT("menu.cancel_download.")));
+            if (UBorn2FlapDLCSubsystem* DLC = GetDLC())
+            {
+                DLC->CancelWorldDownload(FName(*Id));
+            }
+            return;
+        }
+        // Delete an installed DLC world: first click arms the confirmation, the
+        // second (menu.confirm_delete.<id>) actually frees the files. A plain
+        // menu.cancel_delete dismisses it.
+        if (Action.StartsWith(TEXT("menu.delete.")))
+        {
+            const FString Id = Action.Mid(FCString::Strlen(TEXT("menu.delete.")));
+            if (UBorn2FlapDLCSubsystem* DLC = GetDLC())
+            {
+                if (DLC->IsDlcWorld(FName(*Id)) && DLC->IsWorldInstalled(FName(*Id)) && !DLC->IsWorldDownloading(FName(*Id)))
+                {
+                    PendingDeleteWorld = Id;
+                }
+            }
+            return;
+        }
+        if (Action == TEXT("menu.cancel_delete"))
+        {
+            PendingDeleteWorld.Empty();
+            return;
+        }
+        if (Action.StartsWith(TEXT("menu.confirm_delete.")))
+        {
+            const FString Id = Action.Mid(FCString::Strlen(TEXT("menu.confirm_delete.")));
+            if (PendingDeleteWorld.Equals(Id, ESearchCase::IgnoreCase))
+            {
+                if (UBorn2FlapDLCSubsystem* DLC = GetDLC())
+                {
+                    DLC->DeleteWorld(FName(*Id));
+                }
+                PendingDeleteWorld.Empty();
+            }
+            return;
+        }
+        if (Action == TEXT("menu.allWorlds")) { if (!bMenuInLevel) { MenuWorldStage = 0; PendingDeleteWorld.Empty(); } return; }
         // Scenario pick on the SCENARIOS tab: 0 = free flight, 1+ = list index.
         if (Action == TEXT("menu.scenario"))
         {
@@ -1933,6 +2059,17 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     {
         if (Action == E.ActionKey)
         {
+            // Defensive gate: a DLC world that is not downloaded/current must not
+            // travel (the Brain disables the FLY button, but race the manifest
+            // version anyway). The player downloads from the picker card instead.
+            if (UBorn2FlapDLCSubsystem* DLC = GetDLC())
+            {
+                if (DLC->IsDlcWorld(FName(E.Level)) && !DLC->IsWorldAvailable(FName(E.Level)))
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("DLC: blocked travel to %s (not downloaded/current)"), E.Level);
+                    return;
+                }
+            }
                         FString Options = Born2FlapWeather::TravelOptions(E.Level, MenuLevelConditions.FindChecked(E.Level));
                         if(Action==TEXT("menu.harvestwatch"))Options+=TEXT("?Activity=HarvestWatch");
                         // The SCENARIOS tab's pick rides along as the level's activity:
@@ -2055,6 +2192,9 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         // empty when silent) — authored here for the Brain cockpit.
         Root->SetStringField(TEXT("camera_toast_text"), Bird->GetCameraToastText());
         Root->SetNumberField(TEXT("camera_toast_alpha"), Bird->GetCameraToastAlpha());
+        // Marked-respawn corner toast ("RESPAWN POINT SET", empty when silent).
+        Root->SetStringField(TEXT("entry_toast_text"), Bird->GetEntryToastText());
+        Root->SetNumberField(TEXT("entry_toast_alpha"), Bird->GetEntryToastAlpha());
         // RMB-zoom amount corner toast ("ZOOM 4.5x", empty when silent) —
         // authored here for the Brain cockpit.
         Root->SetStringField(TEXT("zoom_toast_text"), Bird->GetZoomToastText());
@@ -2267,6 +2407,10 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
 
     Root->SetNumberField(TEXT("graphics_quality"),Born2FlapGraphics::LoadQuality());
     Root->SetNumberField(TEXT("view_distance"), Born2FlapGraphics::LoadViewDistance());
+    Root->SetNumberField(TEXT("wetness_intensity"), Born2FlapGraphics::LoadWetnessIntensity());
+    Root->SetNumberField(TEXT("wind_intensity"), Born2FlapGraphics::LoadWindSwayIntensity());
+    Root->SetNumberField(TEXT("surf_detail"), Born2FlapGraphics::LoadSurfDetail());
+    Root->SetNumberField(TEXT("surf_spray"), Born2FlapGraphics::LoadSurfSpray());
     Root->SetStringField(TEXT("lang"),Born2Flap::I18n::GetLocale());
     TArray<TSharedPtr<FJsonValue>> Keys;
     for(const auto& A:born2flap::keybinds::Catalog()) {
@@ -2274,6 +2418,7 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         K->SetStringField(TEXT("id"),A.Id); K->SetStringField(TEXT("label"),A.Label);
         K->SetStringField(TEXT("category"),A.Category);
         K->SetStringField(TEXT("key"),born2flap::keybinds::Get(A.Id).GetFName().ToString());
+        K->SetNumberField(TEXT("mods"),(double)born2flap::keybinds::Modifiers(A.Id));
         Keys.Add(MakeShared<FJsonValueObject>(K));
     }
     Root->SetArrayField(TEXT("keybindings"),Keys);
@@ -2301,6 +2446,16 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
     Root->SetNumberField(TEXT("nav_page"), MenuNavPage);
     Root->SetNumberField(TEXT("settings_page"), SettingsPage);
     Root->SetNumberField(TEXT("rc_page"), RcPage);
+    // DLC catalogue state — the Brain shows a banner when the manifest is
+    // unreachable or the last fetch failed (e.g. the local test server is down).
+    {
+        UBorn2FlapDLCSubsystem* DLC = GetDLC();
+        Root->SetBoolField(TEXT("manifest_loaded"), DLC && DLC->IsManifestLoaded());
+        Root->SetStringField(TEXT("manifest_error"), DLC ? DLC->GetManifestError() : TEXT(""));
+    }
+    // DLC delete confirmation state: the world id currently awaiting a confirm
+    // (empty = none). The Brain renders an inline confirm/cancel row for it.
+    Root->SetStringField(TEXT("delete_pending"), PendingDeleteWorld);
 
     TArray<TSharedPtr<FJsonValue>> WorldArr;
     for (int32 I = 0; I < MenuWorldCount; ++I)
@@ -2311,6 +2466,25 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         WObj->SetStringField(TEXT("id"), W.Id);
         WObj->SetStringField(TEXT("title"), W.Title);
         WObj->SetStringField(TEXT("story"), W.Story);
+        // DLC state (download/update/progress) — the Brain turns this into the
+        // disabled-name + download/update button on the picker card. Base worlds
+        // report available=true, dlc=false so they render as plain buttons.
+        {
+            UBorn2FlapDLCSubsystem* DLC = GetDLC();
+            const bool bDlc = DLC && DLC->IsDlcWorld(FName(W.Id));
+            WObj->SetBoolField(TEXT("dlc"), bDlc);
+            WObj->SetBoolField(TEXT("available"), !bDlc || (DLC && DLC->IsWorldAvailable(FName(W.Id))));
+            WObj->SetBoolField(TEXT("installed"), !bDlc || (DLC && DLC->IsWorldInstalled(FName(W.Id))));
+            WObj->SetBoolField(TEXT("update_available"), DLC && DLC->IsUpdateAvailable(FName(W.Id)));
+            WObj->SetBoolField(TEXT("downloading"), DLC && DLC->IsWorldDownloading(FName(W.Id)));
+            float Prog = 0.f; int64 Recv = 0, Total = 0;
+            if (DLC) DLC->GetDownloadProgress(FName(W.Id), Prog, Recv, Total);
+            WObj->SetNumberField(TEXT("download_progress"), (double)Prog);
+            WObj->SetNumberField(TEXT("download_received"), (double)Recv);
+            WObj->SetNumberField(TEXT("download_total"), (double)Total);
+            WObj->SetStringField(TEXT("version"), DLC ? DLC->GetWorldVersion(FName(W.Id)) : TEXT(""));
+            WObj->SetStringField(TEXT("download_error"), DLC ? DLC->GetDownloadError(FName(W.Id)) : TEXT(""));
+        }
         WObj->SetStringField(TEXT("weather"), C.Weather);
         WObj->SetStringField(TEXT("time"), C.Time);
         WObj->SetStringField(TEXT("season"), C.Season);

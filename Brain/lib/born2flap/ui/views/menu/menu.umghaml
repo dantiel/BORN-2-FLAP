@@ -3,13 +3,33 @@
     - if world_stage == 0
       %Caption{ title: "#{t('menu.maps')}" }
       %VBox{ spacing: 12 }
+        - if !manifest_error.to_s.empty?
+          %Banner{ text: "#{t('menu.manifest_error')} — #{manifest_error}", tone: "danger", size: "s" }
         - worlds.each_with_index do |w, i|
           %HBox{ spacing: 14 }
             %SizeBox{ width: 168, height: 94 }
               %Image{ texture: "/Game/UI/Elements/#{w[:art]}.#{w[:art]}" }
             %SizeBox{ width: 730 }
               %VBox{ spacing: 6 }
-                %Button{ label: "#{w[:title]}", action: "menu.pick.#{w[:id].downcase}" }
+                %HBox{ spacing: 10 }
+                  %Button{ label: "#{w[:title]}", action: "menu.pick.#{w[:id].downcase}", disabled: #{w[:dlc] && !w[:available]} }
+                  - if w[:dlc] && !w[:available]
+                    %Button{ label: "#{w[:download_label]}", action: "menu.download.#{w[:id].downcase}", tone: "accent", disabled: #{w[:downloading]} }
+                  - if w[:dlc] && w[:installed] && !w[:downloading]
+                    %Button{ label: "#{t('menu.delete')}", action: "menu.delete.#{w[:id].downcase}", tone: "dim" }
+                - if w[:dlc] && w[:downloading]
+                  %HBox{ spacing: 8 }
+                    %ProgressBar{ value: #{w[:download_progress]}, tone: "accent" }
+                    %TextBlock{ text: "#{w[:download_pct]}% · #{w[:download_status]}", size: "s" }
+                    %Button{ label: "#{t('menu.cancel_download')}", action: "menu.cancel_download.#{w[:id].downcase}", tone: "dim" }
+                - if w[:delete_pending]
+                  %VBox{ spacing: 6 }
+                    %Banner{ text: "#{t('menu.delete_confirm')}", tone: "warn", size: "s" }
+                    %HBox{ spacing: 8 }
+                      %Button{ label: "#{t('menu.confirm_delete')}", action: "menu.confirm_delete.#{w[:id].downcase}", tone: "danger" }
+                      %Button{ label: "#{t('menu.cancel_delete')}", action: "menu.cancel_delete", tone: "dim" }
+                - if w[:dlc] && !w[:downloading] && !w[:download_error].to_s.empty?
+                  %Banner{ text: "#{t('menu.download_failed')} — #{w[:download_error]}", tone: "danger", size: "s" }
                 %TextBlock{ text: "#{w[:brief]}", size: "s", wrap: true }
       %VBox{ spacing: 4 }
         %TextBlock{ text: "#{t('menu.hint')}", size: "s", wrap: true }
@@ -21,6 +41,8 @@
             %Button{ label: "#{t('menu.all_maps')}", action: "menu.allWorlds", tone: "dim" }
           %Segment{ options: #{menu_pages}, value: #{page}, action: "menu.page" }
       %VBox{ spacing: 18 }
+        - if !manifest_error.to_s.empty?
+          %Banner{ text: "#{t('menu.manifest_error')} — #{manifest_error}", tone: "danger", size: "s" }
         %VBox{ visible: #{page == 0}, spacing: 14 }
           %SizeBox{ width: 350, height: 190 }
             %Image{ texture: "/Game/UI/Elements/#{artwork}.#{artwork}" }
@@ -57,5 +79,25 @@
       %HBox{ spacing: 12 }
         - if apply_mode
           %Button{ label: "#{fly_label}", action: "menu.applyChanges", tone: "good" }
+        - elsif world_dlc && !world_available
+          %Button{ label: #{fly_label.inspect}, action: "menu.#{world_id.downcase}", tone: "good", disabled: true }
+          %Button{ label: "#{world_download_label}", action: "menu.download.#{world_id.downcase}", tone: "accent", disabled: #{world_downloading} }
+          - if world_installed && !world_downloading
+            %Button{ label: "#{t('menu.delete')}", action: "menu.delete.#{world_id.downcase}", tone: "dim" }
+          - if world_downloading
+            %HBox{ spacing: 8 }
+              %ProgressBar{ value: #{world_download_progress}, tone: "accent" }
+              %TextBlock{ text: "#{world_download_pct}%", size: "s" }
+              %Button{ label: "#{t('menu.cancel_download')}", action: "menu.cancel_download.#{world_id.downcase}", tone: "dim" }
+          - if !world_downloading && !world_download_error.to_s.empty?
+            %Banner{ text: "#{t('menu.download_failed')} — #{world_download_error}", tone: "danger", size: "s" }
         - else
           %Button{ label: #{fly_label.inspect}, action: "menu.#{world_id.downcase}", tone: "good" }
+          - if world_dlc && world_installed
+            %Button{ label: "#{t('menu.delete')}", action: "menu.delete.#{world_id.downcase}", tone: "dim" }
+      - if world_delete_pending
+        %VBox{ spacing: 6 }
+          %Banner{ text: "#{t('menu.delete_confirm')}", tone: "warn", size: "s" }
+          %HBox{ spacing: 8 }
+            %Button{ label: "#{t('menu.confirm_delete')}", action: "menu.confirm_delete.#{world_id.downcase}", tone: "danger" }
+            %Button{ label: "#{t('menu.cancel_delete')}", action: "menu.cancel_delete", tone: "dim" }

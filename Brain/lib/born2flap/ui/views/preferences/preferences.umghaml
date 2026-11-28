@@ -38,12 +38,19 @@
               - group[:bindings].each do |binding|
                 %HBox{ spacing: 12, valign: "center" }
                   %TextBlock{ text: #{binding[:label].inspect}, tone: "dim", size: "s" }
-                  %KeySelector{ key: #{binding[:key].inspect}, action: "keybind.#{binding[:id]}" }
+                  - if binding[:id] == 'WalkModifier' || binding[:id] == 'SprintModifier'
+                    %Dropdown{ label: "KEY", options: ["ALT", "SHIFT", "CTRL", "NONE"], value: #{binding[:mode_index]}, action: "keybind.#{binding[:id]}" }
+                  - else
+                    %KeySelector{ key: #{binding[:key].inspect}, mods: #{binding[:mods]}, action: "keybind.#{binding[:id]}" }
         %Button{ label: "#{t('settings.restore_defaults')}", action: "keybind.reset" }
       - if page == 4
         %Select{ label: "#{t('settings.graphics_quality')}", options: ["LOW", "MEDIUM", "HIGH", "EPIC"], value: #{graphics_quality}, action: "graphics.quality", tooltip: "Lower tiers reduce lighting and volumetric effects. Hardware features depend on GPU support." }
         %Slider{ label: "#{t('settings.ui_scale')}", value: #{ui_scale}, min: 0.5, max: 2.0, step: 0.05, unit: "×", action: "ui.scale", tooltip: "#{t('settings.ui_scale_hint')}" }
         %Slider{ label: "#{t('settings.view_distance')}", value: #{view_distance}, min: 0.5, max: 2.0, step: 0.05, unit: "×", action: "view.distance", tooltip: "#{t('settings.view_distance_hint')}" }
+        %Slider{ label: "#{t('settings.wetness_intensity')}", value: #{wetness_intensity}, min: 0.0, max: 1.0, step: 0.05, unit: "×", action: "visual.wetness", tooltip: "#{t('settings.wetness_intensity_hint')}" }
+        %Slider{ label: "#{t('settings.wind_intensity')}", value: #{wind_intensity}, min: 0.0, max: 2.0, step: 0.05, unit: "×", action: "visual.wind", tooltip: "#{t('settings.wind_intensity_hint')}" }
+        %Dropdown{ label: "#{t('settings.surf_detail')}", options: ["LOW", "MEDIUM", "HIGH"], value: #{surf_detail}, action: "visual.surf_detail", tooltip: "#{t('settings.surf_detail_hint')}" }
+        %Slider{ label: "#{t('settings.surf_spray')}", value: #{surf_spray}, min: 0.0, max: 1.0, step: 0.05, unit: "×", action: "visual.surf_spray", tooltip: "#{t('settings.surf_spray_hint')}" }
         %Dropdown{ label: "WINDOW MODE", options: ["FULLSCREEN", "BORDERLESS", "WINDOWED"], value: #{display_mode}, action: "display.mode" }
         %Toggle{ label: "FOLLOW SYSTEM RESOLUTION", value: #{display_follow_system}, on: "ON", off: "OFF", action: "display.follow_system" }
         %Dropdown{ label: "RESOLUTION", options: ["NATIVE", "3840×2160", "2560×1440", "1920×1080", "1600×900", "1366×768", "1280×720"], value: #{display_resolution}, action: "display.resolution" }

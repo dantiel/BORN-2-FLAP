@@ -59,9 +59,12 @@ def main():
             continue
 
         rules = unreal.PrimaryAssetRules()
-        rules.apply_recursively = True
-        rules.cook_rule = unreal.PrimaryAssetLabelCookRules.ALWAYS_COOK
-        rules.chunk_id = chunk_id
+        # UE 5.8 exposes PrimaryAssetRules as a struct — fields are set via
+        # set_editor_property, not attribute assignment, and the cook-rule enum
+        # is PrimaryAssetCookRule (not PrimaryAssetLabelCookRules).
+        rules.set_editor_property("apply_recursively", True)
+        rules.set_editor_property("cook_rule", unreal.PrimaryAssetCookRule.ALWAYS_COOK)
+        rules.set_editor_property("chunk_id", chunk_id)
 
         label.set_editor_property("label_assets_in_my_directory", True)
         label.set_editor_property("is_runtime_label", False)

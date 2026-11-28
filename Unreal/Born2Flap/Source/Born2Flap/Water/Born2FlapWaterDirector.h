@@ -17,6 +17,8 @@ class UMaterialParameterCollection;
 class UMaterialParameterCollectionInstance;
 class AWaterBodyOcean;
 class UGerstnerWaterWaves;
+class UNiagaraComponent;
+class UNiagaraSystem;
 
 UCLASS(BlueprintType)
 class BORN2FLAP_API AShiomoriWaterDirector : public AActor
@@ -43,11 +45,45 @@ public:
     // Central accessor (spawned once by ABorn2FlapGameMode on coast levels).
     static AShiomoriWaterDirector* Get(const UWorld* World);
 
+    // --- Volcanic rock registry -------------------------------------------
+    // Gathered once at BeginPlay from actors tagged "ShiomoriVolcanic" (the
+    // shiomori_volcanic.py outcrops, islet stacks, beach rocks, shoal ledges).
+    // The surf strip samples these for wave-rock shatter; the director detects
+    // open-water crest passages over piercing rocks and throws a pooled
+    // Niagara rock-burst (teal water column + white foam cloud).
+    struct FRockInfo
+    {
+        double X = 0.0, Y = 0.0;              // world XY (cm)
+        float TopZ = 0.0f;                    // highest point (cm)
+        float Radius = 100.0f;                // horizontal half-footprint (cm)
+        float ShoreDist = 0.0f;               // Y - Shore(X): distance into the wave field
+    };
+    const TArray<FRockInfo>& GetRocks() const { return Rocks; }
+
+    // Throw a one-shot rock spray burst (NS_SurfRockSpray) at rock RockIndex.
+    // Pooled: up to 12 recycled Niagara components, self-deactivating.
+    void BurstRockSpray(int32 RockIndex);
+
 protected:
     void ApplyParameters();      // push the full parameter set into the MPC
     void PushDynamic(float Time); // per-frame time / LOD / quality updates
     void SpawnNativeOcean();     // native UE5 Water system ocean + Gerstner waves
     void HideLegacyOceanMesh();  // hide the old flat translucent SM_OceanGrid
+    void GatherRocks();          // collect tagged volcanic rock actors once
+    void UpdateRockBreaks(float Dt); // open-water wave-over-rock burst detection
+
+    // --- Rock spray state --------------------------------------------------
+    TArray<FRockInfo> Rocks;
+    TArray<float> RockPrevCoverage;
+    TArray<float> RockCooldown;
+    float RockUpdateAccum = 0.0f;
+    // Per-pool-slot age since activation: force-deactivates stragglers so the
+    // burst pool recycles even if an emitter's loop behavior idles it forever.
+    TArray<float> RockBurstAge;
+    UPROPERTY(Transient)
+    TObjectPtr<UNiagaraSystem> RockBurstSystem;
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UNiagaraComponent>> RockBurstPool;
 
     // Authorable global ocean parameters. If ParametersAsset is set and loads,
     // its values override these inline defaults.

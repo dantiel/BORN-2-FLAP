@@ -19,17 +19,21 @@ def load_scope(source_name):
     return scope
 
 
-# 1) Breaking-surf foam -> v7 white.
+# 1) Breaking-surf foam -> v8 white + sun glow (also refreshes MPC_Weather).
 fin = load_scope('finish_weather_assets.py')
 fin['repair_breaking_surf']()
 
-# 2) M_Water + M_Shallows -> bright teal, reflective, turbulent.
+# 2) M_Water + M_Shallows -> bright teal, reflective, turbulent, white
+#    breaking-zone foam band (12..70 cm) with sun glow.
 cs = load_scope('create_shiomori_map.py')
-cs['water_material']('Water', (0.08, 0.52, 0.66), rough=0.02, specular=1.0,
-                     shore_color=(0.12, 0.54, 0.60))
-cs['water_material']('Shallows', (0.08, 0.50, 0.60), shore_color=(0.12, 0.56, 0.58))
+cs['water_material']('Water', (0.04, 0.55, 0.72), rough=0.02, specular=1.0,
+                     shore_color=(0.05, 0.64, 0.72))
+cs['water_material']('Shallows', (0.04, 0.52, 0.70), shore_color=(0.05, 0.60, 0.70))
 
-# 3) Foam texture facts (diagnostic).
+# 3) Shoreline foam M_Foam -> always white + sun glow.
+cs['foam_material']()
+
+# 4) Foam texture facts (diagnostic).
 tex = u.load_asset('/Water/Textures/Foam/T_WaterFlow_01_Foam_Tiled')
 if tex:
     try:

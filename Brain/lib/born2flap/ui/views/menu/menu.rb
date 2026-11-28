@@ -16,6 +16,9 @@ module Born2Flap
                 lang = locals[:lang] || I18n::DEFAULT
                 apply_mode = locals[:apply_mode] ? true : false
                 worlds = locals[:worlds] || []
+                manifest_loaded = locals[:manifest_loaded] != false
+                manifest_error = locals[:manifest_error].to_s
+                delete_pending = locals[:delete_pending].to_s
                 index = (locals[:world_index] || 0).to_i
                 world = worlds[index] || worlds.first || {}
                 weathers = world[:weathers] || ["clear"]
@@ -24,6 +27,18 @@ module Born2Flap
                 world_id = (world[:id] || "world").to_s
                 wind_dir = (world[:wind_dir] || 0).to_f
                 wind_speed = (world[:wind_speed] || 1).to_f
+
+                # DLC state for the selected world (overview stage): a DLC world
+                # that is not downloaded/current shows a disabled FLY + a
+                # download/update button with progress instead of travelling.
+                world_dlc = world[:dlc] ? true : false
+                world_available = world[:available] != false
+                world_installed = world[:installed] ? true : false
+                world_update_available = world[:update_available] ? true : false
+                world_downloading = world[:downloading] ? true : false
+                world_download_progress = (world[:download_progress] || 0.0).to_f
+                world_download_error = world[:download_error].to_s
+                world_delete_pending = world_dlc && delete_pending.casecmp?(world_id)
 
                 # Scenario tab: the world's scenario list (empty = no tab) and the
                 # current pick — 0 = free flight, 1+ = list index. Each scenario
@@ -51,11 +66,34 @@ module Born2Flap
                   menu_pages << I18n.t('menu.scenarios', lang: lang) unless scenarios.empty?
                 end
 
-                # Picker cards: every world carries its artwork key and a one-line
-                # brief for the all-maps overview stage.
+                # Picker cards: every world carries its artwork key, a one-line
+                # brief and its DLC state. DLC worlds that are not downloaded yet
+                # render a disabled name + a download/update button with progress.
                 picker_worlds = worlds.map do |w|
                   wid = (w[:id] || '').to_s
-                  w.merge(art: artwork_for(wid), brief: brief_for(w[:story]))
+                  dlc = w[:dlc] ? true : false
+                  available = w[:available] != false
+                  installed = w[:installed] ? true : false
+                  update_available = w[:update_available] ? true : false
+                  downloading = w[:downloading] ? true : false
+                  progress = (w[:download_progress] || 0.0).to_f
+                  recv = (w[:download_received] || 0).to_i
+                  total = (w[:download_total] || 0).to_i
+                  w.merge(
+                    art: artwork_for(wid),
+                    brief: brief_for(w[:story]),
+                    dlc: dlc,
+                    available: available,
+                    installed: installed,
+                    update_available: update_available,
+                    downloading: downloading,
+                    download_progress: progress,
+                    download_pct: (progress * 100.0).round,
+                    download_error: w[:download_error].to_s,
+                    download_label: download_label(dlc: dlc, downloading: downloading, update_available: update_available, lang: lang),
+                    download_status: download_status(downloading: downloading, recv: recv, total: total, lang: lang),
+                    delete_pending: delete_pending.casecmp?(wid)
+                  )
                 end
 
                 {
@@ -93,11 +131,54 @@ module Born2Flap
                   scenario_index: scenario_index,
                   fly_label: fly_label,
                   menu_pages: menu_pages,
-                  apply_mode: apply_mode
+                  apply_mode: apply_mode,
+                  # DLC catalogue state (banner when the manifest is unreachable).
+                  manifest_loaded: manifest_loaded,
+                  manifest_error: manifest_error,
+                  # DLC state for the selected world (overview FLY gate + download button).
+                  world_dlc: world_dlc,
+                  world_available: world_available,
+                  world_installed: world_installed,
+                  world_update_available: world_update_available,
+                  world_downloading: world_downloading,
+                  world_download_progress: world_download_progress,
+                  world_download_pct: (world_download_progress * 100.0).round,
+                  world_download_error: world_download_error,
+                  world_delete_pending: world_delete_pending,
+                  world_download_label: download_label(dlc: world_dlc, downloading: world_downloading, update_available: world_update_available, lang: lang)
                 }
               end
 
               private
+
+              # Button label for a DLC world's card/overview action: DOWNLOAD when
+              # not installed, UPDATE when installed-but-outdated, DOWNLOADING while
+              # a request is in flight (the button is disabled then).
+              def download_label(dlc:, downloading:, update_available:, lang:)
+                return "" unless dlc
+                if downloading
+                  I18n.t("menu.downloading", lang: lang)
+                elsif update_available
+                  I18n.t("menu.update", lang: lang)
+                else
+                  I18n.t("menu.download", lang: lang)
+                end
+              end
+             
+              # Live byte counter shown next to the progress bar while a download
+              # is in flight (e.g. "Downloading… 12.3 MB / 43.6 MB").
+              def download_status(downloading:, recv:, total:, lang:)
+                return "" unless downloading
+                if total.to_i > 0
+                  "#{I18n.t('menu.downloading', lang: lang)}… #{mb(recv)} / #{mb(total)}"
+                else
+                  "#{I18n.t('menu.downloading', lang: lang)}…"
+                end
+              end
+             
+              def mb(bytes)
+                "#{(bytes.to_f / (1024.0 * 1024.0)).round(1)} MB"
+              end
 
               # Splash artwork per world (the picker cards and the overview header
               # share the same /Game/UI/Elements/<name> key).

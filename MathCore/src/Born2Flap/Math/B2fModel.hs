@@ -101,6 +101,7 @@ encodeSection sp = JObject
   [ ("rest_camber", JNumber (spRestCamber sp))
   , ("reflex", JNumber (spReflex sp))
   , ("membrane_k", JNumber (spMembraneK sp))
+  , ("camber_cap", JNumber (spCamberCap sp))
   , ("membrane_tau", JNumber (spMembraneTau sp))
   ]
 
@@ -197,8 +198,9 @@ decodeSection value = do
   camber <- expectNumber "rest_camber" =<< reqField "rest_camber" fields
   reflex <- expectNumber "reflex" =<< reqField "reflex" fields
   mk <- expectNumber "membrane_k" =<< reqField "membrane_k" fields
+  cap <- maybe (Right 0.015) (expectNumber "camber_cap") (lookup "camber_cap" fields)
   tau <- expectNumber "membrane_tau" =<< reqField "membrane_tau" fields
-  Right (SectionProfile camber reflex mk tau)
+  Right (SectionProfile camber reflex mk cap tau)
 
 decodeStructure :: JValue -> Either String StructureProfile
 decodeStructure value = do

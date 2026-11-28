@@ -59,8 +59,10 @@ MPC_PATH = '/Game/Weather/MPC_Weather'
 MARKER = 'B2F TreeWind WPO v4'
 STRIP = 'B2F TreeWind WPO v'
 
-# Saturation: full sway at 8 m/s (quadratic below — drag ~ v^2).
-SAT = 0.125
+# Saturation: full sway at ~5.5 m/s (quadratic below — drag ~ v^2). The lower
+# threshold means the typical 2.5-4 m/s field already bends foliage hard, so
+# the wind is readable on the plants instead of only at storm force.
+SAT = 0.18
 
 
 def node(m, kind, **kw):
@@ -76,6 +78,12 @@ def connect(a, b, pin, out=''):
 
 def output(n, prop, out=''):
     assert lib.connect_material_property(n, out, getattr(u.MaterialProperty, 'MP_' + prop))
+
+
+def existing_input(m, prop):
+    n = lib.get_material_property_input_node(m, getattr(u.MaterialProperty, 'MP_' + prop))
+    out = lib.get_material_property_input_node_output_name(m, getattr(u.MaterialProperty, 'MP_' + prop))
+    return n, out or ''
 
 
 def custom(m, code, inputs, size=1):
@@ -188,9 +196,13 @@ def add_weed_wpo(mpc, material, lean, surge, flutter_amp, flutter_hz):
         'float leanb = s * %f;\n'
         'float surgeb = (env - 0.7) * 2.0 * s * %f;\n'
         'float flutter = sin(T * %f * 6.28318 + ph) * env * s * %f;\n'
-        'float amp = leanb + surgeb + flutter;\n'
-        'return float3(d.x, d.y, 0.0) * amp;'
-    ) % (lean, surge, flutter_hz, flutter_amp)
+        'float tumble = sin(T * 0.77 * 6.28318 + ph * 1.9) * env * s * %f;\n'
+        'float amp = (leanb + surgeb + flutter) * 1.4;\n'
+        'float3 off = float3(d.x, d.y, 0.0) * amp;\n'
+        'off.x += -d.y * tumble;\n'
+        'off.y += d.x * tumble;\n'
+        'return off;'
+    ) % (lean, surge, flutter_hz, flutter_amp, flutter_amp * 0.5)
     wpo = custom(material, code, {'Wind': wind, 'WP': wp, 'T': t}, 3)
     wpo.set_editor_property('desc', MARKER)
     output(wpo, 'WORLD_POSITION_OFFSET')
@@ -225,11 +237,89 @@ def add_wind_wpo(mpc, material, lean, surge, sway, flutter_amp, flutter_hz, wave
         'float surgeb = (gust - 0.5) * 2.0 * env * s * %f * shape;\n'
         'float swayb = sin(T * hz * 6.28318 + ph + hn * %f) * s * %f * shape * (0.35 + 0.65 * env);\n'
         'float flutter = sin(T * %f * 6.28318 + ph * 3.7 + hn * %f) * hn * s * %f * (0.35 + 0.65 * env);\n'
-        'float amp = leanb + surgeb + swayb + flutter;\n'
+        'float tumble = sin(T * 0.83 * 6.28318 + ph * 2.3 + hn * 2.9) * s * %f * shape * (0.30 + 0.70 * env);\n'
+        'float amp = (leanb + surgeb + swayb + flutter) * 1.4;\n'
         'float3 off = float3(d.x, d.y, 0.0) * amp;\n'
+        'off.x += -d.y * tumble;\n'
+        'off.y += d.x * tumble;\n'
         'off.z -= min(0.5 * amp * amp / H * hn, H * hn);\n'
         'return off;'
-    ) % (sway_hz, taper, lean, surge, wave, sway, flutter_hz, wave, flutter_amp)
+    ) % (sway_hz, taper, lean, surge, wave, sway, flutter_hz, wave, flutter_amp, flutter_amp * 0.55)
+    wpo = custom(material, code, {'Wind': wind, 'WP': wp, 'OP': op, 'OB': ob, 'T': t}, 3)
+    wpo.set_editor_property('desc', MARKER)
+    # The wet-grass tool (wet_grass_blades.py) chains its droop node ON TOP of
+    # this WPO: TreeWind -> WetBlade -> WPO. strip_old() removed the previous
+    # TreeWind node, so re-wire the new one into the WetBlade node instead of
+    # replacing the property connection (which would orphan the rain droop).
+    wpo_in, _ = existing_input(material, 'WORLD_POSITION_OFFSET')
+    if wpo_in is not None and (wpo_in.get_editor_property('desc') or '') == 'B2F WetBlade v1':
+        connect(wpo, wpo_in, 'WPO')
+    else:
+        output(wpo, 'WORLD_POSITION_OFFSET')
+    return True
+
+
+def add_palm_wpo(mpc, material, lean, surge, sway, frond, twist, taper):
+    """Bend a Yunsha OasisPalm — a real bend, not a rigid crown translation.
+
+    The palm is ONE mesh (4 slots: crown bits, crown fronds, trunk) with the
+    pivot at the base. A plain height-shear read as "the crown slides sideways
+    but never bends", so this model bends around the crown pivot instead:
+
+      * trunk pole-bend: base-anchored height curvature (hshape) — the trunk
+        arcs downwind like a flexible rod, tips moving most;
+      * frond arc: a RADIAL bend (rshape) from the crown axis, so each frond
+        arcs at its tip while its base stays attached to the crown — the
+        signature palm bow;
+      * per-frond decorrelation: az = atan2(rel.y, rel.x) is a unique phase
+        per frond, so individual leaves move out of step (never a rigid crown);
+      * twist: a tangential component around the crown axis (a little rotation);
+      * gust-driven: the same advected frozen-turbulence field as the trees,
+        so a gust front lays the crown over and releases it.
+
+    Height-based lean/surge/sway constants are SHARED across all four slots so
+    trunk and crown never separate at the seam; frond/twist are crown-only
+    (zero for the trunk slot).
+    """
+    strip_old(material)
+    wind = node(material, 'CollectionParameter', collection=mpc, parameter_name='Wind')
+    wp = world_pos(material)
+    op = node(material, 'ObjectPositionWS')
+    ob = node(material, 'ObjectBounds')
+    t = node(material, 'Time')
+    code = (
+        'float3 w = float3(Wind.x, Wind.y, 0.0);\n'
+        'float len = length(w);\n'
+        'float s = pow(clamp(len * %f, 0.0, 1.0), 2.0);\n'
+        'float3 d = len > 0.0001 ? w / len : float3(1.0, 0.0, 0.0);\n'
+        'float H = max(OB.z * 2.0, 1.0);\n'
+        'float3 rel = WP - OP;\n'
+        'float hn = saturate(rel.z / H);\n'
+        'float r = length(rel.xy);\n'
+        'float R = H * 0.30;\n'
+        'float2 xz = (float2(WP.x, WP.y) - d.xy * len * T) * 0.00015;\n'
+    ) % (SAT,)
+    code += _flat_noise('n1', 'xz')
+    code += _flat_noise('n2', 'xz * 2.7 - T * 0.05')
+    code += (
+        'float gust = n1v * 0.6 + n2v * 0.4;\n'
+        'float env = 0.45 + 0.6 * gust;\n'
+        'float ph = OP.x * 0.0013 + OP.y * 0.0017;\n'
+        'float az = atan2(rel.y, rel.x);\n'
+        'float hshape = pow(hn, %f);\n'
+        'float rshape = pow(saturate(r / R), 1.4);\n'
+        'float leanb = s * %f * hshape;\n'
+        'float surgeb = (gust - 0.5) * 2.0 * env * s * %f * hshape;\n'
+        'float swayb = sin(T * 0.8 * 6.28318 + ph + hn * 1.6) * s * %f * hshape * (0.35 + 0.65 * env);\n'
+        'float frondb = s * %f * rshape * (0.55 + 0.45 * sin(T * 0.9 + az));\n'
+        'float twistb = sin(T * 1.1 + az * 2.0) * s * %f * rshape * env;\n'
+        'float amp = leanb + surgeb + swayb + frondb;\n'
+        'float3 off = float3(d.x, d.y, 0.0) * amp;\n'
+        'off.x += -d.y * twistb;\n'
+        'off.y += d.x * twistb;\n'
+        'off.z -= min(0.5 * amp * amp / H * hn, H * hn) * 0.6;\n'
+        'return off;'
+    ) % (taper, lean, surge, sway, frond, twist)
     wpo = custom(material, code, {'Wind': wind, 'WP': wp, 'OP': op, 'OB': ob, 'T': t}, 3)
     wpo.set_editor_property('desc', MARKER)
     output(wpo, 'WORLD_POSITION_OFFSET')
@@ -245,20 +335,20 @@ def add_wind_wpo(mpc, material, lean, surge, sway, flutter_amp, flutter_hz, wave
 # trees carry a large lean because their height^2 taper confines it to the
 # crown tips; the trunk's own vertices (low hn) barely move.
 FOLIAGE = [
-    ('/Game/Nature/M_fir_sapling_medium_Foliage', 150, 65, 38, 18, 1.3, 1.7, 1.1, 2.0, 0.00015),
-    ('/Game/Nature/M_island_tree_01_Foliage', 170, 75, 42, 22, 1.2, 1.7, 1.0, 2.0, 0.00015),
-    ('/Game/Nature/M_jacaranda_tree_Foliage', 165, 72, 40, 24, 1.3, 1.7, 1.0, 2.0, 0.00015),
-    ('/Game/Nature/M_calathea_orbifolia_01_Foliage', 85, 38, 22, 15, 1.4, 1.6, 1.1, 2.0, 0.00015),
-    ('/Game/Nature/M_anthurium_botany_01_Foliage', 80, 35, 20, 14, 1.5, 1.5, 1.1, 2.0, 0.00015),
-    ('/Game/Nature/M_fern_02_Foliage', 95, 42, 24, 17, 1.5, 1.4, 1.2, 2.0, 0.00015),
-    ('/Game/Ravenstonefield/Materials/M_AutumnLeaves', 165, 72, 40, 24, 1.3, 1.7, 1.0, 2.0, 0.00015),
-    ('/Game/Shiomori/Materials/M_Bush', 105, 46, 26, 17, 1.4, 1.6, 1.2, 2.0, 0.00015),
-    ('/Game/Shiomori/Materials/M_East_shrub_02', 95, 42, 24, 15, 1.4, 1.6, 1.2, 2.0, 0.00015),
-    ('/Game/Shiomori/Materials/M_CampusBlossom', 115, 50, 28, 18, 1.3, 1.6, 1.1, 2.0, 0.00015),
-    ('/Game/Shiomori/Materials/M_CampusBlossomLight', 115, 50, 28, 18, 1.3, 1.6, 1.1, 2.0, 0.00015),
-    ('/Game/Shiomori/Materials/M_CampusPineNeedles', 95, 42, 24, 15, 1.5, 1.5, 1.1, 2.0, 0.00015),
-    ('/Game/Shiomori/Materials/M_Crop', 120, 52, 30, 20, 1.4, 1.5, 1.2, 2.0, 0.00015),
-    ('/Game/Training/M_Leaves', 140, 60, 34, 21, 1.3, 1.6, 1.1, 2.0, 0.00015),
+    ('/Game/Nature/M_fir_sapling_medium_Foliage', 185, 80, 48, 22, 1.3, 1.7, 1.1, 2.0, 0.00015),
+    ('/Game/Nature/M_island_tree_01_Foliage', 205, 92, 52, 26, 1.2, 1.7, 1.0, 2.0, 0.00015),
+    ('/Game/Nature/M_jacaranda_tree_Foliage', 200, 88, 50, 28, 1.3, 1.7, 1.0, 2.0, 0.00015),
+    ('/Game/Nature/M_calathea_orbifolia_01_Foliage', 100, 45, 26, 17, 1.4, 1.6, 1.1, 2.0, 0.00015),
+    ('/Game/Nature/M_anthurium_botany_01_Foliage', 95, 42, 24, 16, 1.5, 1.5, 1.1, 2.0, 0.00015),
+    ('/Game/Nature/M_fern_02_Foliage', 110, 50, 28, 19, 1.5, 1.4, 1.2, 2.0, 0.00015),
+    ('/Game/Ravenstonefield/Materials/M_AutumnLeaves', 200, 88, 52, 30, 1.3, 1.7, 1.0, 2.0, 0.00015),
+    ('/Game/Shiomori/Materials/M_Bush', 122, 54, 30, 19, 1.4, 1.6, 1.2, 2.0, 0.00015),
+    ('/Game/Shiomori/Materials/M_East_shrub_02', 110, 50, 28, 17, 1.4, 1.6, 1.2, 2.0, 0.00015),
+    ('/Game/Shiomori/Materials/M_CampusBlossom', 132, 58, 32, 20, 1.3, 1.6, 1.1, 2.0, 0.00015),
+    ('/Game/Shiomori/Materials/M_CampusBlossomLight', 132, 58, 32, 20, 1.3, 1.6, 1.1, 2.0, 0.00015),
+    ('/Game/Shiomori/Materials/M_CampusPineNeedles', 110, 50, 28, 17, 1.5, 1.5, 1.1, 2.0, 0.00015),
+    ('/Game/Shiomori/Materials/M_Crop', 138, 60, 34, 22, 1.4, 1.5, 1.2, 2.0, 0.00015),
+    ('/Game/Training/M_Leaves', 160, 70, 40, 24, 1.3, 1.6, 1.1, 2.0, 0.00015),
 ]
 
 # Grass hinges at the base (taper 1.0) and rides a finer gust scale — blades
@@ -266,30 +356,45 @@ FOLIAGE = [
 # height, so a monsoon lays the sward flat (the bow-shortening clamp stops
 # the tips sinking below the base) while moderate wind holds a visible tilt.
 GRASS = [
-    ('/Game/Nature/M_grass_medium_01_Foliage', 55, 26, 12, 10, 1.7, 1.1, 1.4, 1.0, 0.0009),
+    ('/Game/Nature/M_grass_medium_01_Foliage', 105, 54, 26, 17, 1.7, 1.1, 1.4, 1.0, 0.0009),
     # Campus periwinkle: a weak creeping flower — the lean lays it over hard at
     # full wind, but its base (hn ~= 0) stays anchored.
-    ('/Game/Nature/M_CampusPeriwinkle', 38, 18, 10, 8, 1.6, 1.3, 1.3, 1.0, 0.0009),
-    ('/Game/Ravenstonefield/Materials/M_DryGrass', 52, 24, 11, 9, 1.7, 1.1, 1.4, 1.0, 0.0009),
-    ('/Game/Ravenstonefield/Materials/M_ManagedGrass', 48, 22, 10, 8, 1.7, 1.1, 1.4, 1.0, 0.0009),
+    ('/Game/Nature/M_CampusPeriwinkle', 60, 30, 15, 11, 1.6, 1.3, 1.3, 1.0, 0.0009),
+    ('/Game/Ravenstonefield/Materials/M_DryGrass', 100, 52, 25, 16, 1.7, 1.1, 1.4, 1.0, 0.0009),
+    ('/Game/Ravenstonefield/Materials/M_ManagedGrass', 96, 50, 24, 15, 1.7, 1.1, 1.4, 1.0, 0.0009),
 ]
 
 # Wildflowers: (path, lean cm, surge cm, flutter cm, flutter Hz). Stem and
 # petals share identical constants so the flower head follows the stem top
 # exactly. Weeds are weak — the lean lays them over hard at full wind.
 WEEDS = [
-    ('/Game/Ravenstonefield/Materials/M_FlowerStem', 45, 18, 8, 1.0),
-    ('/Game/Ravenstonefield/Materials/M_FlowerWhite', 45, 18, 8, 1.0),
-    ('/Game/Ravenstonefield/Materials/M_FlowerGold', 45, 18, 8, 1.0),
-    ('/Game/Ravenstonefield/Materials/M_FlowerPurple', 45, 18, 8, 1.0),
+    ('/Game/Ravenstonefield/Materials/M_FlowerStem', 62, 28, 14, 1.0),
+    ('/Game/Ravenstonefield/Materials/M_FlowerWhite', 62, 28, 14, 1.0),
+    ('/Game/Ravenstonefield/Materials/M_FlowerGold', 62, 28, 14, 1.0),
+    ('/Game/Ravenstonefield/Materials/M_FlowerPurple', 62, 28, 14, 1.0),
+    # Meadow species colonies (create_meadow_species.py): wheat stands stiff
+    # but bows in gusts; nettles lay over hard.
+    ('/Game/Ravenstonefield/Materials/M_Wheat', 58, 26, 13, 1.0),
+    ('/Game/Ravenstonefield/Materials/M_Nettle', 48, 22, 11, 1.0),
 ]
 
 BARK = [
-    ('/Game/Nature/M_FirBark', 150, 65, 38, 5, 0.6, 2.2, 1.1, 2.0, 0.00015),
+    ('/Game/Nature/M_FirBark', 185, 80, 48, 6, 0.6, 2.2, 1.1, 2.0, 0.00015),
     ('/Game/Shiomori/Materials/M_CoastalBark', 140, 60, 34, 5, 0.6, 2.2, 1.1, 2.0, 0.00015),
     ('/Game/Ravenstonefield/Materials/M_tree_small_02_branch_diff', 140, 60, 32, 9, 0.8, 1.9, 1.0, 2.0, 0.00015),
     ('/Game/Ravenstonefield/Materials/M_tree_small_02_diff', 140, 60, 32, 4, 0.6, 2.2, 1.0, 2.0, 0.00015),
     ('/Game/Ravenstonefield/Materials/M_dead_tree_trunk_diff', 8, 5, 10, 2, 0.5, 2.4, 0.7, 2.0, 0.00015),
+]
+
+# Yunsha OasisPalm: (path, lean cm, surge cm, sway cm, frond cm, twist cm, taper).
+# Height-based lean/surge/sway are SHARED across all four slots so trunk and
+# crown bend together; frond (radial arc) and twist (tangential rotation) are
+# crown-only, zero for the trunk slot (which bends as a plain pole).
+PALM = [
+    ('/Game/WorldAssets/Yunsha/OasisPalm/Materials/M_PalmFrond0', 260, 115, 62, 120, 28, 2.0),
+    ('/Game/WorldAssets/Yunsha/OasisPalm/Materials/M_PalmFrond1', 260, 115, 62, 120, 28, 2.0),
+    ('/Game/WorldAssets/Yunsha/OasisPalm/Materials/M_PalmFrond2', 260, 115, 62, 150, 36, 2.0),
+    ('/Game/WorldAssets/Yunsha/OasisPalm/Materials/M_PalmFrond3', 260, 115, 62, 0, 0, 2.0),
 ]
 
 
@@ -331,6 +436,29 @@ def main():
             continue
         try:
             changed = add_weed_wpo(mpc, m, lean, surge, flut, hz)
+            if changed:
+                rc = lib.recompile_material(m)
+                if len(rc) != 0:
+                    u.log_warning('B2F_TREEWIND compile errors in %s: %s' % (path, ' | '.join(rc)))
+                if not ela.save_loaded_asset(m):
+                    raise RuntimeError('could not save ' + path)
+                added += 1
+                u.log('B2F_TREEWIND swayed ' + path)
+            else:
+                skipped += 1
+        except Exception as exc:
+            u.log_warning('B2F_TREEWIND failed %s: %s' % (path, exc))
+    for path, lean, surge, sway, frond, twist, taper in PALM:
+        if not ela.does_asset_exist(path):
+            u.log_warning('B2F_TREEWIND missing material: ' + path)
+            missing += 1
+            continue
+        m = u.load_asset(path)
+        if not isinstance(m, u.Material):
+            missing += 1
+            continue
+        try:
+            changed = add_palm_wpo(mpc, m, lean, surge, sway, frond, twist, taper)
             if changed:
                 rc = lib.recompile_material(m)
                 if len(rc) != 0:

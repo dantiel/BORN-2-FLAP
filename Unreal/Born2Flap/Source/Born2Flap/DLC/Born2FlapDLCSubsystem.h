@@ -5,6 +5,8 @@
 #include "Interfaces/IHttpRequest.h"
 #include "Born2FlapDLCSubsystem.generated.h"
 
+class FPakPlatformFile;
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDLCDownloadComplete, FName, WorldName, bool, bSuccess);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDLCManifestLoaded, bool, bSuccess);
 
@@ -50,9 +52,40 @@ public:
     UFUNCTION(BlueprintPure, Category = "DLC")
     FString GetWorldVersion(FName WorldName) const;
 
+    /** True if the world ships as downloadable DLC (has a chunk id != 0). */
+    UFUNCTION(BlueprintPure, Category = "DLC")
+    bool IsDlcWorld(FName WorldName) const;
+
+    /** True if the world's DLC pak file is present on disk (base worlds always true). */
+    UFUNCTION(BlueprintPure, Category = "DLC")
+    bool IsWorldInstalled(FName WorldName) const;
+
+    /** True if the world is installed but the manifest reports a newer version (drives the UPDATE button). */
+    UFUNCTION(BlueprintPure, Category = "DLC")
+    bool IsUpdateAvailable(FName WorldName) const;
+
+    /** Byte progress of an in-flight (or last) download. OutProgress is 0..1 (0 when total is unknown). */
+    void GetDownloadProgress(FName WorldName, float& OutProgress, int64& OutReceived, int64& OutTotal) const;
+
+    /** Human-readable reason the last download of this world failed (empty = no error). */
+    UFUNCTION(BlueprintPure, Category = "DLC")
+    FString GetDownloadError(FName WorldName) const;
+
+    /** Human-readable reason the most recent manifest fetch failed (empty = none). */
+    UFUNCTION(BlueprintPure, Category = "DLC")
+    FString GetManifestError() const;
+
     /** Begin downloading (and mounting) the world's DLC pak. Broadcasts OnDownloadComplete. */
     UFUNCTION(BlueprintCallable, Category = "DLC")
     void RequestWorldDownload(FName WorldName);
+
+    /** Cancel an in-flight download for this world. Broadcasts OnDownloadComplete(false). */
+    UFUNCTION(BlueprintCallable, Category = "DLC")
+    void CancelWorldDownload(FName WorldName);
+
+    /** Delete an installed DLC world's pak + version file to free device space. Base worlds always return false. */
+    UFUNCTION(BlueprintCallable, Category = "DLC")
+    bool DeleteWorld(FName WorldName);
 
     /** Fired on the game thread when a RequestWorldDownload finishes. */
     UPROPERTY(BlueprintAssignable, Category = "DLC")
@@ -91,14 +124,24 @@ private:
 
     void StartDownload(FName WorldName);
     void OnDownloadFinished(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bSucceeded, FName WorldName);
+    void OnRequestProgress(FHttpRequestPtr Request, uint64 BytesSent, uint64 BytesReceived, FName WorldName);
 
     bool IsVersionCurrent(FName WorldName, const FWorldManifestEntry& Entry) const;
     void WriteVersionFile(FName WorldName, const FString& Version) const;
     bool VerifyDownload(const TArray<uint8>& Data, const FWorldManifestEntry* Entry, FString& OutError) const;
+    FPakPlatformFile* GetPakPlatformFile() const;
+    bool MountPakFile(const FString& PakPath) const;
+    void UnmountPakFile(const FString& PakPath) const;
 
     TSet<FName> Downloading;
     TArray<FName> PendingRequests;
     TMap<FName, FWorldManifestEntry> Manifest;
+    TMap<FName, int64> DownloadReceived;
+    TMap<FName, int64> DownloadTotal;
+    TMap<FName, FString> DownloadErrors;   // world -> last failure reason (empty on success)
+    TMap<FName, FHttpRequestPtr> ActiveRequests; // in-flight request per world (for cancel)
+    TSet<FName> Cancelled;                 // worlds whose request was cancelled (skip error reporting)
+    FString ManifestError;                 // last manifest fetch failure reason (empty on success)
     bool bManifestLoaded = false;
     bool bManifestLoading = false;
 };

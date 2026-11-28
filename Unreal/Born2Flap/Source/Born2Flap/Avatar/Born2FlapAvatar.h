@@ -53,6 +53,10 @@ public:
     // and hold it there; BeginThrow() then completes the throw on release.
     void BeginThrowWindup();
     bool IsThrowWindup() const { return bThrowWindup; }
+    // Abort any wind-up/throw pose without firing the release: drops the arm
+    // and returns to the idle/walk selection next tick. Used by ResetFlight
+    // when R interrupts a hold or a throw refused by a disarmed flight core.
+    void CancelThrowPose();
     // Gaze pitch at the throw aim (degrees, up positive). Drives the wind-up
     // lean so the throw is articulated in height as well as direction.
     void SetThrowAimPitch(float PitchDeg);

@@ -33,7 +33,8 @@ sectionFrame :: WingShape -> SpanStation -> Double -> Double -> Double
 sectionFrame wp station side stroke incidence bend slope twist =
   let rad x=x*pi/180
       mount=rad(wsMountAngleDeg wp); servo=rad(wsServoPitchDeg wp)
-      sweep=mount+rad(wsArmAngleDeg wp)
+      sweep0=mount+rad(wsArmAngleDeg wp)
+      sweep=sweep0+spanSweep station
       axis=Vec3 (cos mount*cos servo) (side*sin mount*cos servo) (sin servo)
       turn=rotateAxis (side*stroke) axis
       dihedral=spanDihed station+atan slope
@@ -45,7 +46,7 @@ sectionFrame wp station side stroke incidence bend slope twist =
       angle=incidence+spanTwist station+twist+servo+rad(wsWingPitchDeg wp)
       chord=add (scale (cos angle)(turn chord0)) (scale (sin angle)(turn normal0))
       normal=add (scale (cos angle)(turn normal0)) (scale (-sin angle)(turn chord0))
-      spanRest=rotateAxis (spanDihed station) bendAxis spanFlat
+      spanRest=rotateAxis (spanDihed station) bendAxis (Vec3 (-sin sweep0) (side*cos sweep0) 0)
       bendNormal=turn(rotateAxis (spanDihed station) bendAxis (Vec3 0 0 1))
       radius=wsShoulderM wp+wsSpanM wp*spanFraction station
       leading=add (Vec3 0 0 (wsRootHeightM wp))

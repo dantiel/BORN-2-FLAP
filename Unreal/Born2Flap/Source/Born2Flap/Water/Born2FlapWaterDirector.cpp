@@ -22,6 +22,9 @@
 #include "Components/StaticMeshComponent.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
+#include "Water/Born2FlapSurf.h"
 
 AShiomoriWaterDirector::AShiomoriWaterDirector()
 {
@@ -92,6 +95,12 @@ void AShiomoriWaterDirector::BeginPlay()
     {
         SpawnNativeOcean();
     }
+
+    // Volcanic rocks: registry for the surf strip's wave-rock shatter and the
+    // director's open-water crest bursts. Missing NS_SurfRockSpray → no rock
+    // spray, never a null renderer.
+    GatherRocks();
+    RockBurstSystem = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SurfRockSpray"));
 }
 
 float AShiomoriWaterDirector::GetWaterHeightAt(float X, float Y) const
@@ -249,6 +258,27 @@ void AShiomoriWaterDirector::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     TimeSeconds = GetWorld()->GetTimeSeconds();
+
+    // Age pooled rock-burst components; force-deactivate overstayers so the
+    // pool always has a free slot for the next crest-over-rock impact.
+    for (int32 I = 0; I < RockBurstPool.Num(); ++I)
+    {
+        UNiagaraComponent* C = RockBurstPool[I];
+        if (!C || !C->IsActive()) continue;
+        if (!RockBurstAge.IsValidIndex(I)) { RockBurstAge.Add(0.0f); }
+        RockBurstAge[I] += DeltaSeconds;
+        if (RockBurstAge[I] > 4.5f) C->Deactivate();
+    }
+
+    // Open-water rock bursts: throttled crest-passage detection over every
+    // piercing rock beyond the surf strip's reach (islet stacks, shoal ledges,
+    // reef fragments). Cheap: one height query per rock per pass.
+    RockUpdateAccum += DeltaSeconds;
+    if (RockUpdateAccum >= 0.12f)
+    {
+        UpdateRockBreaks(RockUpdateAccum);
+        RockUpdateAccum = 0.0f;
+    }
     if(auto* GM=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
     {
         const FVector Wind=GM->WindAt(GetActorLocation(),TimeSeconds);
@@ -331,4 +361,117 @@ void AShiomoriWaterDirector::Tick(float DeltaSeconds)
         const float LOD = FMath::Clamp((Dist - 2000.0f) / 18000.0f, 0.0f, 1.0f);
         MPCInstance->SetScalarParameterValue(WaterLOD, LOD);
     }
+}
+
+void AShiomoriWaterDirector::GatherRocks()
+{
+    Rocks.Reset();
+    // Only the rock/stone sub-tags of the volcanic set — trees and grass
+    // pockets share the ShiomoriVolcanic parent tag but must not read as
+    // splash sources.
+    static const TArray<FName> Vegetation = {
+        FName(TEXT("Island tree")), FName(TEXT("Island grass pocket")),
+        FName(TEXT("Shoal tree")), FName(TEXT("Shoal grass pocket")),
+        FName(TEXT("Shoal fern"))
+    };
+    for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+    {
+        AActor* A = *It;
+        if (!A || !A->ActorHasTag(TEXT("ShiomoriVolcanic")))
+            continue;
+        bool bVegetation = false;
+        for (const FName& V : Vegetation)
+            if (A->ActorHasTag(V)) { bVegetation = true; break; }
+        if (bVegetation)
+            continue;
+        const FBox Bounds = A->GetComponentsBoundingBox(true);
+        if (!Bounds.IsValid)
+            continue;
+        const FVector C = A->GetActorLocation();
+        const FVector Ext = Bounds.GetExtent();
+        FRockInfo R;
+        R.X = C.X;
+        R.Y = C.Y;
+        R.TopZ = Bounds.Max.Z;
+        // Horizontal half-footprint: the smaller of the XY extents, floored so
+        // tiny stones still read as a splash point.
+        R.Radius = FMath::Max(40.0f, FMath::Min(Ext.X, Ext.Y));
+        R.ShoreDist = R.Y - Born2FlapSurf::Shore(R.X);
+        Rocks.Add(R);
+    }
+    UE_LOG(LogTemp, Log, TEXT("WATERDIRECTOR rocks=%d"), Rocks.Num());
+}
+
+void AShiomoriWaterDirector::UpdateRockBreaks(float Dt)
+{
+    if (Rocks.Num() != RockPrevCoverage.Num())
+    {
+        RockPrevCoverage.SetNumZeroed(Rocks.Num());
+        RockCooldown.SetNumZeroed(Rocks.Num());
+    }
+    for (int32 I = 0; I < Rocks.Num(); ++I)
+    {
+        const FRockInfo& R = Rocks[I];
+        // The surf strip owns the shore-break zone (it deforms and bursts
+        // these rocks itself); the director only handles open-water rocks.
+        if (R.ShoreDist <= 6200.0)
+            continue;
+        // Fully submerged rock: waves roll over without breaking.
+        if (R.TopZ <= Parameters.OceanLevel - 90.0f)
+            continue;
+        RockCooldown[I] -= Dt;
+        // Coverage: water surface above the rock's top. A rising-edge crossing
+        // = a wave crest just slammed into the rock → teal column + foam cloud.
+        const float Surface = GetWaterHeightAt(R.X, R.Y);
+        const float Coverage = Surface - (R.TopZ - 25.0f);
+        if (Coverage > 12.0f && RockPrevCoverage[I] <= 12.0f && RockCooldown[I] <= 0.0f)
+        {
+            BurstRockSpray(I);
+            RockCooldown[I] = 1.5f;
+        }
+        RockPrevCoverage[I] = Coverage;
+    }
+}
+
+void AShiomoriWaterDirector::BurstRockSpray(int32 RockIndex)
+{
+    if (!RockBurstSystem || !Rocks.IsValidIndex(RockIndex))
+        return;
+    // Recycle the first free slot — or any slot whose burst overstayed its
+    // welcome (age gate), so the pool never starves even if an emitter idles.
+    UNiagaraComponent* Comp = nullptr;
+    int32 PoolIdx = INDEX_NONE;
+    for (int32 I = 0; I < RockBurstPool.Num(); ++I)
+    {
+        UNiagaraComponent* C = RockBurstPool[I];
+        if (!C) continue;
+        const bool bOverstay = RockBurstAge.IsValidIndex(I) && RockBurstAge[I] > 4.5f;
+        if (!C->IsActive() || bOverstay)
+        {
+            Comp = C;
+            PoolIdx = I;
+            break;
+        }
+    }
+    if (!Comp)
+    {
+        if (RockBurstPool.Num() >= 12)
+            return;
+        Comp = NewObject<UNiagaraComponent>(this);
+        Comp->SetAsset(RockBurstSystem);
+        Comp->SetAutoActivate(false);
+        Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Comp->SetCastShadow(false);
+        AddInstanceComponent(Comp);
+        RockBurstPool.Add(Comp);
+        RockBurstAge.Add(0.0f);
+        PoolIdx = RockBurstPool.Num() - 1;
+    }
+    const FRockInfo& R = Rocks[RockIndex];
+    const float WZ = GetWaterHeightAt(R.X, R.Y);
+    // Burst at the wave surface where it meets the rock — never below the
+    // rock top, so the spray erupts from the impact point.
+    Comp->SetWorldLocation(FVector(R.X, R.Y, FMath::Max(WZ, R.TopZ)));
+    if (RockBurstAge.IsValidIndex(PoolIdx)) RockBurstAge[PoolIdx] = 0.0f;
+    Comp->Activate(true);
 }

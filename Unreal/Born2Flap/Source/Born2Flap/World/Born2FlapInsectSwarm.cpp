@@ -76,11 +76,11 @@ FVector ABorn2FlapInsectSwarm::PickVegetationHome(FRandomStream& R) const
         { -53500.0, -45000.0,   2000.0, 19000.0, 1.5f }, // island approach + sheltered lagoon
         { -47500.0, -43000.0,  16000.0, 21000.0, 1.0f }, // volcanic islet shore
         // --- Background: the main beach vegetation (thinner, still populated) ---
-        { -44900.0, -40000.0,   -850.0,  7600.0, 0.9f }, // coastal thicket west
-        {  40000.0,  44900.0,   -850.0,  7600.0, 0.9f }, // coastal thicket east
-        { -44500.0,  44500.0,  -6500.0, -5400.0, 0.7f }, // backshore scrub
-        { -44000.0,  44000.0, -19500.0, -12700.0, 0.6f }, // cultivated fields
-        { -48000.0,  48000.0, -34000.0, -19600.0, 0.5f }, // hinterland woodland
+        { -44900.0, -40000.0,   -850.0,  7600.0, 0.35f }, // coastal thicket west
+        {  40000.0,  44900.0,   -850.0,  7600.0, 0.35f }, // coastal thicket east
+        { -44500.0,  44500.0,  -6500.0, -5400.0, 0.30f }, // backshore scrub
+        { -44000.0,  44000.0, -19500.0, -12700.0, 0.25f }, // cultivated fields
+        { -48000.0,  48000.0, -34000.0, -19600.0, 0.20f }, // hinterland woodland
     };
     float Total = 0.f;
     for (const FVegZone& Z : Zones) Total += Z.Weight;
@@ -280,44 +280,36 @@ void ABorn2FlapInsectSwarm::BeginPlay()
         bIsNight = Born2FlapWeather::DayTime(C.Time).Night;
     }
     const float Windiness = FMath::Clamp((Weather.WindSpeed + Weather.Gust) / 5.0f, 0.0f, 1.0f);
-    FlightCeiling = FMath::Lerp(1400.0f, 450.0f, Windiness);
+    FlightCeiling = FMath::Lerp(650.0f, 250.0f, Windiness);
     if (Weather.Rain) FlightCeiling *= 0.7f;
     if (Weather.Snow) FlightCeiling = 200.0f;
     for (int32 T = 0; T < (int32)EInsectType::Count; ++T)
     {
         const FSpecies* S = Species((EInsectType)T);
         const float A = WeatherActivity((EInsectType)T);
-        SwarmCounts[T] = FMath::Max(0, FMath::RoundToInt(S->SwarmCount * A));
+        // Halved speck population: the columns read as abstract rising noise
+        // from flight altitude; fewer + lower specks read as insects instead.
+        SwarmCounts[T] = FMath::Max(0, FMath::RoundToInt(S->SwarmCount * A * 0.5f));
         HeroCounts[T]  = FMath::Max(0, FMath::RoundToInt(S->HeroCount * A));
     }
     // Heroes are the detailed, catchable individuals — always real meshes.
     BuildHeroes();
-    // The cheap speck swarm migrates to GPU-Niagara on HIGH/EPIC; the ISM path
-    // stays as the software fallback (LOW/MEDIUM, or when the system is absent).
-    bNiagaraSwarm = Born2FlapGraphics::SupportsNiagara();
-    if (SwarmFX)
+    // GPU-Niagara swarm (re-enabled): the speck swarm runs as a Niagara
+    // particle system whenever the asset is present, with the CPU ISM boids as
+    // the fallback path (missing asset / platforms without Niagara). Heroes
+    // remain real meshes regardless.
+    UNiagaraSystem* SwarmSystem = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Nature/Insects/NS_InsectSwarm"));
+    bNiagaraSwarm = SwarmSystem != nullptr;
+    if (SwarmFX && SwarmSystem)
     {
-        if (bNiagaraSwarm)
-        {
-            if (auto* System = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Nature/Insects/NS_InsectSwarm")))
-            {
-                if (System->GetEmitterHandles().Num() > 0)
-                {
-                    SwarmFX->SetAsset(System);
-                    SwarmFX->SetVisibility(true);
-                    SwarmFX->Activate(true);
-                }
-                else bNiagaraSwarm = false;
-            }
-            else bNiagaraSwarm = false;
-        }
-        if (!bNiagaraSwarm)
-        {
-            SwarmFX->SetVisibility(false);
-            SwarmFX->Deactivate();
-        }
+        SwarmFX->SetAsset(SwarmSystem);
+        SwarmFX->SetVisibility(true);
+        SwarmFX->Activate();
     }
-    if (!bNiagaraSwarm) BuildSwarm();
+    if (!bNiagaraSwarm)
+    {
+        BuildSwarm();
+    }
     bReady = true;
 }
 

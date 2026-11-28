@@ -21,6 +21,7 @@
 #include "Components/Button.h"
 #include "Components/Slider.h"
 #include "Components/InputKeySelector.h"
+#include "Input/Born2FlapKeybinds.h"
 #include "Components/ProgressBar.h"
 #include "Components/Image.h"
 #include "Components/Spacer.h"
@@ -604,7 +605,16 @@ UBorn2FlapUIRenderer::UBorn2FlapUIRenderer()
 void UBorn2FlapActionRelay::OnKey(FInputChord Chord)
 {
     if(Renderer.IsValid() && Composite && Chord.Key.IsValid())
-        Renderer->EmitAction(Composite->Action,0,Chord.Key.GetFName().ToString());
+    {
+        // Modifier checkboxes of the capture dialog become composite text
+        // ("LeftControl+LeftAlt+R") so the game can persist combinations.
+        FString Text = Chord.Key.GetFName().ToString();
+        if (Chord.bCtrl)  Text = TEXT("LeftControl+") + Text;
+        if (Chord.bAlt)   Text = TEXT("LeftAlt+")     + Text;
+        if (Chord.bShift) Text = TEXT("LeftShift+")   + Text;
+        if (Chord.bCmd)   Text = TEXT("LeftCommand+") + Text;
+        Renderer->EmitAction(Composite->Action,0,Text);
+    }
 }
 
 void UBorn2FlapActionRelay::OnSlider(float Value)
@@ -866,7 +876,7 @@ UWidget* UBorn2FlapUIRenderer::CreateInstance(const std::string& Type)
         Key->SetButtonStyle(StyledButton->GetStyle());
         FTextBlockStyle TextStyle; TextStyle.SetFont(theme::Font(TEXT("m"),15)); TextStyle.SetColorAndOpacity(theme::FG());
         Key->SetTextStyle(TextStyle);
-        Key->SetAllowModifierKeys(false); Key->SetAllowGamepadKeys(true);
+        Key->SetAllowModifierKeys(true); Key->SetAllowGamepadKeys(true);
         C->SetContent(Key); C->Parts.Add(TEXT("key"),Key);
         auto* Relay=NewObject<UBorn2FlapActionRelay>(this);
         Relay->Renderer=this; Relay->Composite=C; Relays.Add(Relay);
@@ -1658,7 +1668,20 @@ void UBorn2FlapUIRenderer::ApplyCompositeProps(UBorn2FlapComposite* C, const FPr
     }
     else if(Type==TEXT("KeySelector")) {
         if(Props.count("key")) if(auto* K=Cast<UInputKeySelector>(C->Part(TEXT("key"))))
-            K->SetSelectedKey(FInputChord(FKey(FName(*Str(Props.at("key"))))));
+        {
+            FInputChord Chord(FKey(FName(*Str(Props.at("key")))));
+            // `mods` carries the action's modifier bitmask so the selector's
+            // checkboxes come up pre-ticked for existing combinations.
+            if (Props.count("mods"))
+            {
+                const uint8 M = (uint8)Props.at("mods").AsNumber(0);
+                Chord.bCtrl  = (M & born2flap::keybinds::ModCtrl)  != 0;
+                Chord.bAlt   = (M & born2flap::keybinds::ModAlt)   != 0;
+                Chord.bShift = (M & born2flap::keybinds::ModShift) != 0;
+                Chord.bCmd   = (M & born2flap::keybinds::ModCmd)   != 0;
+            }
+            K->SetSelectedKey(Chord);
+        }
     }
     else if (Type == TEXT("ScrollBlur"))
     {

@@ -8,6 +8,18 @@
 
 namespace
 {
+// Live multipliers consumed by ABorn2FlapWeather every tick. Seeded from the
+// persisted [Graphics] values at startup; the settings menu updates them
+// immediately through Apply*() so a slider move re-tints the rain without a
+// reload. Defaults mirror Load*(): wetness 0.75 (the soaked mirror-gloss is
+// intentionally tamed out of the box), wind sway 1.0 (authored strength).
+float GWetnessIntensity = 0.75f;
+float GWindSwayIntensity = 1.0f;
+// Surf performance levers (seeded in ApplySavedOrDefault): detail tier 0..2
+// and spray amount 0..1. Read every rebuild by the breaking-surf actor.
+int32 GSurfDetail = 2;
+float GSurfSpray = 1.0f;
+
 FString PreferencesPath()
 {
     return FPaths::ProjectSavedDir() / (FParse::Param(FCommandLine::Get(), TEXT("B2FDesktopInputTest"))
@@ -189,6 +201,130 @@ void ApplyViewDistance(float Scale)
     SetCVarF(TEXT("r.ViewDistanceScale"), FMath::Clamp(Scale, 0.5f, 2.0f));
 }
 
+float LoadWetnessIntensity()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    float V = 0.75f;
+    Config.GetFloat(TEXT("Graphics"), TEXT("WetnessIntensity"), V);
+    return FMath::IsFinite(V) ? FMath::Clamp(V, 0.f, 1.f) : 0.75f;
+}
+
+void SaveWetnessIntensity(float V)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetFloat(TEXT("Graphics"), TEXT("WetnessIntensity"), FMath::Clamp(V, 0.f, 1.f));
+    Config.Write(Path);
+}
+
+void ApplyWetnessIntensity(float V)
+{
+    GWetnessIntensity = FMath::Clamp(V, 0.f, 1.f);
+}
+
+float GetWetnessIntensity()
+{
+    return GWetnessIntensity;
+}
+
+float LoadWindSwayIntensity()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    float V = 1.0f;
+    Config.GetFloat(TEXT("Graphics"), TEXT("WindSwayIntensity"), V);
+    return FMath::IsFinite(V) ? FMath::Clamp(V, 0.f, 2.f) : 1.0f;
+}
+
+void SaveWindSwayIntensity(float V)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetFloat(TEXT("Graphics"), TEXT("WindSwayIntensity"), FMath::Clamp(V, 0.f, 2.f));
+    Config.Write(Path);
+}
+
+void ApplyWindSwayIntensity(float V)
+{
+    GWindSwayIntensity = FMath::Clamp(V, 0.f, 2.f);
+}
+
+float GetWindSwayIntensity()
+{
+    return GWindSwayIntensity;
+}
+
+int32 LoadSurfDetail()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    int32 V = 2;
+    Config.GetInt(TEXT("Graphics"), TEXT("SurfDetail"), V);
+    return FMath::Clamp(V, 0, 2);
+}
+
+void SaveSurfDetail(int32 V)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetInt64(TEXT("Graphics"), TEXT("SurfDetail"), FMath::Clamp(V, 0, 2));
+    Config.Write(Path);
+}
+
+void ApplySurfDetail(int32 V)
+{
+    GSurfDetail = FMath::Clamp(V, 0, 2);
+}
+
+int32 GetSurfDetail()
+{
+    return GSurfDetail;
+}
+
+float LoadSurfSpray()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    float V = 1.0f;
+    Config.GetFloat(TEXT("Graphics"), TEXT("SurfSpray"), V);
+    return FMath::IsFinite(V) ? FMath::Clamp(V, 0.f, 1.f) : 1.0f;
+}
+
+void SaveSurfSpray(float V)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetFloat(TEXT("Graphics"), TEXT("SurfSpray"), FMath::Clamp(V, 0.f, 1.f));
+    Config.Write(Path);
+}
+
+void ApplySurfSpray(float V)
+{
+    GSurfSpray = FMath::Clamp(V, 0.f, 1.f);
+}
+
+float GetSurfSpray()
+{
+    return GSurfSpray;
+}
+
 bool LoadShowFps()
 {
     const FString Path = PreferencesPath();
@@ -213,6 +349,13 @@ void SaveShowFps(bool bOn)
 void ApplySavedOrDefault()
 {
     Apply(ForQuality(static_cast<EQuality>(LoadQuality())));
+    // Seed the weather-visual multipliers from the persisted settings so the
+    // very first rain shower already carries the player's chosen intensity.
+    GWetnessIntensity = LoadWetnessIntensity();
+    GWindSwayIntensity = LoadWindSwayIntensity();
+    // Seed the surf performance levers so the first break already honours them.
+    GSurfDetail = LoadSurfDetail();
+    GSurfSpray = LoadSurfSpray();
 }
 
 const TCHAR* QualityName(EQuality Q)

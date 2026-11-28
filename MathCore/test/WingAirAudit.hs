@@ -27,7 +27,7 @@ main = do
       wp0=wmWing kestrelModel
       station f=(head (wsStations wp0)) {ssFraction=f,ssLeadX=0,ssChordM=c,
                     ssTwistDeg=0,ssDihedDeg=0,
-                    ssSection=SectionProfile 0 0 0 0.02}
+                    ssSection=SectionProfile 0 0 0 0 0.02}
       model=kestrelModel {wmWing=wp0 {wsSpanM=b,wsShoulderM=0,
                      wsMountAngleDeg=0,wsArmAngleDeg=0,wsStations=[station 0,station 1]}}
       loads u rate = wingTrialMotion

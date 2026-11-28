@@ -469,20 +469,20 @@ def water_material(name, color, rough=0.08, specular=0.6, shore_color=(0.03, 0.2
     sd = node(m, 'SceneDepth')
     pd = node(m, 'PixelDepth')
     fn = node(m, 'Fresnel')
-    # Animated foam: coarse world-space value noise drifting shoreward over time.
-    wp = node(m, 'WorldPosition')
-    sc = node(m, 'Multiply'); sc.set_editor_property('const_b', 0.0016); wire(wp, sc, 'A')
-    tm = node(m, 'Multiply'); tm.set_editor_property('const_b', 8.0); wire(t, tm, 'A')
-    z0 = node(m, 'Constant', r=0.0)
-    t2 = node(m, 'AppendVector'); wire(tm, t2, 'A'); wire(z0, t2, 'B')
-    t3 = node(m, 'AppendVector'); wire(t2, t3, 'A'); wire(z0, t3, 'B')
-    add = node(m, 'Add'); wire(sc, add, 'A'); wire(t3, add, 'B')
-    nz = node(m, 'Noise', levels=3, output_min=0.0, output_max=1.0); wire(add, nz, '')
     # Live sky-mirror grade: the water director writes SunMirror from the
     # level's weather sunlight every frame (cloudy -> dim sheen, full sun ->
     # hard mirror). The fresnel sky term below reads it, so the ocean surface
     # follows the brightness of the sky.
     sun = node(m, 'CollectionParameter', collection=mpc, parameter_name='SunMirror')
+    # v12: the open water body is PURE water — no foam, no crest caps. The
+    # wave field below only drives displacement and normals; foam lives solely
+    # in M_BreakingSurf (the breaking-surf strip) and M_Foam.
+    from gerstner_hlsl import SHORE_EDGE, HEIGHT_INLINE, HEIGHT_GRAD
+    def _mpc(name_):
+        return node(m, 'CollectionParameter', collection=mpc, parameter_name=name_)
+    wave_inputs = {'P': p, 'Amp': _mpc('SwellAmplitude'), 'WL': _mpc('SwellLength'),
+                   'CS': _mpc('SwellSpeed'), 'Sea': _mpc('SeaState'),
+                   'Dir': _mpc('PrimaryWaveDirection'), 'WT': _mpc('WaveTime')}
     # Base colour: Beer-Lambert depth absorption + Fresnel sky + surf/crest foam.
     # Tuned for the shallow lagoon (floor -300 cm): near shore the turquoise is
     # bright and sand shows through; at 3 m it settles into a rich teal rather
@@ -496,7 +496,7 @@ def water_material(name, color, rough=0.08, specular=0.6, shore_color=(0.03, 0.2
   // Soft Beer-Lambert: /900 keeps the lagoon luminous instead of dropping to a
   // dark abyss by ~3 m. Bright teal, never near-black.
   float3 water=deep+(shallow-deep)*exp(-d/650.0);
-  float3 sky=float3(0.42,0.66,1.22)*lerp(0.95,1.55,Sun);
+  float3 sky=float3(0.15,0.62,1.12)*lerp(0.95,1.55,Sun);
   // Schlick water fresnel (F0=0.04): mirrors the sky at grazing angles and keeps
   // a visible sheen straight down (floor 0.25 instead of 0.05 — the old floor
   // let the water read as a black slab from above). Sun grades the mirror
@@ -504,51 +504,41 @@ def water_material(name, color, rough=0.08, specular=0.6, shore_color=(0.03, 0.2
   // brightness: dim soft sheen under cloud, bright hard mirror in full sun.
   float refl=saturate(0.25+(1.6+0.9*Sun)*Fresnel);
   float3 col=lerp(water, sky, refl);
-  float surf=smoothstep(26.0,6.0,d)*Foam;
-  return lerp(col, float3(0.96,0.97,0.96), saturate(surf));''' % (
-        shore_color[0], shore_color[1], shore_color[2], color[0], color[1], color[2]),
-        {'SceneDepth': sd, 'PixelDepth': pd, 'Fresnel': fn, 'P': p, 'T': t, 'Foam': nz, 'Sun': sun})
+  // v12: pure water — the sky mirror over Beer-Lambert depth colour, and
+  // nothing else. All foam lives in M_BreakingSurf/M_Foam; the open water
+  // must never carry foam streaks.
+  return col;''' % (
+      shore_color[0], shore_color[1], shore_color[2], color[0], color[1], color[2]),
+      {'SceneDepth': sd, 'PixelDepth': pd, 'Fresnel': fn, 'Sun': sun})
     output(bc, 'BASE_COLOR')
-    # Sky-mirror emissive core: the fresnel sky reflection and a teal body glow
+    # Sky-mirror emissive core: the fresnel sky reflection and a blue body glow
     # are EMITTED (unlit, independent of the sun), so wave slopes and troughs can
     # never shade to black — the old 16%-of-lit-colour floor was far too dim
     # (~0.01..0.07) and the hard black wave faces survived every colour tweak.
     # Steep faces now mirror the sky even where the sun cannot reach them; in
-    # full sun the lit diffuse adds sparkle on top of this glow.
-    # The shoreline FOAM rides the same emissive floor: the surf term used to
-    # live only in the lit base colour, so wherever the sun could not reach the
-    # foam band it shaded back down to dark teal — "the foam is black". The foam
-    # is now self-luminous white (the same white as the lit foam, ~1.1 for a
-    # gentle HDR pop), so it can never render black.
-    em = custom(m, '''float d=max(SceneDepth-PixelDepth,0.0);
-  float3 water=float3(%.6g,%.6g,%.6g);
-  float3 sky=float3(0.42,0.66,1.22)*lerp(0.95,1.55,Sun);
+    # full sun the lit diffuse adds sparkle on top of this glow. v12: pure water
+    # body — no foam in the emissive (all foam lives in M_BreakingSurf/M_Foam).
+    em = custom(m, '''float3 water=float3(%.6g,%.6g,%.6g);
+  float3 sky=float3(0.15,0.62,1.12)*lerp(0.95,1.55,Sun);
   float refl=saturate(0.25+(1.6+0.9*Sun)*Fresnel);
-  // Body glow floor: water*2.4 — the water is SELF-LUMINOUS HDR teal that
+  // Body glow floor: water*2.4 — the water is SELF-LUMINOUS HDR blue that
   // survives the EV-14 auto-exposure of a sunny scene (water*0.95 tonemapped
   // down to near-black against sunlit land); the sky mirror rides on top.
-  float3 body=lerp(water*2.4, sky*1.35, refl);
-  float surf=smoothstep(26.0,6.0,d)*Foam;
-  return lerp(body, float3(2.0,2.0,1.95), saturate(surf));''' % (
+  float3 body=lerp(water*2.4, sky*1.05, refl);
+  return body;''' % (
         color[0], color[1], color[2]),
-        {'SceneDepth': sd, 'PixelDepth': pd, 'Fresnel': fn, 'Sun': sun, 'Foam': nz})
+        {'Fresnel': fn, 'Sun': sun})
     output(em, 'EMISSIVE_COLOR')
     output(node(m, 'Constant', r=rough), 'ROUGHNESS')
     output(node(m, 'Constant', r=specular), 'SPECULAR')
-    # The shoreline foam must ALSO drive opacity: the foam band lives where the
-    # water column is thinnest (0-26 cm), so the old depth-only opacity
-    # (1-exp(-d/110)) was ~0.05..0.21 there — the emissive white foam got
-    # multiplied to near-invisibility and the waterline read as a dark band
-    # ("the foam is black"). Aerated surf is opaque: let the foam term saturate
-    # the opacity to a solid white band, same Foam noise as the colour terms.
+    # Depth-only opacity with a 0.45 floor: the old 1-exp(-d/110) went ~0.05 at
+    # the thin shoreline and ~0.3 in the mid lagoon, so the dark seabed read
+    # straight through the "transparent" water and the whole bay went near-black.
+    # The floor keeps the water reading as water. v12: no foam term — opacity is
+    # pure depth grading (all foam lives in M_BreakingSurf/M_Foam).
     op = custom(m, '''float d=max(SceneDepth-PixelDepth,0.0);
-float surf=smoothstep(26.0,6.0,d)*Foam;
-// Depth opacity with a 0.45 floor: the old 1-exp(-d/110) went ~0.05 at the
-// thin shoreline and ~0.3 in the mid lagoon, so the dark seabed read straight
-// through the "transparent" water and the whole bay went near-black. The floor
-// keeps the water reading as water; the foam term still saturates the band.
-return saturate(max(0.45+0.55*(1.0-exp(-d/110.0)), surf*0.95));''',
-                {'SceneDepth': sd, 'PixelDepth': pd, 'Foam': nz}, 1)
+ return saturate(0.45+0.55*(1.0-exp(-d/110.0)));''',
+                {'SceneDepth': sd, 'PixelDepth': pd}, 1)
     output(op, 'OPACITY')
     # Travelling normal: long swell, chop, and fine glitter ripple.
     n = custom(m, '''float2 q=P.xy*0.004;
@@ -560,6 +550,17 @@ return saturate(max(0.45+0.55*(1.0-exp(-d/110.0)), surf*0.95));''',
  n+=float2(sin(s.x*2.3+s.y*1.7-T*6.5),cos(s.y*2.9-s.x*1.3+T*5.4))*0.07;
  float2 f=P.xy*0.5;
  n+=float2(sin(f.x*3.1+f.y*2.3-T*9.0),cos(f.y*3.7-f.x*2.1+T*8.0))*0.03;
+ // Kanagawa chop: two fine glitter octaves that GROW toward the shore — the
+ // surface turns increasingly fractal as the swells shoal toward the breaking
+ // front, echoing the surf strip's build-up. Far out they fade to nothing, so
+ // the deep sea stays broad and glassy.
+ float edge=10000.0+520.0*sin(P.x*0.00030+1.7)+300.0*sin(P.x*0.00105+4.2)+160.0*sin(P.x*0.0024+0.6)+85.0*sin(P.x*0.0056+2.3)+45.0*sin(P.x*0.013+5.1);
+ float chop=saturate(1.0-(P.y-edge)/2800.0);
+ chop=chop*chop;
+ float2 g=P.xy*1.9;
+ n+=float2(sin(g.x*4.7+g.y*3.3+T*13.0),cos(g.y*5.1-g.x*3.9-T*11.0))*0.016*chop;
+ float2 h=P.xy*7.5;
+ n+=float2(sin(h.x*7.1+h.y*5.3-T*21.0),cos(h.y*7.9-h.x*6.1+T*17.0))*0.006*chop;
  return normalize(float3(n,1.0));''', {'P': p, 'T': t})
     if waves is not None:
         uv = node(m, 'TextureCoordinate')
@@ -574,12 +575,6 @@ return saturate(max(0.45+0.55*(1.0-exp(-d/110.0)), surf*0.95));''',
     # rendered waves stay in lock-step with AShiomoriWaterDirector /
     # Born2FlapWater.cpp SampleWaveHeight. The slope-derived normal shades the
     # 3D wave shape; the travelling swell normal above adds the shimmer at 30%.
-    from gerstner_hlsl import SHORE_EDGE, HEIGHT_INLINE, HEIGHT_GRAD
-    def _mpc(name_):
-        return node(m, 'CollectionParameter', collection=mpc, parameter_name=name_)
-    wave_inputs = {'P': p, 'Amp': _mpc('SwellAmplitude'), 'WL': _mpc('SwellLength'),
-                   'CS': _mpc('SwellSpeed'), 'Sea': _mpc('SeaState'),
-                   'Dir': _mpc('PrimaryWaveDirection'), 'WT': _mpc('WaveTime')}
     gerst = custom(m, SHORE_EDGE + '''
     float shore=smoothstep(100.0,3000.0,P.y-edge);
 ''' + HEIGHT_INLINE + '''
@@ -1141,45 +1136,63 @@ mats['Headland'] = (coastal_terrain_material(
     'Headland', (sand_d, sand_n, sand_r), (grass_d, grass_n, grass_r),
     (basalt_d, basalt_n, basalt_r), scale_cm=240.0)
     if grass_d and grass_n and grass_r else mats['Earth'])
-mats['Water'] = water_material('Water', (0.08, 0.52, 0.66), rough=0.02, specular=1.0,
-                              shore_color=(0.12, 0.54, 0.60), waves=wave_n)
-mats['Foam'] = pbr_material('Foam', color=(0.9, 0.94, 0.93), rough=0.35, specular=0.3)
+mats['Water'] = water_material('Water', (0.04, 0.55, 0.72), rough=0.02, specular=1.0,
+                              shore_color=(0.05, 0.64, 0.72), waves=wave_n)
+def foam_material():
+    """Translucent shoreline foam (M_Foam): soft noisy edges, always-white base,
+    and a SunAmount-driven emissive so full sun makes it gleam while overcast/
+    night keeps it flat white."""
+    foam = u.load_asset('/Game/Shiomori/Materials/M_Foam') if ela.does_asset_exist('/Game/Shiomori/Materials/M_Foam') else pbr_material('Foam', color=(0.9, 0.94, 0.93), rough=0.35, specular=0.3)
+    foam.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
+    foam.set_editor_property('two_sided', True)
+    lib.delete_all_material_expressions(foam)
+    output(node(foam, 'Constant3Vector', constant=u.LinearColor(0.92, 0.95, 0.95)), 'BASE_COLOR')
+    output(node(foam, 'Constant', r=0.35), 'ROUGHNESS')
+    wp = node(foam, 'WorldPosition')
+    sc = node(foam, 'Multiply')
+    sc.set_editor_property('const_b', 0.02)
+    wire(wp, sc, 'A')
+    # Drift the foam edge over time so the surf line subtly breathes and rolls.
+    tm = node(foam, 'Time')
+    spd = node(foam, 'Multiply')
+    spd.set_editor_property('const_b', 14.0)
+    wire(tm, spd, 'A')
+    z0 = node(foam, 'Constant', r=0.0)
+    t2 = node(foam, 'AppendVector')
+    wire(spd, t2, 'A')
+    wire(z0, t2, 'B')
+    t3 = node(foam, 'AppendVector')
+    wire(t2, t3, 'A')
+    wire(z0, t3, 'B')
+    add = node(foam, 'Add')
+    wire(sc, add, 'A')
+    wire(t3, add, 'B')
+    nz = node(foam, 'Noise', levels=3, output_min=0.0, output_max=1.0)
+    wire(add, nz, '')
+    op = node(foam, 'Multiply')
+    op.set_editor_property('const_b', 0.5)
+    wire(nz, op, 'A')
+    output(op, 'OPACITY')
+    # Sun glow: always-white foam that gleams in full sun (SunAmount 0..1).
+    wmpc = u.load_asset('/Game/Weather/MPC_Weather') if ela.does_asset_exist('/Game/Weather/MPC_Weather') else None
+    sunamt = node(foam, 'CollectionParameter', collection=wmpc, parameter_name='SunAmount') if wmpc else node(foam, 'Constant', r=1.0)
+    emb = node(foam, 'Multiply')
+    emb.set_editor_property('const_b', 1.6)
+    wire(sunamt, emb, 'A')
+    emf = node(foam, 'Constant', r=0.35)
+    eml = node(foam, 'Add')
+    wire(emf, eml, 'A')
+    wire(emb, eml, 'B')
+    emc = node(foam, 'Constant3Vector', constant=u.LinearColor(1.0, 1.0, 1.0))
+    em = node(foam, 'Multiply')
+    wire(emc, em, 'A')
+    wire(eml, em, 'B')
+    output(em, 'EMISSIVE_COLOR')
+    lib.recompile_material(foam)
+    ela.save_asset('/Game/Shiomori/Materials/M_Foam')
+    return foam
 
-# Translucent foam with soft, noisy edges.
-foam = u.load_asset('/Game/Shiomori/Materials/M_Foam') if ela.does_asset_exist('/Game/Shiomori/Materials/M_Foam') else mats['Foam']
-foam.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
-foam.set_editor_property('two_sided', True)
-lib.delete_all_material_expressions(foam)
-output(node(foam, 'Constant3Vector', constant=u.LinearColor(0.92, 0.95, 0.95)), 'BASE_COLOR')
-output(node(foam, 'Constant', r=0.35), 'ROUGHNESS')
-wp = node(foam, 'WorldPosition')
-sc = node(foam, 'Multiply')
-sc.set_editor_property('const_b', 0.02)
-wire(wp, sc, 'A')
-# Drift the foam edge over time so the surf line subtly breathes and rolls.
-tm = node(foam, 'Time')
-spd = node(foam, 'Multiply')
-spd.set_editor_property('const_b', 14.0)
-wire(tm, spd, 'A')
-z0 = node(foam, 'Constant', r=0.0)
-t2 = node(foam, 'AppendVector')
-wire(spd, t2, 'A')
-wire(z0, t2, 'B')
-t3 = node(foam, 'AppendVector')
-wire(t2, t3, 'A')
-wire(z0, t3, 'B')
-add = node(foam, 'Add')
-wire(sc, add, 'A')
-wire(t3, add, 'B')
-nz = node(foam, 'Noise', levels=3, output_min=0.0, output_max=1.0)
-wire(add, nz, '')
-op = node(foam, 'Multiply')
-op.set_editor_property('const_b', 0.5)
-wire(nz, op, 'A')
-output(op, 'OPACITY')
-lib.recompile_material(foam)
-ela.save_asset('/Game/Shiomori/Materials/M_Foam')
-mats['Foam'] = foam
+mats['Foam'] = foam_material()
 
 # Cloud canopy: translucent white with soft, puffy noise edges — the open,
 # art-object roof over each station. Mirrors the proven foam material graph.

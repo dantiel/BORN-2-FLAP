@@ -45,23 +45,19 @@ struct FShardMesh
         Tri(A,B,Ridge,Colour); Tri(B,D,Ridge,Colour*.68f);
         Tri(D,E,Ridge,Colour*1.25f); Tri(E,A,Ridge,Colour*.85f);
     }
-    // Flat double-sided polygon (triangle fan from the centroid) at Z — used for the
-    // manta's horizontal lifting body, tail membrane and adornments.
+    // Flat double-sided polygon at Z — used for the manta's horizontal lifting body,
+    // tail membrane and adornments. Ear-clipped so concave outlines tile exactly.
     void FlatPolygon(const TArray<FVector>& Outline, float Z, FLinearColor Colour)
     {
         if (Outline.Num() < 3) return;
-        FVector Centroid(0,0,0);
-        for (const FVector& P : Outline) Centroid += P;
-        Centroid /= Outline.Num();
-        Centroid.Z = Z;
-        for (int32 I = 0; I < Outline.Num(); ++I)
-        {
-            FVector A = Outline[I];    A.Z = Z;
-            FVector B = Outline[(I+1) % Outline.Num()]; B.Z = Z;
-            Tri(A, B, Centroid, Colour);
-        }
+        TArray<FVector> Pts; Pts.Reserve(Outline.Num());
+        for (const FVector& P : Outline) { FVector Q = P; Q.Z = Z; Pts.Add(Q); }
+        TArray<int32> Tris;
+        Born2FlapTri::Triangulate(Pts, Tris);
+        for (int32 I = 0; I + 2 < Tris.Num(); I += 3)
+            Tri(Pts[Tris[I]], Pts[Tris[I+1]], Pts[Tris[I+2]], Colour);
     }
-    void Install(AActor* Owner, USceneComponent* Parent, FName Name)
+    UProceduralMeshComponent* Install(AActor* Owner, USceneComponent* Parent, FName Name)
     {
         for (int32 I=0; I<V.Num(); ++I) UV[I] = Map(V[I]);
         auto* Mesh = NewObject<UProceduralMeshComponent>(Owner,Name);
@@ -75,6 +71,7 @@ struct FShardMesh
         if (auto* Material = LoadObject<UMaterialInterface>(nullptr, MaterialPath))
             Mesh->SetMaterial(0,Material);
         else Mesh->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Training/M_Ink")));
+        return Mesh;
     }
 };
 const FLinearColor Ink(.018,.025,.035), Slate(.05,.067,.088), Edge(.10,.13,.16);
@@ -369,10 +366,92 @@ static const FVector2D MantaTail[] = {   // tail-root origin (root at 0,0)
     FVector2D(-1.75f,-8.56f), FVector2D(-0.88f,-7.12f),
 };
 
+static const FLinearColor MantaWhite(.95f, .95f, .95f);   // membrane: wings + tail + body
+static const FLinearColor MantaAdorn(1.f, .98f, .45f);    // yellow SVG adornment
+
+// Tail membrane — the FULL SVG "tail membrane" outline (MantaTail), a single flat
+// white panel hinged at the tail base. The physics tail is a rigid membrane panel
+// (mantaTailLoads), so the visual is one rigid panel too: it pitches with the
+// elevator but does not segment/bend. A yellow centre stripe carries the SVG
+// adornment down the tail axis.
+static void BuildMantaTail(AActor* Owner, USceneComponent* TailPivot,
+    TArray<TObjectPtr<USceneComponent>>* OutSegs,
+    UProceduralMeshComponent** OutMesh, FMantaTailMeshData* OutData)
+{
+    if (OutSegs) OutSegs->Reset();
+    if (OutMesh) *OutMesh = nullptr;
+    if (OutData) *OutData = FMantaTailMeshData();
+    TArray<FVector> Outline; Outline.Reserve(MantaTailCount);
+    for (int32 I = 0; I < MantaTailCount; ++I)
+        Outline.Add(FVector(MantaTail[I].X, MantaTail[I].Y, 0.f));
+    // Upper half-edge of the tail outline (root -> tip) for local half-widths.
+    auto UpperY = [](double X) -> double
+    {
+        for (int32 I = 1; I <= MantaTailCount / 2; ++I)
+        {
+            if (X <= MantaTail[I - 1].X && X >= MantaTail[I].X)
+            {
+                const double T = (MantaTail[I - 1].X - X) /
+                    FMath::Max(1.e-9, MantaTail[I - 1].X - MantaTail[I].X);
+                return MantaTail[I].Y + T * (MantaTail[I - 1].Y - MantaTail[I].Y);
+            }
+        }
+        return 0.0;
+    };
+    // Tapered yellow centre stripe: the half-width follows the membrane taper
+    // (35% of the local half-width, capped at 0.7 cm) so the stripe never pokes
+    // past the white membrane near the tip — the constant-width band used to
+    // overshoot the tapering fin and read as a stray yellow sliver while the
+    // tail whipped.
+    static const double StripeX[] = { 0.0, -8.0, -16.0, -26.0, -35.0, -45.0, -56.0, -68.09 };
+    constexpr int32 StripeN = 8;
+    TArray<FVector> Stripe; Stripe.Reserve(2 * StripeN);
+    for (double X : StripeX)
+    {
+        const double W = FMath::Min(0.7, 0.35 * UpperY(X));
+        Stripe.Add(FVector(X, W, 0.f));
+    }
+    for (int32 I = StripeN - 1; I >= 0; --I)
+        Stripe.Add(FVector(StripeX[I], -Stripe[I].Y, 0.f));
+    // Chevron band at the tail base, echoing the wing painting's diagonal sweep
+    // as it exits the fuselage onto the tail.
+    TArray<FVector> Chevron;
+    Chevron.Add(FVector(0.f, -6.2f, 0.f));
+    Chevron.Add(FVector(-4.f, -4.4f, 0.f));
+    Chevron.Add(FVector(-9.f, -2.2f, 0.f));
+    Chevron.Add(FVector(-13.f, -0.6f, 0.f));
+    Chevron.Add(FVector(-16.f, 0.f, 0.f));
+    Chevron.Add(FVector(-13.f, 0.6f, 0.f));
+    Chevron.Add(FVector(-9.f, 2.2f, 0.f));
+    Chevron.Add(FVector(-4.f, 4.4f, 0.f));
+    Chevron.Add(FVector(0.f, 6.2f, 0.f));
+
+    FShardMesh Mesh;
+    Mesh.MaterialPath = TEXT("/Game/Birds/M_WingMembrane");
+    Mesh.FlatPolygon(Outline, 0.f, MantaWhite);
+    Mesh.FlatPolygon(Stripe, 0.6f, MantaAdorn);
+    Mesh.FlatPolygon(Chevron, 0.6f, MantaAdorn);
+    UProceduralMeshComponent* PM = Mesh.Install(Owner, TailPivot, TEXT("MantaTail"));
+    if (OutMesh) *OutMesh = PM;
+    // Install computes the planar UVs from the undeformed positions, so capture
+    // the geometry after Install. Positions/Normals are the bend base state.
+    if (OutData)
+    {
+        OutData->Positions = Mesh.V;
+        OutData->Triangles = Mesh.T;
+        OutData->Normals = Mesh.N;
+        OutData->UV = Mesh.UV;
+        OutData->Colors = Mesh.C;
+    }
+}
+
 USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
                                         TObjectPtr<USceneComponent>& OutLeftShoulder,
                                         TObjectPtr<USceneComponent>& OutRightShoulder,
-                                        TObjectPtr<USceneComponent>& OutTailPivot, int32 Design)
+                                        TObjectPtr<USceneComponent>& OutTailPivot, int32 Design,
+                                        TArray<TObjectPtr<USceneComponent>>* OutTailSegments,
+                                        UProceduralMeshComponent** OutMantaTailMesh,
+                                        FMantaTailMeshData* OutMantaTailData)
 {
     if (!Owner || !Parent)
         return nullptr;
@@ -481,11 +560,9 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
         // AetherManta — faithful to Tools/_aether-manta.svg. The "fuselage
         // membrane" (right half, mirrored across the sagittal centreline) is the
         // slender central lifting body; the "tail membrane" (right half, mirrored)
-        // is the long tapering tail fin. The body is a flat dorsal/ventral disc;
-        // the tail hinges on the tail pivot; a yellow adornment accents the head,
-        // tail and (via the wing mesh) the fins.
-        const FLinearColor MantaBack(.13f,.30f,.36f), MantaBelly(.78f,.86f,.89f), MantaAdorn(1.f,.98f,.45f);
-
+        // is the long tapering tail fin. Body and tail are single thin white
+        // membranes; the tail is segmented so it bends like a whip; a yellow
+        // adornment accents the head, tail and (via the wing mesh) the fins.
         auto Shifted = [](const FVector2D* Src, int32 N, float XShift)
         {
             TArray<FVector> Out; Out.Reserve(N);
@@ -493,34 +570,44 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
             return Out;
         };
 
-        // Lifting body: dorsal + ventral flat surfaces from the SVG fuselage outline.
-        FShardMesh Body; Body.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
-        Body.FlatPolygon(Shifted(MantaFuselage, MantaFuselageCount, MantaNoseX),  1.5f, MantaBack);
-        Body.FlatPolygon(Shifted(MantaFuselage, MantaFuselageCount, MantaNoseX), -1.5f, MantaBelly);
-        // Yellow cephalic accent on the head (the SVG "wing painting" reaches here).
+        // Lifting body: one flat white disc from the SVG fuselage outline.
+        FShardMesh Body; Body.MaterialPath = TEXT("/Game/Birds/M_WingMembrane");
+        Body.FlatPolygon(Shifted(MantaFuselage, MantaFuselageCount, MantaNoseX), 0.f, MantaWhite);
+        // Symmetric yellow cephalic accent on the head.
         {
             TArray<FVector> Adorn;
             Adorn.Add(FVector(MantaNoseX - 0.5f, 0.f, 0.f));
             Adorn.Add(FVector(MantaNoseX - 6.f, 5.5f, 0.f));
-            Adorn.Add(FVector(MantaNoseX - 11.f, 2.5f, 0.f));
+            Adorn.Add(FVector(MantaNoseX - 11.f, 0.f, 0.f));
             Adorn.Add(FVector(MantaNoseX - 6.f, -5.5f, 0.f));
-            Body.FlatPolygon(Adorn, 1.7f, MantaAdorn);
+            Body.FlatPolygon(Adorn, 1.2f, MantaAdorn);
+        }
+        // Inboard continuation of the wing painting across the fuselage disc:
+        // the SVG band crosses the body between the fin roots, so the paint
+        // polygon's V<0 portion (constant root-section chord, the fin is
+        // straight near the root) is mapped onto the body in cm and mirrored
+        // for both halves — each side clipped at the sagittal centreline so
+        // the two halves meet without double-drawing. Raised 1.2 cm above the
+        // white disc like the head accent.
+        for (int32 Side : {-1, 1})
+        {
+            TArray<FVector2D> Band;
+            Born2FlapMantaPaint::ClipV(-8.0 / 47.7, 0.0, Band);
+            if (Band.Num() < 3) continue;
+            TArray<FVector> Pts; Pts.Reserve(Band.Num());
+            for (const FVector2D& P : Band)
+            {
+                const double LE = 22.5874, TE = -24.6188;   // fin root section (wing units)
+                const double X = 2.0 + 0.477 * (LE + P.X * (TE - LE));
+                const double Y = Side * (8.0 + 47.7 * P.Y);
+                Pts.Add(FVector(X, Y, 0.f));
+            }
+            Body.FlatPolygon(Pts, 1.2f, MantaAdorn);
         }
         Body.Install(Owner, RavenRoot, TEXT("MantaBody"));
 
-        // Tail membrane (SVG "tail membrane") — hinged at the tail base.
-        FShardMesh Tail; Tail.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
-        Tail.FlatPolygon(Shifted(MantaTail, MantaTailCount, 0.f),  1.4f, MantaBack);
-        Tail.FlatPolygon(Shifted(MantaTail, MantaTailCount, 0.f), -1.4f, MantaBelly);
-        // Yellow adornment stripe down the tail centreline.
-        {
-            TArray<FVector> Adorn;
-            Adorn.Add(FVector(0.f, 0.9f, 0.f));
-            Adorn.Add(FVector(0.f, -0.9f, 0.f));
-            Adorn.Add(FVector(-66.f, 0.f, 0.f));
-            Tail.FlatPolygon(Adorn, 1.6f, MantaAdorn);
-        }
-        Tail.Install(Owner, TailPivot, TEXT("MantaTail"));
+        // Tail membrane — hinged at the tail base and segmented into a whip.
+        BuildMantaTail(Owner, TailPivot, OutTailSegments, OutMantaTailMesh, OutMantaTailData);
 
         for (int Side : {-1, 1})
         {
@@ -582,7 +669,7 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
     MembraneRoot = Born2FlapRaven::Build(this, VisualRoot, MembraneLeftShoulder, MembraneRightShoulder, MembraneTailPivot,2);
     PterosaurRoot = Born2FlapRaven::Build(this, VisualRoot, PterosaurLeftShoulder, PterosaurRightShoulder, PterosaurTailPivot, 5);
     TurtleRoot = Born2FlapRaven::Build(this, VisualRoot, TurtleLeftShoulder, TurtleRightShoulder, TurtleTailPivot, 3);
-    MantaRoot = Born2FlapRaven::Build(this, VisualRoot, MantaLeftShoulder, MantaRightShoulder, MantaTailPivot, 6);
+    MantaRoot = Born2FlapRaven::Build(this, VisualRoot, MantaLeftShoulder, MantaRightShoulder, MantaTailPivot, 6, &MantaTailSegments, &MantaTailMesh, &MantaTailMeshData);
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)

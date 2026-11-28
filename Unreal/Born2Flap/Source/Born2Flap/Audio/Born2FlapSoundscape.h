@@ -22,6 +22,6 @@ private:
     UPROPERTY() TObjectPtr<USoundWave> NightCall;
     FString Level;
     FRandomStream Random{68051};
-    float NextCall=5, Shelter=0;
+    float NextCall=5, Shelter=0, Duck=1.f;
     bool bStarted=false;
 };

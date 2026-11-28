@@ -142,6 +142,47 @@ namespace
         return FNiagaraEditorUtilities::GetScriptOutputNode(Script);
     }
 
+    // Per-emitter spec: every field one emitter needs. FBuildSpec carries the
+    // main emitter inline (flat fields, legacy call sites unchanged) plus a
+    // list of extra emitter specs for multi-emitter systems (e.g. a rock-hit
+    // system that throws BOTH a teal water column AND a white foam cloud).
+    struct FEmitterSpec
+    {
+        float SpawnRate = 1000.0f;
+        FVector3f Velocity = FVector3f(0, 0, -500.0f);
+        bool bBox = true;
+        FVector3f BoxSize = FVector3f(2000, 2000, 1400);
+        FVector3f BoxOffset = FVector3f(0, 0, 800);
+        float SphereRadius = 500.0f;
+        bool bGravity = false;
+        FVector3f Gravity = FVector3f(0, 0, -980.0f);
+        bool bDrag = false;
+        float Drag = 0.0f;
+        bool bCurlNoise = false;
+        float NoiseStrength = 400.0f;
+        // Soft radial sprite (M_SoftSprite) samples Particles.Color, so teal
+        // droplets and white foam puffs stay tinted without a hard square edge.
+        FString SpriteMaterialPath = TEXT("/Game/Weather/M_SoftSprite");
+        float SpriteSize = 12.0f;
+        float SpriteSizeY = -1.0f;
+        float Lifetime = 5.0f;
+        bool bGPU = false;
+        bool bBurst = false;
+        bool bConeVelocity = false;
+        FVector3f ConeDirection = FVector3f(0, 0, 1);
+        float ConeAngle = 45.0f;
+        float ConeSpeed = 500.0f;
+        bool bLocalSpace = false;
+        // Link a second spawn AddVelocity to User.Wind (the live atmospheric wind
+        // set per-tick by ABorn2FlapWeather) so precipitation drifts with wind.
+        bool bWind = false;
+        // Particle tint (Particles.Color via the Color module). The soft sprite
+        // material multiplies particle colour, so teal droplets and white foam
+        // puffs need no per-system materials.
+        FLinearColor ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        bool bSetColor = false;
+    };
+
     struct FBuildSpec
     {
         FString AssetName;
@@ -157,11 +198,13 @@ namespace
         float Drag = 0.0f;
         bool bCurlNoise = false;
         float NoiseStrength = 400.0f;
-        // Niagara's default sprite size is "X=50.0 Y=50.0" — 50 cm squares, which
-        // is exactly the "square patches / heat shimmer" look. A soft default sprite
-        // at 50 cm reads as a thermal blob. Per-system size + droplet material fix it.
-        FString SpriteMaterialPath = TEXT("/Niagara/DefaultAssets/DefaultSpriteMaterial.DefaultSpriteMaterial");
+        // DefaultSpriteMaterial is additive with a constant opacity — additive
+        // ignores alpha, so it draws every quad as a hard bright square (the
+        // "square patches / heat shimmer" look). M_SoftSprite is a translucent
+        // radial-alpha dot that fades to transparent at the quad border.
+        FString SpriteMaterialPath = TEXT("/Game/Weather/M_SoftSprite");
         float SpriteSize = 12.0f;
+        float SpriteSizeY = -1.0f;
         float Lifetime = 5.0f;
         // GPU sprite simulation: tens of thousands of fine grains on the GPU
         // (the ISM approach caps at ~640 CPU transforms, which is what reads as
@@ -179,14 +222,24 @@ namespace
         // emitter's transform, so rotating the component rotates the drift. Used
         // by NS_DuneGust so its rolling cloud follows the live wind direction.
         bool bLocalSpace = false;
+        // Link a second spawn AddVelocity to User.Wind so rain/snow drift with the
+        // live atmospheric wind (horizontal cm/s, set per-tick by ABorn2FlapWeather).
+        bool bWind = false;
+        // Main-emitter particle tint (water-coloured spray etc.).
+        FLinearColor ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        bool bSetColor = false;
+        // Additional emitters for multi-emitter systems (e.g. rock-hit spray).
+        TArray<FEmitterSpec> ExtraEmitters;
     };
 
-    UNiagaraSystem* BuildSystem(const FString& PackagePath, const FBuildSpec& S)
+    // Build one emitter from a spec. Shared by the main-emitter path and the
+    // multi-emitter extras; NameBase + NameSuffix must be unique per system.
+    UNiagaraEmitter* BuildEmitter(const FEmitterSpec& S, const FString& NameBase, const FString& NameSuffix)
     {
-        UE_LOG(LogTemp, Display, TEXT("[NiagaraBuilder] === build %s ==="), *S.AssetName);
+        UE_LOG(LogTemp, Display, TEXT("[NiagaraBuilder] === emitter %s%s ==="), *NameBase, *NameSuffix);
 
         UNiagaraEmitter* Emitter = NewObject<UNiagaraEmitter>(GetTransientPackage(),
-            *(S.AssetName + TEXT("_Emitter")), RF_Transactional);
+            *(NameBase + NameSuffix + TEXT("_Emitter")), RF_Transactional);
         UNiagaraEmitterFactoryNew::InitializeEmitter(Emitter, /*bAddDefaultModulesAndRenderers=*/false);
 
         FVersionedNiagaraEmitterData* Data = Emitter->GetLatestEmitterData();
@@ -219,7 +272,19 @@ namespace
         UNiagaraNodeOutput* ParticleSpawnOut = OutputNode(*ParticleSpawn);
         UNiagaraNodeOutput* ParticleUpdateOut = OutputNode(*ParticleUpdate);
 
-        AddModule(TEXT("/Niagara/Modules/Emitter/EmitterState.EmitterState"), *EmitterUpdateOut);
+        UNiagaraNodeFunctionCall* StateNode = AddModule(TEXT("/Niagara/Modules/Emitter/EmitterState.EmitterState"), *EmitterUpdateOut);
+        if (S.bBurst && StateNode)
+        {
+            // One-shot emitters must FINISH after the burst. UE 5.8's
+            // EmitterState has no loop-behavior enum anymore — a finite Loop
+            // Duration makes the emitter complete (<=0 = infinite). 3 s is
+            // enough for every burst particle to die, after which the emitter
+            // completes, the system auto-deactivates and the pooled component
+            // returns to the director's rock-burst pool for reuse.
+            SetMatched(EmitterName, *EmitterUpdate, *StateNode,
+                { TEXT("Loop Duration"), TEXT("LoopDuration"), TEXT("Duration") },
+                FNiagaraTypeDefinition::GetFloatDef(), 3.0f, TEXT("LoopDuration=3s"));
+        }
         if (S.bBurst)
         {
             UNiagaraNodeFunctionCall* Burst = AddModule(TEXT("/Niagara/Modules/Emitter/SpawnBurst_Instantaneous.SpawnBurst_Instantaneous"), *EmitterUpdateOut);
@@ -295,6 +360,35 @@ namespace
                     FNiagaraTypeDefinition::GetFloatDef(), S.ConeSpeed, TEXT("ConeSpeed"));
             }
         }
+        if (S.bWind)
+        {
+            // Precipitation wind: a second spawn AddVelocity whose "Velocity" input
+            // is linked to User.Wind (horizontal cm/s, set per-tick by
+            // ABorn2FlapWeather::Tick). It ADDS to the baked downward velocity, so
+            // rain/snow fall down AND drift with the live wind direction/strength.
+            UNiagaraNodeFunctionCall* WindVel = AddModule(TEXT("/Niagara/Modules/Spawn/Velocity/AddVelocity.AddVelocity"), *ParticleSpawnOut);
+            if (WindVel)
+            {
+                LogStackInputs(*WindVel, TEXT("WindAddVelocity"));
+                FName VelName;
+                FString VelType;
+                if (DiscoverInput(*WindVel, { TEXT("Velocity") }, VelName, VelType))
+                {
+                    FNiagaraParameterHandle ModuleHandle = FNiagaraParameterHandle::CreateModuleParameterHandle(VelName);
+                    FNiagaraParameterHandle Aliased = FNiagaraParameterHandle::CreateAliasedModuleParameterHandle(ModuleHandle, WindVel);
+                    UEdGraphPin& OverridePin = FNiagaraStackGraphUtilities::GetOrCreateStackFunctionInputOverridePin(
+                        *WindVel, Aliased, FNiagaraTypeDefinition::GetVec3Def(), FGuid(), FGuid());
+                    FNiagaraStackGraphUtilities::SetLinkedParameterValueForFunctionInput(
+                        OverridePin, FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), TEXT("User.Wind")),
+                        TSet<FNiagaraVariableBase>(), ENiagaraDefaultMode::Value, FGuid());
+                    UE_LOG(LogTemp, Display, TEXT("[NiagaraBuilder] wind-linked %s"), *VelName.ToString());
+                }
+                else
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("[NiagaraBuilder] WindAddVelocity: no Velocity input matched"));
+                }
+            }
+        }
 
         {
             TArray<FNiagaraVariable> Vars =
@@ -305,7 +399,7 @@ namespace
             };
             TArray<FString> Defaults =
             {
-                FString::Printf(TEXT("X=%.2f Y=%.2f"), S.SpriteSize, S.SpriteSize),
+                FString::Printf(TEXT("X=%.2f Y=%.2f"), S.SpriteSize, S.SpriteSizeY > 0.0f ? S.SpriteSizeY : S.SpriteSize),
                 FNiagaraConstants::GetAttributeDefaultValue(SYS_PARAM_PARTICLES_SPRITE_ROTATION),
                 FString::SanitizeFloat(S.Lifetime)
             };
@@ -313,7 +407,14 @@ namespace
         }
 
         AddModule(TEXT("/Niagara/Modules/Update/Lifetime/UpdateAge.UpdateAge"), *ParticleUpdateOut);
-        AddModule(TEXT("/Niagara/Modules/Update/Color/Color.Color"), *ParticleUpdateOut);
+        // Particles.Color: the tint every sprite material multiplies. Water-
+        // coloured spray is just a Color-module value — no custom materials.
+        UNiagaraNodeFunctionCall* ColorNode = AddModule(TEXT("/Niagara/Modules/Update/Color/Color.Color"), *ParticleUpdateOut);
+        if (S.bSetColor && ColorNode)
+        {
+            SetMatched(EmitterName, *ParticleUpdate, *ColorNode,
+                { TEXT("Color") }, FNiagaraTypeDefinition::GetColorDef(), S.ParticleColor, TEXT("ParticleColor"));
+        }
         AddModule(TEXT("/Niagara/Modules/Solvers/SolveForcesAndVelocity.SolveForcesAndVelocity"), *ParticleUpdateOut);
 
         if (S.bGravity)
@@ -349,11 +450,65 @@ namespace
             }
         }
 
+        return Emitter;
+    }
+
+    UNiagaraSystem* BuildSystem(const FString& PackagePath, const FBuildSpec& S)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[NiagaraBuilder] === build %s ==="), *S.AssetName);
+
+        // Main emitter: copy the legacy flat fields into a spec.
+        FEmitterSpec Main;
+        Main.SpawnRate = S.SpawnRate;
+        Main.Velocity = S.Velocity;
+        Main.bBox = S.bBox;
+        Main.BoxSize = S.BoxSize;
+        Main.BoxOffset = S.BoxOffset;
+        Main.SphereRadius = S.SphereRadius;
+        Main.bGravity = S.bGravity;
+        Main.Gravity = S.Gravity;
+        Main.bDrag = S.bDrag;
+        Main.Drag = S.Drag;
+        Main.bCurlNoise = S.bCurlNoise;
+        Main.NoiseStrength = S.NoiseStrength;
+        Main.SpriteMaterialPath = S.SpriteMaterialPath;
+        Main.SpriteSize = S.SpriteSize;
+        Main.SpriteSizeY = S.SpriteSizeY;
+        Main.Lifetime = S.Lifetime;
+        Main.bGPU = S.bGPU;
+        Main.bBurst = S.bBurst;
+        Main.bConeVelocity = S.bConeVelocity;
+        Main.ConeDirection = S.ConeDirection;
+        Main.ConeAngle = S.ConeAngle;
+        Main.ConeSpeed = S.ConeSpeed;
+        Main.bLocalSpace = S.bLocalSpace;
+        Main.bWind = S.bWind;
+        Main.ParticleColor = S.ParticleColor;
+        Main.bSetColor = S.bSetColor;
+
         UPackage* Pkg = CreatePackage(*PackagePath);
         UNiagaraSystem* System = NewObject<UNiagaraSystem>(Pkg, *S.AssetName, RF_Public | RF_Standalone);
         UNiagaraSystemFactoryNew::InitializeSystem(System, true);
-        FNiagaraEditorUtilities::AddEmitterToSystem(*System, *Emitter,
-            Emitter->GetExposedVersion().VersionGuid, /*bCreateCopy=*/true);
+
+        UNiagaraEmitter* MainEmitter = BuildEmitter(Main, S.AssetName, TEXT(""));
+        FNiagaraEditorUtilities::AddEmitterToSystem(*System, *MainEmitter,
+            MainEmitter->GetExposedVersion().VersionGuid, /*bCreateCopy=*/true);
+        for (int32 I = 0; I < S.ExtraEmitters.Num(); ++I)
+        {
+            UNiagaraEmitter* Extra = BuildEmitter(S.ExtraEmitters[I], S.AssetName,
+                *FString::Printf(TEXT("_%d"), I + 1));
+            FNiagaraEditorUtilities::AddEmitterToSystem(*System, *Extra,
+                Extra->GetExposedVersion().VersionGuid, /*bCreateCopy=*/true);
+        }
+
+        if (S.bWind)
+        {
+            // Declare the "Wind" user parameter so the component's per-tick
+            // SetVectorParameter("Wind", Flow*100) resolves to the User.Wind the
+            // emitter's linked AddVelocity reads.
+            FNiagaraVariable WindVar(FNiagaraTypeDefinition::GetVec3Def(), TEXT("Wind"));
+            System->GetExposedParameters().AddParameter(WindVar, /*bInitialize=*/true, /*bTriggerRebind=*/true);
+        }
 
         FAssetRegistryModule::AssetCreated(System);
         System->MarkPackageDirty();
@@ -384,7 +539,11 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
     {
         FBuildSpec S;
         S.AssetName = TEXT("NS_Rain");
-        S.SpriteSize = 6.0f;
+        // Soft vertical streak (M_Rain) on a tall thin quad reads as real rain
+        // instead of the 6 cm additive squares that looked pixelated.
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_Rain");
+        S.SpriteSize = 3.0f;
+        S.SpriteSizeY = 30.0f;
         S.Lifetime = 1.0f;
         S.SpawnRate = 2500.0f;
         S.Velocity = FVector3f(0, 0, -1500.0f);
@@ -392,6 +551,7 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.BoxOffset = FVector3f(0, 0, 800);
         S.bGravity = true;
         S.Gravity = FVector3f(0, 0, -400.0f);
+        S.bWind = true;
         BuildSystem(TEXT("/Game/Weather/NS_Rain"), S);
     }
 
@@ -408,6 +568,7 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.Gravity = FVector3f(0, 0, -60.0f);
         S.bDrag = true;
         S.Drag = 0.5f;
+        S.bWind = true;
         BuildSystem(TEXT("/Game/Weather/NS_Snow"), S);
     }
 
@@ -435,18 +596,26 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         FBuildSpec S;
         S.AssetName = TEXT("NS_SurfSpray");
         S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfDroplet");
-        S.SpriteSize = 2.5f;
-        S.Lifetime = 1.2f;
-        S.SpawnRate = 2200.0f;
-        S.Velocity = FVector3f(0, 0, 520.0f);
+        S.SpriteSize = 6.0f;
+        S.Lifetime = 1.3f;
+        S.SpawnRate = 2800.0f;
         S.bBox = false;
-        S.SphereRadius = 240.0f;
+        S.SphereRadius = 110.0f;
+        S.bConeVelocity = true;
+        // Up + shoreward: water flung FORWARD over the falling lip, arcing back
+        // down under strong gravity — projectile spray, not a rising column.
+        S.ConeDirection = FVector3f(0, -0.55f, 1).GetSafeNormal();
+        S.ConeAngle = 24.0f;
+        S.ConeSpeed = 1350.0f;
         S.bGravity = true;
-        S.Gravity = FVector3f(0, 0, -2600.0f);
+        S.Gravity = FVector3f(0, 0, -3200.0f);
         S.bDrag = true;
-        S.Drag = 0.35f;
+        S.Drag = 0.10f;
         S.bCurlNoise = true;
-        S.NoiseStrength = 60.0f;
+        S.NoiseStrength = 90.0f;
+        // Foam-coloured: the breaking crest lip throws WHITE droplets.
+        S.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        S.bSetColor = true;
         BuildSystem(TEXT("/Game/Weather/NS_SurfSpray"), S);
     }
 
@@ -456,19 +625,99 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         // High drag + weak gravity keeps it hanging in the air like sea mist.
         FBuildSpec S;
         S.AssetName = TEXT("NS_SurfMist");
-        S.SpriteSize = 14.0f;
-        S.Lifetime = 2.5f;
-        S.SpawnRate = 700.0f;
-        S.Velocity = FVector3f(0, 0, 90.0f);
+        S.SpriteSize = 24.0f;
+        S.Lifetime = 3.2f;
+        S.SpawnRate = 900.0f;
+        S.Velocity = FVector3f(0, 0, 140.0f);
         S.bBox = false;
-        S.SphereRadius = 550.0f;
+        S.SphereRadius = 800.0f;
         S.bGravity = true;
-        S.Gravity = FVector3f(0, 0, -120.0f);
+        S.Gravity = FVector3f(0, 0, -140.0f);
         S.bDrag = true;
-        S.Drag = 1.4f;
+        S.Drag = 2.0f;
         S.bCurlNoise = true;
-        S.NoiseStrength = 220.0f;
+        S.NoiseStrength = 110.0f;
+        // Explicit white: the Color module default renders dark on some tiers,
+        // which read as floating ash. Pin it to soft white sea mist.
+        S.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        S.bSetColor = true;
         BuildSystem(TEXT("/Game/Weather/NS_SurfMist"), S);
+    }
+
+    {
+        // Water-coloured spray from the wave FACE: teal droplets thrown up
+        // ahead of the breaking lip — the still-liquid part of the wave, not
+        // yet foamed. Tinted via Particles.Color, so it reads as flung water
+        // while NS_SurfSpray reads as white foam off the crest.
+        FBuildSpec S;
+        S.AssetName = TEXT("NS_SurfSprayWater");
+        S.SpriteSize = 7.0f;
+        S.Lifetime = 1.4f;
+        S.SpawnRate = 2200.0f;
+        S.bBox = false;
+        S.SphereRadius = 100.0f;
+        S.bConeVelocity = true;
+        S.ConeDirection = FVector3f(0, -0.45f, 1).GetSafeNormal();
+        S.ConeAngle = 26.0f;
+        S.ConeSpeed = 1150.0f;
+        S.bGravity = true;
+        S.Gravity = FVector3f(0, 0, -3000.0f);
+        S.bDrag = true;
+        S.Drag = 0.10f;
+        S.bCurlNoise = true;
+        S.NoiseStrength = 80.0f;
+        S.ParticleColor = FLinearColor(0.42f, 0.80f, 0.95f, 1.0f);
+        S.bSetColor = true;
+        BuildSystem(TEXT("/Game/Weather/NS_SurfSprayWater"), S);
+    }
+
+    {
+        // Rock-hit spray: a wave slamming a rock shatters upward — a teal
+        // WATER column (the unbroken water thrown high) plus a white FOAM
+        // cloud (the aerated part) burst together. Both emitters are one-shot
+        // bursts, so a pooled component self-terminates after each impact.
+        FBuildSpec S;
+        S.AssetName = TEXT("NS_SurfRockSpray");
+        S.SpriteSize = 11.0f;
+        S.Lifetime = 2.0f;
+        S.SpawnRate = 600.0f; // burst count
+        S.bBox = false;
+        S.SphereRadius = 60.0f;
+        S.bBurst = true;
+        S.bConeVelocity = true;
+        S.ConeDirection = FVector3f(0, -0.4f, 1).GetSafeNormal();
+        S.ConeAngle = 40.0f;
+        S.ConeSpeed = 1500.0f;
+        S.bGravity = true;
+        S.Gravity = FVector3f(0, 0, -3200.0f);
+        S.bDrag = true;
+        S.Drag = 0.08f;
+        S.bCurlNoise = true;
+        S.NoiseStrength = 80.0f;
+        S.ParticleColor = FLinearColor(0.55f, 0.85f, 0.97f, 1.0f);
+        S.bSetColor = true;
+
+        FEmitterSpec Foam;
+        Foam.SpawnRate = 1600.0f; // burst count
+        Foam.SpriteSize = 30.0f;
+        Foam.Lifetime = 2.3f;
+        Foam.bBox = false;
+        Foam.SphereRadius = 120.0f;
+        Foam.bBurst = true;
+        Foam.bConeVelocity = true;
+        Foam.ConeDirection = FVector3f(0, 0, 1);
+        Foam.ConeAngle = 70.0f;
+        Foam.ConeSpeed = 600.0f;
+        Foam.bGravity = true;
+        Foam.Gravity = FVector3f(0, 0, -700.0f);
+        Foam.bDrag = true;
+        Foam.Drag = 1.4f;
+        Foam.bCurlNoise = true;
+        Foam.NoiseStrength = 130.0f;
+        Foam.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        Foam.bSetColor = true;
+        S.ExtraEmitters.Add(Foam);
+        BuildSystem(TEXT("/Game/Weather/NS_SurfRockSpray"), S);
     }
 
     {

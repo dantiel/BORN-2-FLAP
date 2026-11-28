@@ -86,6 +86,7 @@ void ABorn2FlapWeather::Apply()
     const float WorldAzimuth=Level==TEXT("Yunsha") ? 270.f : 0.f;
     const FRotator SunRotation(-(D.Elevation+Ssn.SunElevation),D.Yaw+Ssn.SunAzimuth+WorldAzimuth,0);
     const FVector SunDirection=-SunRotation.Vector();
+    SunDirectionWS=SunDirection;
     const FLinearColor BaseLight=D.Night ? FLinearColor(.52f,.67f,1.f) :
         ((D.Id==TEXT("dawn") || D.Id==TEXT("sunset")) ? FLinearColor(1.f,.64f,.36f) : FLinearColor(1.f,.94f,.84f));
     const FLinearColor LightColor(BaseLight.R*Ssn.LightTint.R,BaseLight.G*Ssn.LightTint.G,BaseLight.B*Ssn.LightTint.B);
@@ -396,12 +397,22 @@ void ABorn2FlapWeather::UpdateSurfaces(float Dt)
     const auto& W=Born2FlapWeather::Profile(Conditions.Weather);
     Wetness=FMath::FInterpConstantTo(Wetness,W.Rain ? 1.f : 0.f,Dt,W.Rain ? .025f : .006f);
     SnowCoverage=FMath::FInterpConstantTo(SnowCoverage,W.Snow ? 1.f : 0.f,Dt,W.Snow ? .008f : .004f);
+    // SunAmount — the foam/surf glow knob (0..1). Day x cloud-shade x weather
+    // sunlight, smoothed: full sun gleams, overcast dims, night is flat.
+    const auto& D=Born2FlapWeather::DayTime(Conditions.Time);
+    const float TargetSun=D.Night?0.f:FMath::Clamp((1.f-W.Cloud*0.85f)*W.Sunlight,0.f,1.f);
+    SunAmount=FMath::FInterpTo(SunAmount,TargetSun,Dt,0.6f);
     if(SurfaceCollection)
     {
         auto* MPC=GetWorld()->GetParameterCollectionInstance(SurfaceCollection);
-        MPC->SetScalarParameterValue(TEXT("Wetness"),Wetness);
+        // The player's wetness-intensity preference scales the material
+        // response here (single write point => ground, rocks AND grass blades
+        // all obey the visual settings slider without per-material graphs).
+        MPC->SetScalarParameterValue(TEXT("Wetness"),Wetness*Born2FlapGraphics::GetWetnessIntensity());
         MPC->SetScalarParameterValue(TEXT("SnowCoverage"),SnowCoverage);
         MPC->SetScalarParameterValue(TEXT("RainAmount"),W.Rain ? 1.f : 0.f);
+        MPC->SetScalarParameterValue(TEXT("SunAmount"),SunAmount);
+        MPC->SetVectorParameterValue(TEXT("SunDirection"),FLinearColor(SunDirectionWS.X,SunDirectionWS.Y,SunDirectionWS.Z,1.f));
     }
     for(int I=0;I<SplashAges.Num();++I)
     {
@@ -430,11 +441,14 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
     // Foliage sway: expose the live atmospheric wind (m/s, world axes) to every
     // tree/grass/bark material's World Position Offset via MPC_Weather.Wind.
     // This is the SAME field the flight physics and aero-audio sample, so the
-    // trees bend with the wind the bird actually feels and hears.
+    // trees bend with the wind the bird actually feels and hears. The sway
+    // strength is scaled by the player's visual settings (0 = rigid foliage);
+    // flight physics and aero-audio keep the unscaled field.
     if(SurfaceCollection)
     {
         auto* MPC=GetWorld()->GetParameterCollectionInstance(SurfaceCollection);
-        MPC->SetVectorParameterValue(TEXT("Wind"),FLinearColor(Flow.X,Flow.Y,Flow.Z,1.f));
+        const float Sway=Born2FlapGraphics::GetWindSwayIntensity();
+        MPC->SetVectorParameterValue(TEXT("Wind"),FLinearColor(Flow.X*Sway,Flow.Y*Sway,Flow.Z*Sway,1.f));
     }
     if(auto* Camera=UGameplayStatics::GetPlayerCameraManager(this,0))
     {

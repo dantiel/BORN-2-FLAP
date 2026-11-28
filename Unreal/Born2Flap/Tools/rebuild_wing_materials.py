@@ -167,7 +167,7 @@ def build_tail():
     lib.delete_all_material_expressions(m)
     m.set_editor_property("two_sided", True)
     m.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
-    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     m.set_editor_property("disable_depth_test", False)
 
     paint = node(m, "TextureSampleParameter2D", parameter_name="TailPaint", texture=tex)
@@ -176,6 +176,9 @@ def build_tail():
     rough = node(m, "Constant", r=0.65)
     output(rough, "ROUGHNESS")
 
+    # Native transmission: the two-sided-foliage subsurface term lets the warm
+    # paint light pass through the membrane instead of reading black backlit.
+    output(brighten(m, paint), "SUBSURFACE_COLOR")
     output(add_backlit_glow(m, paint, glow_name="TailGlow"), "EMISSIVE_COLOR")
 
     lib.recompile_material(m)
@@ -201,7 +204,7 @@ def build_falcon():
     lib.delete_all_material_expressions(m)
     m.set_editor_property("two_sided", True)
     m.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
-    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     m.set_editor_property("disable_depth_test", False)
 
     vertex = node(m, "VertexColor")
@@ -231,6 +234,10 @@ def build_falcon():
     rough = node(m, "Constant", r=0.65)
     output(rough, "ROUGHNESS")
 
+    # Native transmission: warm wing paint passes through the membrane when the
+    # sun is on the far side — no more black underside.
+    output(brighten(m, paint), "SUBSURFACE_COLOR")
+
     # Emissive = church-window backlit (both sides) + thin-paper own-light
     # (back face only), so the kestrel underside never reads black.
     backlit = add_backlit_glow(m, paint)
@@ -251,7 +258,7 @@ def build_membrane():
     lib.delete_all_material_expressions(m)
     m.set_editor_property("two_sided", True)
     m.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
-    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     m.set_editor_property("disable_depth_test", False)
 
     vertex = node(m, "VertexColor")
@@ -272,6 +279,7 @@ def build_membrane():
     rough = node(m, "Constant", r=0.65)
     output(rough, "ROUGHNESS")
 
+    output(brighten(m, base), "SUBSURFACE_COLOR")
     output(add_backlit_glow(m, base), "EMISSIVE_COLOR")
 
     lib.recompile_material(m)

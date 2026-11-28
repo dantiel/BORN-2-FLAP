@@ -1,8 +1,22 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Math/Color.h"
 
 class AActor;
 class USceneComponent;
+class UProceduralMeshComponent;
+
+// Undeformed geometry of the flexible manta tail's procedural mesh section.
+// Positions and Normals are rebuilt every frame from the physics bend mode;
+// Triangles, UV and Colors are static and passed through unchanged.
+struct FMantaTailMeshData
+{
+    TArray<FVector> Positions;
+    TArray<int32> Triangles;
+    TArray<FVector> Normals;
+    TArray<FVector2D> UV;
+    TArray<FLinearColor> Colors;
+};
 
 // Procedural raven-crow airframe shared by the player pawn and the replay
 // spirits, so every shadow doppelgänger uses the exact same model as the original.
@@ -12,8 +26,13 @@ namespace Born2FlapRaven
     // "RavenCrow" scene root (returned). OutLeftShoulder/OutRightShoulder
     // receive the two components that drive wing flap. Safe to call once per
     // owner; returns nullptr when Owner or Parent is null.
+    // OutMantaTailMesh/OutMantaTailData receive the flexible tail's procedural
+    // mesh and its undeformed geometry (design 6 only), so the pawn can bend it.
     USceneComponent* Build(AActor* Owner, USceneComponent* Parent,
                            TObjectPtr<USceneComponent>& OutLeftShoulder,
                            TObjectPtr<USceneComponent>& OutRightShoulder,
-                           TObjectPtr<USceneComponent>& OutTailPivot, int32 Design=0);
+                           TObjectPtr<USceneComponent>& OutTailPivot, int32 Design=0,
+                           TArray<TObjectPtr<USceneComponent>>* OutTailSegments=nullptr,
+                           UProceduralMeshComponent** OutMantaTailMesh=nullptr,
+                           FMantaTailMeshData* OutMantaTailData=nullptr);
 }

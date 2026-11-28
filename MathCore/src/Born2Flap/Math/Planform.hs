@@ -193,6 +193,7 @@ shapeSection wp frac = SectionProfile
   (sectionField spRestCamber wp frac)
   (sectionField spReflex wp frac)
   (sectionField spMembraneK wp frac)
+  (sectionField spCamberCap wp frac)
   (sectionField spMembraneTau wp frac)
   where
     sectionField f w f' = stationField (\s -> f (ssSection s)) w f'

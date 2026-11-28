@@ -59,10 +59,13 @@ import Born2Flap.Math.Waveform
   ( OscillatorState(..), defaultOscillator, advanceOscillator
   , limiarFromFerocities, shapeWaveWithDerivative )
 
--- | Provisional low-Reynolds-number polar calibration.
--- No separate propulsion gain: stroke motion enters through relative velocity.
+-- | Finite-wing circulation efficiency. Calibrated against the independent
+-- vortex-lattice reference (VLM, V:\aero-eval-rig): the naked 2π·AR/(AR+2)
+-- already matches VLM for the high-AR Kestrel wings/fins at ≈0.94, so the old
+-- provisional 0.85 read ~10% low. No separate propulsion gain: stroke motion
+-- enters through relative velocity.
 circulationLiftEfficiency :: Double
-circulationLiftEfficiency = 0.85
+circulationLiftEfficiency = 0.94
 
 -- Shared membrane/plate coefficients for wings and ruddervators. Effective
 -- low-Re calibration, not measured material data. Pressure is always passive.
@@ -76,6 +79,15 @@ circulationLiftEfficiency = 0.85
 surfaceSkinCd :: Double
 surfaceSkinCd = 0.012
 
+-- Separated-flow streamwise drag increment. A stalled wing sheds its leading-
+-- edge suction and builds pressure resistance that acts AGAINST the in-plane
+-- flow (the drag-rudder authority lever for swept/horizontal flapping), not
+-- only spanwise (sideCd below). A stalled airfoil's Cd rises to roughly this
+-- value on top of skin + induced, which is what lets the wing-drag yaw
+-- out-authority the passive tail fin.
+separatedDragCd :: Double
+separatedDragCd = 0.6
+
 -- Flat-plate normal-pressure coefficient for wings and ruddervators.
 -- Measured flat plates at Re > 1e4 (bird scale) read 1.2-1.3 at 90 deg;
 -- 1.3 sits on the measured curve and trims the broadside V^2 drag that
@@ -83,6 +95,17 @@ surfaceSkinCd = 0.012
 -- fan's crossflow yaw reaction.
 surfacePressureCp :: Double
 surfacePressureCp = 1.3
+
+-- Spanwise membrane-tension coupling: a real membrane under spanwise tension
+-- cannot hold an arbitrary spanwise camber gradient — the tension spreads local
+-- pressure-driven billow into a smooth spanwise field. This is the relaxation
+-- time of that spreading (per-step coupling fraction = 1 - exp(-dt/tau)). The
+-- operator is a Laplacian (relax toward the neighbours' mean), so it is purely
+-- redistributive: it conserves the mean camber and can only smooth billow, never
+-- create or destroy it. The per-strip membraneCamberTarget stays the local
+-- forcing; this term is the spanwise continuity a real membrane adds on top.
+membraneSpanCoupleTau :: Double
+membraneSpanCoupleTau = 0.03
 
 -- Kinematic viscosity of air at 15 Â°C [mÂ²/s] and the Stokes creeping-flow
 -- plate constant (â‰ˆ4Ï€ for a thin strip normal to the flow). Together they
@@ -167,18 +190,24 @@ springLoadTau = 0.05
 rotationalLiftCoefficient :: Double
 rotationalLiftCoefficient = 1.6
 
--- | Leading-edge-vortex (LEV) lift strength: the extra circulation a flapping
--- wing holds at post-stall alpha through the stroke. Dynamic stall on swept
--- flapping wings is not a lift-killer â€” the LEV pins to the leading edge and
--- sustains Cl of order 1â€“2 up to alpha â‰ˆ 45Â°, and the lift scales with the
--- stroke velocity (Ellington et al. hawkmoth data; Maxworthy). The value is
--- the sustained LEV Cl at full lev strength; the lev state (0..1) already
--- gates it by the dynamic-stall onset and relaxation. The previous 0.05
--- placeholder collapsed the whole post-stall stroke onto the separated-flow
--- plateau: both wings then carried the same broadside force regardless of
--- stroke amplitude, which erased the differential-thrust yaw channel.
-levLiftCoefficient :: Double
-levLiftCoefficient = 1.0
+-- | Leading-edge-vortex (LEV) amplification. A flapping wing's LEV is not a
+-- lift-killer but the OPPOSITE: it pins to the leading edge and SUSTAINS
+-- circulation well beyond static stall, which is why flapping wings lift
+-- 2-4x a thin airfoil at the high alpha of the power stroke (Ellington
+-- hawkmoth; Maxworthy). Two effects, both gated by the continuous lev state
+-- (0..1):
+--   * levGainMax -- multiplies the attached circulatory lift (the vortex IS
+--     extra bound circulation), so at full lev strength the circulation
+--     reaches (1 + levGainMax) x the attached value.
+--   * levSeparationSuppression -- the LEV keeps the flow attached beyond
+--     static stall, so it suppresses the separation that would otherwise
+--     kill that circulation. Together they carry the power stroke from a
+--     stalled plateau (Cl -> 0) up to Cl ~ 3-4.
+levGainMax :: Double
+levGainMax = 2.5
+
+levSeparationSuppression :: Double
+levSeparationSuppression = 0.7
 
 -- | Strength 0..1 of ground effect at a strip height @h@ above the surface,
 -- normalised by the total wingspan @b@. 1 on the deck, ~0.08 by one span, so
@@ -226,6 +255,8 @@ data StripState = StripState
   , stripPreviousAlpha :: !Double
   , stripPreviousNormalVelocity :: !Double
   , stripLevStrength :: !Double
+  , stripCircCl :: !Double   -- ^ FAST lagged circulation (Wagner fast pole, weight 0.335)
+  , stripCircClSlow :: !Double -- ^ SLOW lagged circulation (Wagner slow pole, weight 0.165)
   , stripCamber :: !Double   -- ^ current camber @f/c@ (rest camber + membrane billow)
   , stripBendM :: !Double    -- ^ out-of-plane flap deflection [m] (tip up +)
   , stripBendSlope :: !Double  -- ^ flap deflection slope [rad]
@@ -245,7 +276,7 @@ data StripState = StripState
   , stripWindDelta :: !Vec3   -- ^ local wind minus body-origin wind, body frame
   } deriving stock (Eq, Show)
 emptyStrip :: StripState
-emptyStrip = StripState 0 0 0 0 0 0 0 0 0 0 0 0 emptyPressureField zeroVec (Vec3 0 0 1) zeroVec zeroVec zeroVec zeroVec zeroVec zeroVec
+emptyStrip = StripState 0 0 0 0 0 0 0 0 0 0 0 0 0 0 emptyPressureField zeroVec (Vec3 0 0 1) zeroVec zeroVec zeroVec zeroVec zeroVec zeroVec
 
 data VehicleState = VehicleState
   { vehicleOscillator :: !OscillatorState
@@ -409,7 +440,8 @@ prepareWingSystem flapping side stroke phaseRate input model incidenceRad camber
         (\station s -> stepStripPreparedMotion station aspect True phaseRate flapping side stroke input incidenceRad wp bias 0 s rates deltaVelocity rate commonRate)
         stations (deform elastic)
       raw rollRate rate commonRate = rawMotion (Vec3 rollRate (vy(bodyRatesRadS input)) (vz(bodyRatesRadS input))) zeroVec rate commonRate
-      commit rs = let results=transportSeparation side input (wsSpanM wp) (map spanSweep stations) (map finish rs)
+      commit rs = let results=transportCamber side input
+                              (transportSeparation side input (wsSpanM wp) (map spanSweep stations) (map finish rs))
                   in (results,map resultState results)
   in WingSystem initial raw rawMotion residual commit
 
@@ -485,6 +517,19 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       !hingeAxis = Vec3 (cos mountRad * cos servoPitchRad) (side * sin mountRad * cos servoPitchRad) (sin servoPitchRad)
       !u = side * stroke
       !sweep0 = mountRad + armRad
+      -- Total SECTION sweep: the mount/arm yaw PLUS the outline's derived
+      -- leading-edge sweep. The kestrel has sweep0 = 0; its SVG membrane
+      -- outline is only MILDLY back-swept -- a ~40 deg shoulder over the first
+      -- ~8% span, then ~1.5-6 deg over the rest of the handwing; the strong
+      -- 24-36 deg figures belong to defaultBirdWing, NOT the kestrel, and the
+      -- trailing edge sweeps FORWARD at the tip purely from chord taper.
+      -- Previously that sweep entered only as a leading-edge TRANSLATION
+      -- (spanLeadX), so the section frame stayed unswept and aeroelastic twist
+      -- (which rotates about the SPAN axis) could never couple into dihedral.
+      -- Sweeping the frame makes the bent+twisted surface's force vectors sit
+      -- on the real geometry. Sign: washout (nose-down) on a back-swept wing
+      -- tilts the normal OUTWARD = anhedral = anti-levelling (weak, sin~0.1).
+      !sweepTotal = sweep0 + spanSweep station
       !mountPitchRad = servoPitchRad + wingPitchRad
       !dihedralBase = spanDihed station + atan bendSlope
       -- Legacy-compatible dihedral of the POSITION/bend-offset vectors
@@ -507,8 +552,8 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       !bendSlope = stripBendSlope old
       -- Rest (pre-stroke) section frame: static arm yaw, then planform
       -- dihedral + bend slope about the neutral chord axis.
-      !chordS = Vec3 (cos sweep0) (side * sin sweep0) 0
-      !spanS = rotateX (side * dihedralBase) (Vec3 (-sin sweep0) (side * cos sweep0) 0)
+      !chordS = Vec3 (cos sweepTotal) (side * sin sweepTotal) 0
+      !spanS = rotateX (side * dihedralBase) (Vec3 (-sin sweepTotal) (side * cos sweepTotal) 0)
       !normalS = rotateX (side * dihedralBase) (Vec3 0 0 1)
       !chordBase = rotateAxis u hingeAxis chordS
       !spanBase = rotateAxis u hingeAxis spanS
@@ -601,8 +646,19 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       tau = if separating then 0.045 else 0.060
       UnitInterval relaxed = relaxSeparation (Seconds dt) (Seconds tau)
                                (clamp01 (stripSeparation old)) (clamp01 target)
-      levTarget = if abs alphaEff > stallAngle && alphaRate * alphaEff > 0 then 1 else 0
-      levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.025 else 0.080)
+      -- Continuous LEV strength (0..1). A flapping wing's leading-edge vortex
+      -- is NOT a lift-killer: it pins to the leading edge and sustains
+      -- circulation beyond static stall. Two drivers, combined as a max so
+      -- either lights the vortex:
+      --   * static  -- |alphaEff| relative to stall (0 low, 1 at/above stall)
+      --   * dynamic -- unsteady pitch/flap rate (forms even below static stall
+      --     when the wing whips through incidence)
+      -- Forms FAST (~1 chord of travel) and relaxes slower, so a passing
+      -- stroke leaves a vortex that re-energises the next one.
+      levStatic = clamp 0 1 ((abs alphaEff - 0.85 * stallAngle) / (0.15 * stallAngle))
+      levDynamic = clamp 0 1 (abs (chord * alphaRate) / (1.5 * max 0.5 safeSpeed))
+      levTarget = clamp 0 1 (max levStatic levDynamic)
+      levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.020 else 0.060)
       lev = clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
       -- Finite-aspect-ratio lift slope (Helmbold): a 3D wing of aspect ratio
       -- AR reaches 2Ï€Â·AR/(AR+2), not the 2D thin-airfoil 2Ï€. The missing part
@@ -615,6 +671,29 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       effectiveAspect = aspectRatio * (1 + groundEffectAspectGain * ge)
       liftSlope = finiteWingLiftSlope effectiveAspect
       attachedCl = clamp (-1.9) 1.9 (liftSlope * alphaEff)
+      -- Wagner indicial circulation response (Jones two-pole approximation).
+      -- The Wagner function rises from phi(0)=1/2, NOT from zero: a step in
+      -- downwash instantly establishes HALF the bound circulation, and only
+      -- the other half grows as the starting vortex is shed. A single first-
+      -- order lag from zero is therefore too slow -- it swallows the
+      -- instantaneous half that gives pitch its fast, physically correct
+      -- reaction (an already-circulating stream builds more circulation more
+      -- readily -- the energy already in the stream feeds its own growth).
+      -- Two deficiency poles (Jones): fast weight 0.335 at half-chord rate
+      -- 0.3, slow weight 0.165 at half-chord rate 0.0455, i.e. chord-travel
+      -- times tau_fast = c/(0.6*U), tau_slow = c/(0.091*U). The LEV and
+      -- rotational terms keep their own faster dynamics. The memory poles are
+      -- fixed during the implicit solve like the separation state; the
+      -- instantaneous half still follows alpha and so stays in the Jacobian
+      -- (that half IS the pitch stiffness).
+      wagnerFastTau = clamp 0.005 0.12 (chord / (0.6 * max 0.5 safeSpeed))
+      wagnerSlowTau = clamp 0.005 0.25 (chord / (0.091 * max 0.5 safeSpeed))
+      circFast = relaxCamber dt wagnerFastTau (stripCircCl old) attachedCl
+      circSlow = relaxCamber dt wagnerSlowTau (stripCircClSlow old) attachedCl
+      circMemory = if implicitLoads
+        then 0.335 * stripCircCl old + 0.165 * stripCircClSlow old
+        else 0.335 * circFast + 0.165 * circSlow
+      circClForce = 0.5 * attachedCl + circMemory
       -- Rotational circulation follows section pitch, not the difference of
       -- flow angle (which includes roll acceleration and gust acceleration).
       -- The latter duplicated added-air inertia and introduced timestep feedback.
@@ -624,11 +703,17 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- Updating its discrete vortex gate at each trial velocity can leave no
       -- root at all. Advance that memory once in `next` after convergence.
       forceSeparation = if implicitLoads then stripSeparation old else relaxed
-      vortexLift = if implicitLoads
-        then signum (stripPreviousAlpha old - zeroLiftAngle camberPrev) * levLiftCoefficient * stripLevStrength old
-        else signum alphaEff * levLiftCoefficient * lev
-      circulatoryCl = (1 - forceSeparation) * attachedCl
-      cl = circulatoryCl + rotationalCl + vortexLift
+      levStrengthFrozen = if implicitLoads then stripLevStrength old else lev
+      -- The LEV sustains circulation beyond static stall AND adds circulation:
+      -- it suppresses the separation that would kill the attached lift, and
+      -- multiplies what remains (the vortex IS extra bound circulation). This
+      -- is the 2-4x amplification the owner measures on the power stroke; in
+      -- steady attached cruise levStrength ~ 0 and the VLM-calibrated lift is
+      -- untouched.
+      effSeparation = forceSeparation * (1 - levSeparationSuppression * levStrengthFrozen)
+      levGainFactor = 1 + levGainMax * levStrengthFrozen
+      circulatoryCl = (1 - effSeparation) * circClForce * levGainFactor
+      cl = circulatoryCl + rotationalCl
       -- Membrane loading follows the same local aerodynamic force applied
       -- to the mechanics.
       camberNext = relaxCamber dt (spMembraneTau profile) camberPrev
@@ -645,7 +730,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- Skin friction and circulation drag are distinct from broadside
       -- pressure. Pressure reacts immediately to normal motion; stall memory
       -- must not make a newly rotating wing transparent to air.
-      cd = surfaceSkinCd + inducedCd
+      cd = surfaceSkinCd + inducedCd + separatedDragCd * forceSeparation
       -- Effective edge/membrane crossflow coefficient; shared by glide and flap.
       -- Attached spanwise flow over a thin plate is tangential: skin-level
       -- resistance (0.008) plus a margin for sweep/edge/corrugation effects.
@@ -747,6 +832,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       pressureDiag = addVec force (scaleVec (-1) (addVec liftPart dragDiag))
       next = old { stripSeparation = relaxed, stripPreviousAlpha = alpha
                  , stripPreviousNormalVelocity = normalVelocity, stripLevStrength = lev
+                 , stripCircCl = circFast, stripCircClSlow = circSlow
                  , stripCamber = camberNext, stripPressureField = nextPatch
                  , stripPosition = position, stripNormal = normal
                  , stripLift = liftPart, stripPressure = pressureDiag
@@ -776,6 +862,29 @@ transportSeparation _side input spanM sweeps results = zipWith3 update [0 ..] sw
           newSeparation = clamp 0 1 (current + advected + diffusion)
           oldState = resultState result
       in result { resultState = oldState { stripSeparation = newSeparation } }
+
+-- | Spanwise membrane-tension coupling: relax each strip's camber toward its
+-- neighbours' mean. This is the spanwise continuity the per-strip
+-- @membraneCamberTarget@ lacks — a local twist washes out a local Cl, and the
+-- resulting camber gradient is smoothed into a continuous spanwise field the
+-- way a tensioned membrane does. Same root-to-tip index convention as
+-- @transportSeparation@, but symmetric (no sweep direction): the Laplacian form
+-- conserves the mean camber, so it only redistributes billow. Runs as a
+-- post-solve state update (the implicit elastic solve does not touch camber),
+-- so it cannot perturb the roll/bend/twist Jacobian.
+transportCamber :: Double -> VehicleInput -> [StripResult] -> [StripResult]
+transportCamber _side input results = zipWith update [0 ..] results
+ where
+   dt = stepSeconds input
+   count = length results
+   camberAt i = stripCamber . resultState $ results !! clampInt 0 (count - 1) i
+   couple = 1 - exp (-dt / membraneSpanCoupleTau)
+   update i result =
+     let c_i = camberAt i
+         c_mean = 0.5 * (camberAt (i - 1) + camberAt (i + 1))
+         newCamber = c_i + couple * (c_mean - c_i)
+         oldState = resultState result
+     in result { resultState = oldState { stripCamber = newCamber } }
 
 -- | Solve bending and torsion against the pressure evaluated on the same
 -- end-of-step surface. The former explicit, post-hinge update delayed elastic

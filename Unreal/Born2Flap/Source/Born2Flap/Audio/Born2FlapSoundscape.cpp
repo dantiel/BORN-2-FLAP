@@ -1,5 +1,6 @@
 #include "Audio/Born2FlapSoundscape.h"
 #include "Game/Born2FlapGameMode.h"
+#include "UI/Born2FlapRadio.h"
 #include "Water/Born2FlapSurf.h"
 #include "Components/AudioComponent.h"
 #include "Sound/SoundWave.h"
@@ -60,8 +61,13 @@ void ABorn2FlapSoundscape::Tick(float Dt)
     const bool Covered=GetWorld()->LineTraceSingleByChannel(Hit,P,P+FVector(0,0,20000),ECC_Visibility,Query);
     Shelter=FMath::FInterpTo(Shelter,Covered ? 1.f : 0.f,Dt,3.f);
     const float Wind=GM->WindAt(P,GetWorld()->GetTimeSeconds()).Size2D();
-    Bed->SetVolumeMultiplier((.35f+Wind*.035f)*(1-Shelter*.7f)*(W.Snow ? .7f : 1.f));
-    Rain->SetVolumeMultiplier(W.Rain ? .42f*(1-Shelter*.82f) : 0.f);
+    // Duck the world bed under the field radio: the album is the only portal
+    // (radio-album principle) — wind, rain and surf give way while music plays.
+    const auto* Radio=GM->GetRadioStation();
+    const float DuckTarget=(Radio && Radio->IsPlaying() && !Radio->IsMuted()) ? .32f : 1.f;
+    Duck=FMath::FInterpTo(Duck,DuckTarget,Dt,2.2f);
+    Bed->SetVolumeMultiplier(Duck*(.35f+Wind*.035f)*(1-Shelter*.7f)*(W.Snow ? .7f : 1.f));
+    Rain->SetVolumeMultiplier(Duck*(W.Rain ? .34f*(1-Shelter*.82f) : 0.f));
     Rain->SetLowPassFilterEnabled(Covered);Rain->SetLowPassFilterFrequency(1800);
     if(Level==TEXT("Shiomori"))
     {
@@ -69,7 +75,7 @@ void ABorn2FlapSoundscape::Tick(float Dt)
         const double Distance=FMath::Sqrt(DY*DY+P.Z*P.Z);
         const float Near=FMath::Exp(-Distance/16000.);
         const float Wash=Born2FlapSurf::Wash(P.X,GetWorld()->GetTimeSeconds());
-        Surf->SetVolumeMultiplier(Near*(.22f+.38f*Wash)*(1-Shelter*.7f));
+        Surf->SetVolumeMultiplier(Duck*Near*(.22f+.38f*Wash)*(1-Shelter*.7f));
     }
     if(Level==TEXT("Yunsha"))return; // No valley ravens or crickets in the desert.
     NextCall-=Dt;

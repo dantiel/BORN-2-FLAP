@@ -4,9 +4,14 @@
 #include "Born2FlapSurf.generated.h"
 class UProceduralMeshComponent;
 class UNiagaraComponent;
+class UMaterialInstanceDynamic;
+class UTexture2D;
 
 namespace Born2FlapSurf
 {
+    // Analytic coastline + travelling breaker front. Shared by the CPU spray
+    // anchors AND mirrored 1:1 in the M_BreakingSurf WorldPositionOffset HLSL
+    // (Tools/finish_weather_assets.py). Do not edit one side without the other.
     inline double Shore(double X)
     {
         return 10000+520*FMath::Sin(X*.00030+1.7)+300*FMath::Sin(X*.00105+4.2)
@@ -24,8 +29,12 @@ namespace Born2FlapSurf
     }
 }
 
-// A camera-local, collision-free representation of shoaling, curl and wash.
-// Offshore water stays on the existing ocean; no level assets are regenerated.
+// A camera-following breaking-surf strip whose vertices are displaced entirely
+// on the GPU (M_BreakingSurf WorldPositionOffset). The mesh is built ONCE as a
+// flat grid; the CPU only repositions the actor to the camera column, updates
+// the spray anchors, detects rock impacts, and pushes a rock DataTexture once.
+// No per-frame mesh rebuild — this removes the 10-20 Hz CPU bottleneck and lets
+// the sea render at full frame rate.
 UCLASS()
 class BORN2FLAP_API ABorn2FlapSurf : public AActor
 {
@@ -36,15 +45,24 @@ public:
     virtual void Tick(float Dt) override;
     bool ValidateGeometry() const;
 private:
+    void BuildSurfMesh(int32 NX, int32 NY, int32 Waves);
+    void BuildRockTexture();
+
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Mesh;
-    // Surf spray: a camera-local Niagara burst riding the breaking crest.
-    UPROPERTY() TObjectPtr<UNiagaraComponent> SprayFX;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SurfMID;
+    UPROPERTY() TObjectPtr<UTexture2D> RockTex;
+    // Foam-coloured spray: camera-local Niagara bursts riding the breaking
+    // crest lip. Five anchors (camera column ± 45/90 m) cover the strip.
+    UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> SprayFX;
+    // Water-coloured spray: teal droplets thrown off the wave face ahead of
+    // the lip — the still-liquid part of the wave, not yet foamed.
+    UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> WaterSprayFX;
     // Surf mist: a soft Niagara haze settling over the white-water wash.
     UPROPERTY() TObjectPtr<UNiagaraComponent> MistFX;
-    TArray<FVector> Vertices,Normals;
-    TArray<int32> Triangles;
-    TArray<FVector2D> UV;
-    TArray<FLinearColor> Colors;
-    float Accumulator=0;
-    bool bCreated=false;
+    // Per-rock crest-passage hysteresis (aligned with the director's rock
+    // registry): triggers exactly one rock burst per wave passage.
+    TArray<float> RockLastPass;
+    // Spray/mist activation gates (5 foam + 5 water + 1 mist).
+    TArray<bool> FxOn;
+    int32 BuiltNX=0, BuiltNY=0, BuiltWaves=0;
 };

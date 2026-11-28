@@ -21,8 +21,10 @@ module Born2Flap.Math.FirmwareVehicle
   , tailSurface
   , TailField(..), kestrelTailLoads
   , transportAirfields
+  , mantaTailFlexTable, mantaTailFlexStations
   ) where
 
+import Data.List (foldl')
 import Born2Flap.Math.LiftField (PressureField(..), transportVector)
 import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Firmware
@@ -34,9 +36,11 @@ import Born2Flap.Math.Airframe
   ( airframeMasses, tailRootX, tailOutline, tailSamples
   , mantaNoseX, mantaBodyOutline, mantaBodySamples
   , mantaTailRootX, mantaTailOutline, mantaTailSamples )
+import Born2Flap.Math.Structure (integrateFlapBeam, stepElasticMode)
 import Born2Flap.Math.Planform
   ( referenceWingMassKg, shapeAspectRatio, WingShape(..) )
 import Born2Flap.Math.Simulation
+import Born2Flap.Math.Section (zeroLiftAngle, sectionPitchMomentCoeff)
 import Born2Flap.Math.Waveform (OscillatorState(..), limiarFromFerocities)
 import Born2Flap.Math.PhaseEnvelope
 import Born2Flap.Math.ResponsePhase
@@ -65,7 +69,10 @@ data FirmwareVehicleState = FirmwareVehicleState
   , fvResponsePhase   :: !ResponsePhaseState  -- ^ read-only response-phase diagnostic (no controller output)
   , fvFlapHz          :: !Double              -- ^ commanded flap cadence [Hz] from the mixer (servo-capped); glide reports the soar-pump Hz
   , fvTailIncidenceDeg :: !Double             -- ^ actual common tail incidence for the rendered fan
+  , fvTailBendQ :: !Double                    -- ^ flexible manta tail tip deflection [m] (out-of-plane, tip-up +)
+  , fvTailBendV :: !Double                    -- ^ flexible manta tail tip deflection rate [m/s]
   , fvTailFields :: ![TailField]              -- ^ exact solved fixed-fan force diagnostics
+  , fvBodyFields :: ![TailField]              -- ^ exact solved lifting-body (fuselage membrane) force diagnostics
   , fvExternalForce :: !Vec3                 -- ^ surface forces before host added-mass/recoil conversion
   , fvSolvedBodyRates :: !Vec3               -- ^ converged spatial rates, before host impulse conversion
   , fvDriveTorques :: !(Double,Double)       -- ^ signed motor torques, including static holding torque
@@ -96,7 +103,10 @@ defaultFirmwareVehicleState = FirmwareVehicleState
   , fvResponsePhase = defaultResponsePhase
   , fvFlapHz = 0
   , fvTailIncidenceDeg = -2.3
+  , fvTailBendQ = 0
+  , fvTailBendV = 0
   , fvTailFields = []
+  , fvBodyFields = []
   , fvExternalForce = zeroVec
   , fvSolvedBodyRates = zeroVec
   , fvDriveTorques = (0,0)
@@ -482,7 +492,7 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
           isManta = wmName model == "aether-manta"
           bodyLoadsAt rates deltaVelocity
             | isManta =
-                let fields = mantaBodyLoads 0 (addVec deltaVelocity (originVelocity rates)) rates
+                let fields = mantaBodyLoads (addVec deltaVelocity (originVelocity rates)) rates
                 in (foldr (addVec . tailFieldForce) zeroVec fields,
                     foldr (addVec . tfMoment) zeroVec fields)
             | otherwise =
@@ -511,6 +521,14 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
           tailMount = profTailElevatorAngleDeg (fwProfile params)
           fixedFan = wmName model `elem` ["kestrel", "kestrel-light"]
           tailIncidence = tailMount
+          -- The flexible tail is an aeroelastic oscillator: its own lift feeds
+          -- the bend load, so a flutter transient (negative aerodynamic
+          -- damping) could grow the tip deflection without bound and trip the
+          -- host's sanity gate. Clamp the modal coordinate to a physical
+          -- bound (a tail cannot whip past its own length) so a divergence
+          -- saturates instead of poisoning the whole vehicle step.
+          tailBendQ0 = clamp (-0.5*mantaTailFlexLen) (0.5*mantaTailFlexLen) (fvTailBendQ state)
+          tailBendV0 = clamp (-40) 40 (fvTailBendV state)
           tailPanel panelBodyRates deltaVelocity side =
             let -- Legacy tail geometry retains its fixed arm and panel
                 -- area (0.85 m arm, 0.0242 m² panel); it is part of the bird,
@@ -530,7 +548,15 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
                 panelForce = addVec (Vec3 fx 0 0) (scaleVec fn normal)
             in (panelForce, crossVec arm panelForce)
           fanAt rates deltaVelocity = kestrelTailLoads tailIncidence (addVec deltaVelocity (originVelocity rates)) rates
-          mantaFanAt rates deltaVelocity = mantaTailLoads 0 (addVec deltaVelocity (originVelocity rates)) rates
+          -- The flexible tail's deflected geometry only depends on the step's
+          -- clamped (q, v) and the elevator trim — build it once per step and
+          -- let every Newton residual evaluation run the cheap flow-only path.
+          mantaTailStatic = if isManta && finite tailBendQ0 && finite tailBendV0
+            then Just (mantaFlexibleTailStatic tailBendQ0 tailBendV0 tailIncidence)
+            else Nothing
+          mantaFanAt rates deltaVelocity = case mantaTailStatic of
+            Just st -> fst (mantaFlexibleTailFields st (addVec deltaVelocity (originVelocity rates)) rates)
+            Nothing -> mantaTailLoads tailIncidence (addVec deltaVelocity (originVelocity rates)) rates
           panelsAt rates deltaVelocity
             | fixedFan  = [(tailFieldForce f,tfMoment f) | f <- fanAt rates deltaVelocity]
             | isManta   = [(tailFieldForce f,tfMoment f) | f <- mantaFanAt rates deltaVelocity]
@@ -538,7 +564,22 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
           -- Include the tail in the same implicit roll solve as the wings.
           -- Holding its damping at the old rate can reverse roll too far when
           -- the small fuselage inertia is exposed during a wing transition.
-          panels = panelsAt bodyRatesNext velocityDeltaNext
+          -- Physically flexible manta tail at the converged body state: the
+          -- per-patch force fields (body wrench + F5 arrows) and the
+          -- generalized bending load that whips the tail's first bend mode.
+          (mantaTailFields, mantaTailGenForce) =
+            if not isManta then ([], 0)
+            else case mantaTailStatic of
+              Just st -> mantaFlexibleTailFields st
+                           (addVec velocityDeltaNext (originVelocity bodyRatesNext)) bodyRatesNext
+              Nothing -> (mantaTailLoads tailIncidence
+                            (addVec velocityDeltaNext (originVelocity bodyRatesNext)) bodyRatesNext, 0)
+          (_,_,_,_,tailBendK,tailBendMass,tailBendDamping) = mantaTailFlexTable
+          (tailBendQNext, tailBendVNext) =
+            let (qn, vn) = stepElasticMode dt tailBendMass tailBendK tailBendDamping mantaTailGenForce tailBendQ0 tailBendV0
+            in (clamp (-0.5*mantaTailFlexLen) (0.5*mantaTailFlexLen) qn, clamp (-40) 40 vn)
+          panels = if isManta then [(tailFieldForce f,tfMoment f) | f <- mantaTailFields]
+                   else panelsAt bodyRatesNext velocityDeltaNext
           tailForce = foldr (addVec . fst) zeroVec panels
           (bodyForce,_) = bodyLoadsAt bodyRatesNext velocityDeltaNext
           externalForce = addVec wingForce (addVec bodyForce tailForce)
@@ -598,9 +639,12 @@ advanceFirmwareVehicle totalMass hostInertia coupled rc params servo battery mod
             , fvResponsePhase = nextResponsePhase
             , fvFlapHz = mixFlapHz mix
             , fvTailIncidenceDeg = tailIncidence
+            , fvTailBendQ = tailBendQNext
+            , fvTailBendV = tailBendVNext
             , fvTailFields = if fixedFan then fanAt bodyRatesNext velocityDeltaNext
-                             else if isManta then mantaFanAt bodyRatesNext velocityDeltaNext
+                             else if isManta then mantaTailFields
                              else []
+            , fvBodyFields = if isManta then mantaBodyLoads (addVec velocityDeltaNext (originVelocity bodyRatesNext)) bodyRatesNext else []
             , fvExternalForce = externalForce
             , fvSolvedBodyRates = bodyRatesNext
             , fvDriveTorques = (torqueL,torqueR)
@@ -687,89 +731,338 @@ data TailField = TailField
 tailFieldForce :: TailField -> Vec3
 tailFieldForce f = addVec (tfLift f) (addVec (tfPressure f) (tfDrag f))
 
-membraneLoads :: [(Double,Double)] -> Double -> [(Double,Double,Double)] -> Double -> Vec3 -> Vec3 -> [TailField]
-membraneLoads outlinePts rootX samples incidenceDeg velocity rates = map at samples
+dot3 :: Vec3 -> Vec3 -> Double
+dot3 (Vec3 a b c) (Vec3 d e f) = a*d + b*e + c*f
+
+-- | One quadrature patch of a lifting membrane. The shared @outline@ (the real
+-- rotated polygon) and total @area@ set the finite-wing aspect ratio and the
+-- quarter-chord circulation location; the per-patch @normal@ / @chordDir@ /
+-- @position@ carry the local (possibly deflected) geometry, and @flowAt@ the
+-- local flow (which may include a membrane deflection velocity). This is the
+-- SAME polar as a rigid membrane patch, generalized so a flexible membrane is
+-- many patches each with its own incidence and velocity.
+-- 'MembraneStatic' carries every incidence-only quantity (edges, outline,
+-- area, per-patch geometry), precomputed once by the caller, so a membrane
+-- evaluate inside the implicit solve runs pure flow arithmetic instead of
+-- re-rotating the polygon and re-deriving each patch normal for every Newton
+-- residual evaluation (the dominant cost of the manta physics step).
+data MembraneStatic = MembraneStatic
+  { msEdges   :: [(Vec3, Vec3)]
+    -- ^ closed polygon edge list (zip outline (tail outline ++ [head outline]))
+  , msOutline :: [Vec3]
+  , msArea    :: Double
+  , msPatches :: [(Double, Vec3, Vec3, Vec3)]
+    -- ^ (patchArea, local normal, local chord direction, quadrature position)
+  , msCamber  :: Double
+    -- ^ mean-line camber f/c (+ = cambered up / undercamber); 0 = flat plate
+  , msReflex  :: Double
+    -- ^ reflex trim 0..1 (0 = none, 1 = neutral pitching moment)
+  }
+
+membranePatchField :: MembraneStatic -> (Vec3 -> Vec3) -> (Double, Vec3, Vec3, Vec3) -> TailField
+membranePatchField static flowAt (patchArea, normal, chordDir, position) =
+  let edges = msEdges static
+      outline = msOutline static
+      area = msArea static
+      camber = msCamber static
+      reflex = msReflex static
+      flow = flowAt position
+      -- Broadside pressure acts at the area quadrature point. Attached
+      -- circulation acts at the quarter chord of the local streamwise
+      -- slice, not at that area's centroid. Locate that point on the real
+      -- polygon, including sideways/reverse flow, and sample its velocity.
+      pressureNormalSpeed = dot3 flow normal
+      sliceFlow = addVec flow (scaleVec (-pressureNormalSpeed) normal)
+      sliceSpeed = magnitude sliceFlow
+      sliceTangent = if sliceSpeed>1e-9 then scaleVec (1/sliceSpeed) sliceFlow else chordDir
+      sliceSpan = crossVec normal sliceTangent
+      sliceY = dot3 position sliceSpan
+      -- Strict min/max sweep over the polygon edges (no intermediate list):
+      -- the chord extent of the whole outline at this patch's span slice.
+      (cutLo, cutHi) = foldl' step (1/0, -1/0) edges
+        where
+          step (lo,hi) (a,b) =
+            let ya = dot3 a sliceSpan
+                dy = dot3 b sliceSpan - ya
+            in if abs dy > 1e-12
+               then let f = (sliceY-ya)/dy
+                    in if f>=0 && f<=1
+                       then let c = dot3 a sliceTangent + f*dot3 (addVec b (scaleVec (-1) a)) sliceTangent
+                            in (min lo c, max hi c)
+                       else (lo,hi)
+               else (lo,hi)
+      acX = if isInfinite cutLo then dot3 position sliceTangent else 0.75*cutHi+0.25*cutLo
+      liftPosition = addVec position (scaleVec (acX-dot3 position sliceTangent) sliceTangent)
+      liftFlow = flowAt liftPosition
+      -- A finite fan is a lifting surface in ANY in-plane flow direction.
+      -- Dropping body-Y velocity spuriously stalls/unloads it in a slip.
+      -- Resolve flow against the physical surface, not the body XZ plane.
+      normalSpeed = dot3 liftFlow normal
+      tangentFlow = addVec liftFlow (scaleVec (-normalSpeed) normal)
+      tangentSpeed = magnitude tangentFlow
+      tangent = if tangentSpeed>1e-9 then scaleVec (1/tangentSpeed) tangentFlow else chordDir
+      speed = magnitude liftFlow
+      alpha = atan2 (-normalSpeed) tangentSpeed
+      alphaEff = alpha - zeroLiftAngle camber
+      -- Project the real polygon perpendicular to the in-plane flow.
+      -- At zero sideslip this is the original span^2/area; at 90 degrees
+      -- the finite fan's length becomes its aerodynamic span.
+      spanDirection = crossVec normal tangent
+      (spanLo, spanHi) = foldl' (\(lo,hi) p -> let s = dot3 spanDirection p in (min lo s, max hi s)) (1/0, -1/0) outline
+      width = spanHi-spanLo
+      aspect = width*width/area
+      t = max 0 (min 1 ((abs alphaEff-radians 13)/radians 7))
+      separation = t*t*(3-2*t)
+      -- The compact fan has low aspect ratio in either flow direction.
+      -- Use Helmbold's lifting-surface denominator, 2+sqrt(4+AR^2),
+      -- instead of the higher-AR lifting-line approximation AR+2.
+      -- The fan is a single membrane over a few carbon spars (no feather
+      -- gaps, no holes) — treat it as the solid polygon it is: no
+      -- efficiency discount. Compare against the independent AVL fan.
+      fanSlope = finiteWingLiftSlope aspect * (aspect+2)/(2+sqrt(4+aspect*aspect))
+      cl = (1-separation)*max (-1.9) (min 1.9 (fanSlope*alphaEff))
+      q = 0.5*airDensity*patchArea*speed*speed
+      lift = scaleVec (q*cl/max 1e-9 speed)
+               (addVec (scaleVec tangentSpeed normal) (scaleVec (-normalSpeed) tangent))
+      pressure = scaleVec (surfacePressure patchArea pressureNormalSpeed) normal
+      induced = scaleVec (-0.5*airDensity*patchArea*speed*inducedDragCoefficient aspect cl) liftFlow
+      skin = scaleVec (-0.5*airDensity*patchArea*magnitude flow*surfaceSkinCd) flow
+      drag = addVec induced skin
+      -- Preserve the ABI's area reference point and transmit the physical
+      -- couple from the displaced circulation force. Moment is no longer
+      -- just r_area cross totalForce. Wrench power includes this couple.
+      -- Undercambered body: the cambered mean line adds a nose-down pitching
+      -- couple Cm0 = -π·f/c·(1-reflex) about the span axis. Section Cm is
+      -- positive nose-up; +Y rotates the nose DOWN here (body +x fwd, +z up),
+      -- so negate the coefficient into the span axis. Flat surfaces (camber 0)
+      -- contribute nothing and keep the legacy membrane wrench unchanged.
+      chordLocal = if isInfinite cutLo then 0 else max 0 (cutHi - cutLo)
+      camberMoment = scaleVec (-(sectionPitchMomentCoeff camber reflex) * q * chordLocal) spanDirection
+      moment = addVec camberMoment
+                 (addVec (crossVec position (addVec pressure skin))
+                         (crossVec liftPosition (addVec lift induced)))
+  in TailField position normal flow lift pressure drag moment
+
+membraneStatic :: [(Double,Double)] -> Double -> [(Double,Double,Double)] -> Double -> Double -> Double -> MembraneStatic
+membraneStatic outlinePts rootX samples incidenceDeg camber reflex =
+  MembraneStatic edges outline area
+    [ (patchArea, normal, chordDir, point px py) | (patchArea,px,py) <- samples ]
+    camber reflex
   where
     incidence = radians incidenceDeg
     ci = cos incidence; si = sin incidence
     normal = Vec3 (-si) 0 ci
+    chordDir = Vec3 ci 0 si
     area = sum [a | (a,_,_) <- samples]
     point px py = Vec3 (rootX+ci*(px-rootX)) py (si*(px-rootX))
     outline = [point px py | (px,py)<-outlinePts]
-    dot (Vec3 a b c) (Vec3 d e f) = a*d+b*e+c*f
-    at (patchArea,px,py) =
-      let position = point px py
-          flow = addVec velocity (crossVec rates position)
-          -- Broadside pressure acts at the area quadrature point. Attached
-          -- circulation acts at the quarter chord of the local streamwise
-          -- slice, not at that area's centroid. Locate that point on the real
-          -- polygon, including sideways/reverse flow, and sample its velocity.
-          pressureNormalSpeed = dot flow normal
-          sliceFlow = addVec flow (scaleVec (-pressureNormalSpeed) normal)
-          sliceSpeed = magnitude sliceFlow
-          sliceTangent = if sliceSpeed>1e-9 then scaleVec (1/sliceSpeed) sliceFlow else Vec3 ci 0 si
-          sliceSpan = crossVec normal sliceTangent
-          sliceY = dot position sliceSpan
-          cuts = [dot a sliceTangent + f*dot (addVec b (scaleVec (-1) a)) sliceTangent
-                 | (a,b)<-zip outline (drop 1 outline++take 1 outline),
-                   let ya=dot a sliceSpan, let dy=dot b sliceSpan-ya,
-                   abs dy>1e-12, let f=(sliceY-ya)/dy, f>=0, f<=1]
-          acX = if null cuts then dot position sliceTangent else 0.75*maximum cuts+0.25*minimum cuts
-          liftPosition = addVec position (scaleVec (acX-dot position sliceTangent) sliceTangent)
-          liftFlow = addVec velocity (crossVec rates liftPosition)
-          -- A finite fan is a lifting surface in ANY in-plane flow direction.
-          -- Dropping body-Y velocity spuriously stalls/unloads it in a slip.
-          -- Resolve flow against the physical surface, not the body XZ plane.
-          normalSpeed = dot liftFlow normal
-          tangentFlow = addVec liftFlow (scaleVec (-normalSpeed) normal)
-          tangentSpeed = magnitude tangentFlow
-          tangent = if tangentSpeed>1e-9 then scaleVec (1/tangentSpeed) tangentFlow else Vec3 ci 0 si
-          speed = magnitude liftFlow
-          alpha = atan2 (-normalSpeed) tangentSpeed
-          -- Project the real polygon perpendicular to the in-plane flow.
-          -- At zero sideslip this is the original span^2/area; at 90 degrees
-          -- the finite fan's length becomes its aerodynamic span.
-          spanDirection = crossVec normal tangent
-          spans = map (dot spanDirection) outline
-          width = maximum spans-minimum spans
-          aspect = width*width/area
-          t = max 0 (min 1 ((abs alpha-radians 13)/radians 7))
-          separation = t*t*(3-2*t)
-          -- The compact fan has low aspect ratio in either flow direction.
-          -- Use Helmbold's lifting-surface denominator, 2+sqrt(4+AR^2),
-          -- instead of the higher-AR lifting-line approximation AR+2.
-          -- The fan is a single membrane over a few carbon spars (no feather
-          -- gaps, no holes) — treat it as the solid polygon it is: no
-          -- efficiency discount. Compare against the independent AVL fan.
-          fanSlope = finiteWingLiftSlope aspect * (aspect+2)/(2+sqrt(4+aspect*aspect))
-          cl = (1-separation)*max (-1.9) (min 1.9 (fanSlope*alpha))
-          q = 0.5*airDensity*patchArea*speed*speed
-          lift = scaleVec (q*cl/max 1e-9 speed)
-                   (addVec (scaleVec tangentSpeed normal) (scaleVec (-normalSpeed) tangent))
-          pressure = scaleVec (surfacePressure patchArea pressureNormalSpeed) normal
-          induced = scaleVec (-0.5*airDensity*patchArea*speed*inducedDragCoefficient aspect cl) liftFlow
-          skin = scaleVec (-0.5*airDensity*patchArea*magnitude flow*surfaceSkinCd) flow
-          drag = addVec induced skin
-          -- Preserve the ABI's area reference point and transmit the physical
-          -- couple from the displaced circulation force. Moment is no longer
-          -- just r_area cross totalForce. Wrench power includes this couple.
-          moment = addVec (crossVec position (addVec pressure skin))
-                          (crossVec liftPosition (addVec lift induced))
-      in TailField position normal flow lift pressure drag moment
+    edges = zip outline (drop 1 outline ++ take 1 outline)
+
+membraneLoads :: [(Double,Double)] -> Double -> [(Double,Double,Double)] -> Double -> Vec3 -> Vec3 -> [TailField]
+membraneLoads outlinePts rootX samples incidenceDeg velocity rates =
+  map (membranePatchField static flowAt) (msPatches static)
+  where
+    static = membraneStatic outlinePts rootX samples incidenceDeg 0 0
+    flowAt p = addVec velocity (crossVec rates p)
 
 -- Fixed Kestrel fan: same polygon, root and triangulation as the visible mesh.
 kestrelTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
 kestrelTailLoads incidenceDeg = membraneLoads tailOutline tailRootX tailSamples incidenceDeg
 
--- AetherManta flat lifting body (SVG "fuselage membrane"). Incidence is 0: the
--- body is the reference plane gliding at the bird's own angle of attack — the
--- manta-ray glide, sized exactly like the disc (0.0407 m2, AR ~1.05).
-mantaBodyLoads :: Double -> Vec3 -> Vec3 -> [TailField]
-mantaBodyLoads incidenceDeg = membraneLoads mantaBodyOutline mantaNoseX mantaBodySamples incidenceDeg
+-- AetherManta lifting body (SVG "fuselage membrane"), a slight UNDERcambered
+-- airfoil rather than a flat plate. Incidence is 0: the body is the reference
+-- plane gliding at the bird's own angle of attack — the manta-ray glide, sized
+-- exactly like the disc (0.0407 m2, AR ~1.05). The cambered mean line carries
+-- a built-in lift at zero incidence (cl0 = fanSlope·2·f/c) and a nose-down
+-- pitching couple, so the body planes like a real cambered surface.
+-- The incidence-0 geometry is session-constant, so its static part is a shared
+-- CAF; each evaluation is pure flow arithmetic.
+mantaBodyCamber :: Double
+mantaBodyCamber = 0.025
+
+mantaBodyReflex :: Double
+mantaBodyReflex = 0.0
+
+mantaBodyStatic :: MembraneStatic
+mantaBodyStatic = membraneStatic mantaBodyOutline mantaNoseX mantaBodySamples 0 mantaBodyCamber mantaBodyReflex
+
+mantaBodyLoads :: Vec3 -> Vec3 -> [TailField]
+mantaBodyLoads velocity rates =
+  map (membranePatchField mantaBodyStatic flowAt) (msPatches mantaBodyStatic)
+  where flowAt p = addVec velocity (crossVec rates p)
 
 -- AetherManta tail membrane (SVG "tail membrane"), hinged flat at the tail base.
 mantaTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
 mantaTailLoads incidenceDeg = membraneLoads mantaTailOutline mantaTailRootX mantaTailSamples incidenceDeg
+
+-- ---------------------------------------------------------------------------
+-- AetherManta FLEXIBLE tail: a root-clamped Euler–Bernoulli cantilever that
+-- bends out of plane under its own aerodynamic + inertial load. The first
+-- bending mode is integrated as a modal oscillator (the same implicit midpoint
+-- as the wing's bend/twist), so the tail is physically flexible — its local
+-- incidence, force distribution and lever arms all change as it whips. The
+-- rigid mantaTailLoads above is the frozen-shape limit (infinite stiffness).
+-- ---------------------------------------------------------------------------
+
+mantaTailFlexN :: Int
+mantaTailFlexN = 32
+
+mantaTailTipX :: Double
+mantaTailTipX = minimum (map fst mantaTailOutline)
+
+mantaTailFlexLen :: Double
+mantaTailFlexLen = mantaTailRootX - mantaTailTipX
+
+mantaTailFlexDr :: Double
+mantaTailFlexDr = mantaTailFlexLen / fromIntegral mantaTailFlexN
+
+-- Upper (sagittal) half-outline, root -> tip. mantaTailOutline is already the
+-- full closed polygon, so its first half is the upper (positive-y) edge.
+mantaTailUpperEdge :: [(Double,Double)]
+mantaTailUpperEdge = take (length mantaTailOutline `div` 2 + 1) mantaTailOutline
+
+-- Local membrane chord (full width) at planform x, interpolating the upper edge.
+mantaTailChordAtX :: Double -> Double
+mantaTailChordAtX x0 = 2 * upperY x0
+  where
+    upperY x = go mantaTailUpperEdge
+      where
+        go ((x1,y1):rest@((x2,y2):_))
+          | x <= x1 && x >= x2 = y1 + (y2-y1)*(x-x1)/(x2-x1)
+          | otherwise = go rest
+        go _ = 0
+
+-- | Bending stiffness @EI@ [N·m²] at a station of local chord @c@: a pure
+-- foam membrane (no carbon spine). A flat plate bending out of plane has
+-- EI ∝ chord (E·t³·c/12), so the tail is stiffest where it is widest and
+-- tapers to (near) zero at the tip — the tip is the softest station and
+-- whips, concentrating the deflection outboard instead of kinking at the root.
+mantaTailBendEI :: Double -> Double
+mantaTailBendEI chord = max 1.0e-6 (mantaTailFoamYoungs * mantaTailMembraneThickness^3 / 12 * max 0 chord)
+
+mantaTailFoamYoungs :: Double
+mantaTailFoamYoungs = 20e6       -- depron-like foam [Pa]
+mantaTailMembraneThickness :: Double
+mantaTailMembraneThickness = 2.5e-3 -- membrane thickness [m]
+mantaTailArealDensity :: Double
+mantaTailArealDensity = 0.04     -- kg/m² (foam + film)
+mantaTailDampingRatio :: Double
+mantaTailDampingRatio = 0.04
+
+mantaTailFlexStations :: [Double]
+mantaTailFlexStations = [ (fromIntegral i + 0.5) * mantaTailFlexDr | i <- [0 .. mantaTailFlexN - 1] ]
+
+mantaTailFlexChords :: [Double]
+mantaTailFlexChords = [ mantaTailChordAtX (mantaTailRootX - s) | s <- mantaTailFlexStations ]
+
+-- | Rate-independent bend table (mode shape, generalized mass/stiffness/
+-- damping), precomputed once; the per-step solver reads only this.
+mantaTailFlexTable :: (Double, [Double], [Double], [Double], Double, Double, Double)
+mantaTailFlexTable = (mantaTailFlexDr, bendShape, slopeShape, weights, bendK, bendMass, damping)
+  where
+    areas = map (* mantaTailFlexDr) mantaTailFlexChords
+    weights = map (/ max 1e-12 (sum areas)) areas
+    stiffness = map mantaTailBendEI mantaTailFlexChords
+    (unitBend, unitSlope) = integrateFlapBeam weights stiffness mantaTailFlexDr
+    compliance = max 1e-12 (last unitBend)
+    bendShape = map (/ compliance) unitBend
+    slopeShape = map (/ compliance) unitSlope
+    dotList a b = sum (zipWith (*) a b)
+    bendK = dotList weights bendShape / compliance
+    structMasses = map (* mantaTailArealDensity) areas
+    airMasses = map (\c -> airDensity * pi * c * c * mantaTailFlexDr / 4) mantaTailFlexChords
+    totalMasses = zipWith (+) structMasses airMasses
+    bendMass = dotList totalMasses (map (\x -> x*x) bendShape)
+    damping = 2 * mantaTailDampingRatio * sqrt (bendMass * bendK)
+
+-- Linear interpolation over a monotonic grid, clamped at the ends.
+interp1 :: [Double] -> [Double] -> Double -> Double
+interp1 xs ys x
+  | x <= head xs = head ys
+  | x >= last xs = last ys
+  | otherwise =
+      let go ((x1,y1):rest@((x2,y2):_))
+            | x <= x2 = y1 + (y2-y1)*(x-x1)/(x2-x1)
+            | otherwise = go rest
+          go _ = last ys
+      in go (zip xs ys)
+
+mantaTailFlexShapeAt :: Double -> Double
+mantaTailFlexShapeAt s = interp1 (0 : mantaTailFlexStations) (0 : bendShape) s
+  where (_, bendShape, _, _, _, _, _) = mantaTailFlexTable
+
+mantaTailFlexSlopeAt :: Double -> Double
+mantaTailFlexSlopeAt s = interp1 (0 : mantaTailFlexStations) (0 : slopeShape) s
+  where (_, _, slopeShape, _, _, _, _) = mantaTailFlexTable
+
+-- | Per-patch bend shape @(phi, dphi/ds)@ aligned with 'mantaTailSamples',
+-- precomputed once so the per-step flexible solve is pure arithmetic.
+mantaTailPatchFlex :: [(Double, Double)]
+mantaTailPatchFlex =
+  [ (mantaTailFlexShapeAt s, mantaTailFlexSlopeAt s)
+  | (_, px, _) <- mantaTailSamples
+  , let s = mantaTailRootX - px ]
+
+-- | Per-step static geometry of the flexible tail: the deflected patch
+-- positions, local normals/chord directions and bend-velocity offsets at the
+-- step's clamped @(q, v)@. Constant during the implicit solve's residual
+-- evaluations — the per-evaluation work is pure flow arithmetic (no sin/cos,
+-- no outline re-projection). @q@ is the tip deflection [m], @v@ the tip rate.
+data MantaTailStatic = MantaTailStatic
+  { mtsMembrane :: MembraneStatic
+  , mtsPatches  :: [(Double, Double, Vec3, Vec3, Vec3, Vec3)]
+    -- ^ (phi, patchArea, deflected position, local normal, local chord, bend-velocity offset)
+  , mtsNRoot    :: Vec3
+  }
+
+mantaFlexibleTailStatic :: Double -> Double -> Double -> MantaTailStatic
+mantaFlexibleTailStatic q v incidenceDeg =
+  MantaTailStatic
+    { mtsMembrane = MembraneStatic edges outline area
+        [ (patchArea, nLocal, chordLocal, positionDeflected)
+        | (_, patchArea, positionDeflected, nLocal, chordLocal, _) <- perPatch ]
+        0 0
+    , mtsPatches = perPatch
+    , mtsNRoot = nRoot
+    }
+  where
+    alpha = radians incidenceDeg
+    ci = cos alpha; si = sin alpha
+    nRoot = Vec3 (-si) 0 ci
+    area = sum [a | (a,_,_) <- mantaTailSamples]
+    point px py = Vec3 (mantaTailRootX + ci*(px-mantaTailRootX)) py (si*(px-mantaTailRootX))
+    outline = [point px py | (px,py) <- mantaTailOutline]
+    edges = zip outline (drop 1 outline ++ take 1 outline)
+    perPatch =
+      [ (phi, patchArea, positionDeflected, nLocal, chordLocal, deflectVelocity)
+      | ((patchArea, px, py), (phi, dphi)) <- zip mantaTailSamples mantaTailPatchFlex
+      , let position = point px py
+            -- Local bend: the spine deflects w = q·φ(s) along the local normal
+            -- and the section tilts by θ = q·φ'(s); the local surface incidence
+            -- is therefore reduced (tip-up bend opposes the positive-incidence
+            -- droop convention of the rigid membrane).
+            theta = q * dphi
+            w = q * phi
+            alphaLocal = alpha - theta
+            nLocal = Vec3 (-sin alphaLocal) 0 (cos alphaLocal)
+            chordLocal = Vec3 (cos alphaLocal) 0 (sin alphaLocal)
+            positionDeflected = addVec position (scaleVec w nLocal)
+            deflectVelocity = scaleVec (v * phi) nLocal ]
+
+-- | Per-evaluation flexible-tail solve: the shared per-step static geometry
+-- plus the current body flow. Returns the per-patch force fields (for the body
+-- wrench and the F5 diagnostic) and the generalized bending load projected
+-- onto the first bend mode.
+mantaFlexibleTailFields :: MantaTailStatic -> Vec3 -> Vec3 -> ([TailField], Double)
+mantaFlexibleTailFields static velocity rates =
+  (map fst results, sum (map snd results))
+  where
+    results =
+      [ let flowAt p = addVec (addVec velocity (crossVec rates p)) deflectVelocity
+            field = membranePatchField (mtsMembrane static) flowAt
+                      (patchArea, nLocal, chordLocal, positionDeflected)
+        in (field, phi * dot3 (tailFieldForce field) (mtsNRoot static))
+      | (phi, patchArea, positionDeflected, nLocal, chordLocal, deflectVelocity) <- mtsPatches static ]
 
 -- | Round lifting-body polar.
 -- lift than a flat plate (its sides/top are curved, so the Kutta condition is

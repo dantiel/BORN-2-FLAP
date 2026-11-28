@@ -66,6 +66,34 @@ namespace Born2FlapGraphics
     BORN2FLAP_API void  SaveViewDistance(float Scale);
     BORN2FLAP_API void  ApplyViewDistance(float Scale);
 
+    // Weather visuals: user-preference multipliers for the material responses
+    // to rain wetness and foliage wind sway, persisted in [Graphics]. The
+    // weather actor multiplies the MPC_Weather values by these every tick
+    // (0 = effect fully off). Wetness default 0.75 tames the fully-soaked
+    // mirror-gloss look; wind default 1.0 keeps the authored sway.
+    BORN2FLAP_API float LoadWetnessIntensity();
+    BORN2FLAP_API void  SaveWetnessIntensity(float V);
+    BORN2FLAP_API void  ApplyWetnessIntensity(float V);  // update the cached multiplier live
+    BORN2FLAP_API float GetWetnessIntensity();           // cached read for the weather tick
+    BORN2FLAP_API float LoadWindSwayIntensity();
+    BORN2FLAP_API void  SaveWindSwayIntensity(float V);
+    BORN2FLAP_API void  ApplyWindSwayIntensity(float V);
+    BORN2FLAP_API float GetWindSwayIntensity();
+
+    // Wave simulation: performance levers for the Shiomori breaking surf,
+    // persisted in [Graphics]. SurfDetail (0=Low,1=Medium,2=High) scales the
+    // foam mesh fineness, wave count and rebuild rate; SurfSpray (0..1) scales
+    // how many Niagara spray anchors the break throws (0 = fully off). Both
+    // are cached live so the surf actor picks them up on its next rebuild.
+    BORN2FLAP_API int32 LoadSurfDetail();
+    BORN2FLAP_API void  SaveSurfDetail(int32 V);
+    BORN2FLAP_API void  ApplySurfDetail(int32 V);   // update the cached tier live
+    BORN2FLAP_API int32 GetSurfDetail();            // cached read for the surf tick
+    BORN2FLAP_API float LoadSurfSpray();
+    BORN2FLAP_API void  SaveSurfSpray(float V);
+    BORN2FLAP_API void  ApplySurfSpray(float V);
+    BORN2FLAP_API float GetSurfSpray();
+
     // FPS counter: a HUD overlay toggle, persisted in [Graphics] ShowFps.
     // Defaults to ON so the frame-rate readout is visible out of the box.
     BORN2FLAP_API bool LoadShowFps();

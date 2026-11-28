@@ -6,6 +6,7 @@ module Born2Flap
         view :panel, template: 'preferences.umghaml', theme: 'preferences.umgss'
         def panel_locals(locals = {})
           base = { page: 0, graphics_quality: 0, ui_scale: 1.0, view_distance: 1.0, lang: 'en', camera_fpv: false, fpv_angle: 0,
+            wetness_intensity: 0.75, wind_intensity: 1.0, surf_detail: 2, surf_spray: 1.0,
             freelook_invert: false, wingbeat_volume: 1, radio_volume: 0.5, keybindings: [],
             display_mode: 1, display_follow_system: true, display_resolution: 0,
             avatar_enabled: true, avatar_person: 0, trick_toasts: true,
@@ -32,6 +33,15 @@ module Born2Flap
           Array(bindings).each do |binding|
             category = binding[:category].to_s
             category = 'BINDINGS' if category.empty?
+            # Modifier bitmask + a dropdown index for the two mode-modifier
+            # rows (WalkModifier/SprintModifier: ALT/SHIFT/CTRL/NONE).
+            binding[:mods] = (binding[:mods] || 0).to_i
+            binding[:mode_index] = case binding[:key].to_s
+                                   when 'LeftAlt' then 0
+                                   when 'LeftShift' then 1
+                                   when 'LeftControl' then 2
+                                   else 3
+                                   end
             (groups[category] ||= []) << binding
           end
           groups.map { |title, rows| { title: title, bindings: rows } }

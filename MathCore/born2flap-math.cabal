@@ -175,6 +175,13 @@ executable born2flap-banked-turn-audit
   default-language: GHC2021
   ghc-options: -O1
 
+executable born2flap-twist-dihedral-probe
+  main-is: TwistDihedralProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1
+
 executable born2flap-stroke-force-probe
   main-is: StrokeForceProbe.hs
   hs-source-dirs: test
@@ -191,6 +198,13 @@ executable born2flap-lever-arm-probe
 
 executable born2flap-pitch-loop-probe
   main-is: PitchLoopProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1
+
+executable born2flap-flap-force-audit
+  main-is: FlapForceAudit.hs
   hs-source-dirs: test
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021

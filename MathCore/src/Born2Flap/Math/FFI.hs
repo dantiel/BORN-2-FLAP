@@ -58,6 +58,9 @@ foreign export ccall "hs_b2f_math_transport_airfields" b2f_math_transport_airfie
 foreign export ccall "hs_b2f_math_get_tail_incidence" b2f_math_get_tail_incidence :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_hang_state" b2f_math_get_hang_state :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_tail_fields" b2f_math_get_tail_fields :: Ptr () -> Word32 -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_body_fields" b2f_math_get_body_fields :: Ptr () -> Word32 -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_tail_bend" b2f_math_get_tail_bend :: Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_tail_bend_shape" b2f_math_get_tail_bend_shape :: Ptr () -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_external_force" b2f_math_get_external_force :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_mass_frame" b2f_math_set_mass_frame :: Ptr () -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_set_wing_camber_bias" b2f_math_set_wing_camber_bias :: Ptr () -> Double -> Double -> IO Int32
@@ -144,6 +147,28 @@ b2f_math_get_tail_fields pointer capacity output
   failure :: SomeException -> IO Int32
   failure _ = pure 0
 
+-- Lifting-body (manta fuselage membrane) force diagnostics. Same TailField
+-- layout as the tail: position, normal, flow, lift, pressure, drag, moment.
+-- Empty (0 patches) for non-manta models. Additive ABI extension.
+b2f_math_get_body_fields :: Ptr () -> Word32 -> Ptr () -> IO Int32
+b2f_math_get_body_fields pointer capacity output
+  | pointer==nullPtr || output==nullPtr || capacity==0 = pure 0
+  | otherwise = run `catch` failure
+ where
+  run = do
+    ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+    context <- readIORef ref
+    let fields = fvBodyFields (fwcState context)
+        xyz (Vec3 a b c) = [a,b,c]
+        values = concatMap (\f -> concatMap xyz [tfPosition f,tfNormal f,tfVelocity f,
+                    tfLift f,tfPressure f,tfDrag f,tfMoment f]) fields
+        n = length fields
+    if n==0 || fromIntegral n > capacity || not(all (\v -> not(isNaN v || isInfinite v)) values) then pure 0 else do
+      sequence_ [pokeElemOff (castPtr output :: Ptr CDouble) i (CDouble v) | (i,v)<-zip [0..] values]
+      pure (fromIntegral n)
+  failure :: SomeException -> IO Int32
+  failure _ = pure 0
+
 -- Read the angle used for the common tail force; the host must not duplicate
 -- the controller's throttle/pitch mix in its animation. The tail is FIXED to
 -- the fuselage and rotates with it: its actual incidence is the mounting trim
@@ -162,6 +187,49 @@ b2f_math_get_tail_incidence pointer output
       pure 1
   failure :: SomeException -> IO Int32
   failure _ = pure 0
+
+-- Flexible manta tail bend state: [0] = tip deflection q [m] (out-of-plane,
+-- tip-up +), [1] = tip deflection rate v [m/s]. The host bends the tail
+-- membrane by w(s) = q · φ(s) along the +Z local normal, where φ(s) is the
+-- first cantilever mode read via b2f_math_get_tail_bend_shape.
+b2f_math_get_tail_bend :: Ptr () -> Ptr () -> IO Int32
+b2f_math_get_tail_bend pointer output
+  | pointer == nullPtr || output == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      context <- readIORef ref
+      let q = fvTailBendQ (fwcState context)
+          v = fvTailBendV (fwcState context)
+          values = [q, v]
+      if any (\x -> isNaN x || isInfinite x) values then pure 0 else do
+        sequence_ [pokeElemOff (castPtr output :: Ptr CDouble) i (CDouble x) | (i,x) <- zip [0..] values]
+        pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- First cantilever bend-mode shape φ(s) of the flexible manta tail, static per
+-- model (the host may read it once). stations_m and shape each receive the same
+-- count of doubles: stations_m[i] = spanwise distance from the tail root [m],
+-- shape[i] = φ (0 at the root, 1 at the tip). Returns the count written (33).
+b2f_math_get_tail_bend_shape :: Ptr () -> Ptr () -> Ptr () -> IO Int32
+b2f_math_get_tail_bend_shape pointer stationsOut shapeOut
+  | pointer == nullPtr || stationsOut == nullPtr || shapeOut == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      _ <- readIORef ref
+      let (_, bendShape, _, _, _, _, _) = mantaTailFlexTable
+          stations = 0 : mantaTailFlexStations
+          shape = 0 : bendShape
+          n = length stations
+      sequence_ [pokeElemOff (castPtr stationsOut :: Ptr CDouble) i (CDouble x) | (i,x) <- zip [0..] stations]
+      sequence_ [pokeElemOff (castPtr shapeOut :: Ptr CDouble) i (CDouble x) | (i,x) <- zip [0..] shape]
+      pure (fromIntegral n)
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
 
 -- Fuselage shoulder-hinge pendulum state. The fuselage is ALWAYS hung from
 -- the wing plane: [0] = hang angle (fuselage roll RELATIVE to the wing

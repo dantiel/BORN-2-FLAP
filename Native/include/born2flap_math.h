@@ -253,6 +253,18 @@ B2F_API int32_t b2f_math_get_tail_incidence(B2F_MathContext* context, double* de
  * or 0 without writes on invalid input. */
 B2F_API int32_t b2f_math_get_hang_state(B2F_MathContext* context, double* angle_rate);
 
+/* Flexible manta tail (bird model 6) first-bend-mode shape. Static per model —
+ * the host may read it once and cache it. `stations_m[i]` is the spanwise
+ * distance from the tail root [m] and `shape[i]` the normalized mode φ there
+ * (0 at the root, 1 at the tip). The membrane deflects w(s) = q · φ(s) along
+ * the +Z local normal (q from b2f_math_get_tail_bend). Both arrays receive
+ * B2F_TAIL_BEND_STATIONS doubles. */
+#define B2F_TAIL_BEND_STATIONS 33
+B2F_API int32_t b2f_math_get_tail_bend_shape(B2F_MathContext* context,
+    double* stations_m, double* shape);
+/* Flexible manta tail tip deflection q [m] and rate v [m/s]. Read-only. */
+B2F_API int32_t b2f_math_get_tail_bend(B2F_MathContext* context, double* q_v);
+
 /* Maximum number of solved tail-membrane patches returned by
  * b2f_math_get_tail_fields. The actual count varies per model: the kestrel fan
  * has 18 patches, the aether-manta tail membrane 108. The function writes at
@@ -280,6 +292,12 @@ typedef struct B2F_TailField {
 } B2F_TailField;
 /* Read-only solved fan patches; zero on unsupported model or insufficient capacity. */
 B2F_API int32_t b2f_math_get_tail_fields(B2F_MathContext* context, uint32_t capacity, B2F_TailField* output);
+/* Read-only lifting-body (aether-manta fuselage membrane) patches. Same
+ * B2F_TailField layout: position, normal, flow, lift, pressure, drag, moment.
+ * The body outline fan-triangulates to 22 patches; zero on unsupported model
+ * or insufficient capacity. Additive ABI extension. */
+#define B2F_BODY_PATCHES 64
+B2F_API int32_t b2f_math_get_body_fields(B2F_MathContext* context, uint32_t capacity, B2F_TailField* output);
 /* Axis-angle vector mapping the predicted body basis to the actual host
  * basis, radians. Rotates air-field memory without changing wing coordinates. */
 B2F_API int32_t b2f_math_transport_airfields(B2F_MathContext* context, const double rotation[3]);

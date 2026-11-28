@@ -216,10 +216,46 @@ void ABorn2FlapFlightPawn::AnnounceZoom()
     ZoomToastText = FString::Printf(TEXT("ZOOM %.1fx"), RmbZoomFactor);
     ZoomToastEnd = GetWorld()->GetTimeSeconds() + 3.0;
 }
+
+FString ABorn2FlapFlightPawn::GetEntryToastText() const
+{
+    if (EntryToastEnd <= 0.0 || !GetWorld())
+        return FString();
+    if (GetWorld()->GetTimeSeconds() >= EntryToastEnd)
+        return FString();
+    return EntryToastText;
+}
+
+float ABorn2FlapFlightPawn::GetEntryToastAlpha() const
+{
+    if (EntryToastEnd <= 0.0 || !GetWorld())
+        return 0.f;
+    return FMath::Clamp(float(EntryToastEnd - GetWorld()->GetTimeSeconds()) / 0.75f, 0.f, 1.f);
+}
+
+void ABorn2FlapFlightPawn::MarkResetEntryPoint()
+{
+    if (!Body)
+        return;
+    MarkedRespawnPos = Body->GetComponentLocation();
+    MarkedRespawnRot = FRotator(0.f, Body->GetComponentRotation().Yaw, 0.f);
+    bMarkedRespawnValid = true;
+    EntryToastText = TEXT("RESPAWN POINT SET");
+    if (GetWorld())
+        EntryToastEnd = GetWorld()->GetTimeSeconds() + 3.0;
+    UE_LOG(LogTemp, Display, TEXT("RespawnEntryMarked %s yaw=%.1f"),
+           *MarkedRespawnPos.ToString(), MarkedRespawnRot.Yaw);
+}
 void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
 {
     auto* PC=Cast<APlayerController>(GetController());
     if(!PC || !PC->IsPaused()) CameraTime+=Dt;
+    // RMB zoom is animated: the lens blend chases 1 while the RMB zoom is held
+    // and eases back to 0 on release. Duration ~0.5 s at the default factor,
+    // scaled by the chosen zoom level (deeper lenses ride a touch longer).
+    const float RmbZoomBlendTarget = bRmbZoom ? 1.f : 0.f;
+    const float RmbZoomBlendSeconds = 0.5f * FMath::Clamp(RmbZoomFactor / RmbZoomDefault, 0.5f, 2.f);
+    RmbZoomBlend = FMath::FInterpConstantTo(RmbZoomBlend, RmbZoomBlendTarget, Dt, 1.f / FMath::Max(RmbZoomBlendSeconds, 0.05f));
     if(bGroundView)
     {
         const FVector BirdPosition=Body->GetComponentLocation();
@@ -263,23 +299,21 @@ void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
         FRotator Gaze = bAutoFollowBird
             ? GroundGaze + FRotator(GroundLookPitch,GroundLookYaw,0)
             : FRotator(GroundLookPitch, PilotFacingYaw + GroundLookYaw, 0);
-        float Zoom = GroundZoom;
-        if(bRmbZoom)
-        {
-            // RMB held: temporarily aim straight at the bird and zoom the lens
-            // by the wheel-tunable RMB factor; the snapshot restores the chosen
-            // view on release.
-            Gaze = (BirdPosition-GroundAnchor).Rotation();
-            Zoom = 1.f / FMath::Max(RmbZoomFactor, 1.f);
-        }
+        // RMB held: temporarily aim straight at the bird and zoom the lens by
+        // the wheel-tunable RMB factor; the snapshot restores the chosen view
+        // on release. The aim + lens ride the animated RmbZoomBlend, so the
+        // press/release transition is a quick ease instead of a hard snap.
+        const FRotator RmbGaze = (BirdPosition - GroundAnchor).Rotation();
+        const float RmbZoomLens = 1.f / FMath::Max(RmbZoomFactor, 1.f);
+        Gaze = FMath::Lerp(Gaze, RmbGaze, RmbZoomBlend);
+        const float Zoom = FMath::Lerp(GroundZoom, RmbZoomLens, RmbZoomBlend);
         GroundCamera->SetWorldLocationAndRotation(GroundAnchor+Drift,Gaze+Tremor);
         const float Distance=FVector::Distance(BirdPosition,GroundAnchor);
         const float Fov=FMath::Clamp(75.f/(1.f+Distance/5000.f),28.f,75.f) * Zoom;
-        // RMB zoom is a deliberate lens action: the wheel-tuned factor applies
-        // instantly. The slow interp only eases the passive distance auto-FOV —
-        // through it, a quick scroll during a short zoom hold reads as "the
-        // wheel does nothing" in the pilot view.
-        if (bRmbZoom)
+        // While the RMB blend animates (in or out) the lens follows it exactly;
+        // wheel steps land instantly once the zoom is fully engaged. The slow
+        // interp keeps easing only the passive distance auto-FOV.
+        if (RmbZoomBlend > 0.005f)
             GroundCamera->SetFieldOfView(FMath::Clamp(Fov,1.2f,120.f));
         else
             GroundCamera->SetFieldOfView(FMath::FInterpTo(GroundCamera->FieldOfView,FMath::Clamp(Fov,6.f,120.f),Dt,2.f));
@@ -297,25 +331,29 @@ void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
     }
     else if(bThirdPersonActor)
     {
-        if(bRmbZoom)
+        // RMB held: snap the rig behind the pilot toward the bird, dolly in
+        // and let the lens carry the rest. The old pure dolly saturated once
+        // the arm hit its floor — the wheel read dead above ~6x in the pilot
+        // view. With the FOV term the full 2..20 wheel range always shows.
+        // Press/release ride the animated RmbZoomBlend instead of snapping.
+        const FVector BirdPos = Body->GetComponentLocation();
+        const float AimYaw = float((BirdPos - GroundAnchor).Rotation().Yaw);
+        const FVector ZoomPos = GroundAnchor - FRotator(0.f, AimYaw, 0.f).Vector() * FMath::Max(ActorArmLength / RmbZoomFactor, 60.f) + FVector(0.f, 0.f, 70.f);
+        FRotator ZoomLook = (BirdPos - ZoomPos).Rotation();
+        ZoomLook.Pitch = FMath::Clamp(ZoomLook.Pitch, -80.f, 80.f);
+        ZoomLook.Roll = 0.f;
+        const float ZoomFov = FMath::Clamp(90.f / RmbZoomFactor, 4.f, 90.f);
+        FVector CamPos; FRotator Look;
+        ComputePilotOrbit(CamPos, Look);
+        if (RmbZoomBlend > 0.005f)
         {
-            // RMB held: snap the rig behind the pilot toward the bird, dolly in
-            // and let the lens carry the rest. The old pure dolly saturated once
-            // the arm hit its floor — the wheel read dead above ~6x in the pilot
-            // view. With the FOV term the full 2..20 wheel range always shows.
-            const FVector BirdPos = Body->GetComponentLocation();
-            const float AimYaw = float((BirdPos - GroundAnchor).Rotation().Yaw);
-            const FVector CamPos = GroundAnchor - FRotator(0.f, AimYaw, 0.f).Vector() * FMath::Max(ActorArmLength / RmbZoomFactor, 60.f) + FVector(0.f, 0.f, 70.f);
-            FRotator Look = (BirdPos - CamPos).Rotation();
-            Look.Pitch = FMath::Clamp(Look.Pitch, -80.f, 80.f);
-            Look.Roll = 0.f;
+            CamPos = FMath::Lerp(CamPos, ZoomPos, RmbZoomBlend);
+            Look = FMath::Lerp(Look, ZoomLook, RmbZoomBlend);
             ActorCamera->SetWorldLocationAndRotation(CamPos, Look);
-            ActorCamera->SetFieldOfView(FMath::Clamp(90.f / RmbZoomFactor, 4.f, 90.f));
+            ActorCamera->SetFieldOfView(FMath::Lerp(90.f, ZoomFov, RmbZoomBlend));
         }
         else
         {
-            FVector CamPos; FRotator Look;
-            ComputePilotOrbit(CamPos, Look);
             ActorCamera->SetWorldLocationAndRotation(CamPos, Look);
             ActorCamera->SetFieldOfView(90.f);
         }
@@ -337,7 +375,7 @@ void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
             // neutral follow; a clean MMB click resets them in the pawn Tick).
             // RMB held temporarily dollies in toward the bird (temporary zoom),
             // scaled by the wheel-tunable RMB factor.
-            CameraBoom->TargetArmLength = bRmbZoom ? FMath::Max(ChaseArmLength / RmbZoomFactor, 24.f) : ChaseArmLength;
+            CameraBoom->TargetArmLength = FMath::Lerp(ChaseArmLength, FMath::Max(ChaseArmLength / RmbZoomFactor, 24.f), RmbZoomBlend);
         }
         Camera->GetCameraView(Dt,Out);
     }
@@ -474,6 +512,7 @@ void ABorn2FlapFlightPawn::ResetCameraView()
     bActorZoomFirstPerson = false;
     bRmbZoom = false;
     RmbZoomFactor = RmbZoomDefault;
+    RmbZoomBlend = 0.f;
     // J only re-centers the view — it must NOT re-enable auto-follow. The user
     // may want a steady static camera and use J purely to reset it. K and the
     // smart view-cone release are the only owners of the follow state.

@@ -40,6 +40,8 @@ class BORN2FLAP_API ABorn2FlapValley : public AActor
     void BuildWorkshop();
     void BuildFieldDetails();
     static double FootpathX(double Y);
+    void BuildRiverWalk();
+    static double RiverWalkY(double X);
     void BuildBridge();
     void BuildCastle();
     void BuildRelics();

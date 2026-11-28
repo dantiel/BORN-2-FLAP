@@ -89,7 +89,7 @@ struct FB2FAvatarPersonDef
 const TArray<FB2FAvatarPersonDef>& AvatarPersons()
 {
     static const TArray<FB2FAvatarPersonDef> Persons = {
-        { TEXT("John"),     TEXT("/Game/Actor/SK_Founder"),  TEXT("SK_Founder"),  TEXT("SK_Founder"),  nullptr, 182.f, 220.f, 440.f, 120.f, 230.f,
+        { TEXT("John"),     TEXT("/Game/Actor/SK_John"),     TEXT("SK_John"),     TEXT("SK_John"),     nullptr, 182.f, 220.f, 440.f, 120.f, 230.f,
           { nullptr, nullptr, nullptr, nullptr } },
         { TEXT("Erika"),    TEXT("/Game/Actor/SK_Erika"),    TEXT("SK_Erika"),    TEXT("SK_Erika"),    nullptr, 170.f, 210.f, 420.f, 118.f, 222.f,
           { TEXT("/Game/Actor/SK_Erika/Materials/EyeSpec_MAT.EyeSpec_MAT"),
@@ -743,6 +743,19 @@ void ABorn2FlapAvatar::BeginThrowWindup()
     // frame.
     if (!bThrowHaltComputed)
         ComputeThrowHalt();
+}
+
+void ABorn2FlapAvatar::CancelThrowPose()
+{
+    // Leave every throw pose immediately (no release fires) and let the next
+    // tick re-select the idle/walk clip. Mirrors the natural end-of-clip reset.
+    bThrowWindup = false;
+    bThrowing = false;
+    bThrowBackwind = false;
+    bReleaseFired = false;
+    ThrowTime = 0.f;
+    ThrowCharge = 0.f;
+    CurrentAnim = nullptr;   // re-select idle/walk next tick
 }
 
 void ABorn2FlapAvatar::ComputeThrowHalt()

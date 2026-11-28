@@ -42,34 +42,10 @@ const FVector2D MantaTE[13] = {
     FVector2D(75.0000, -16.5432), FVector2D(83.3333, -12.9315), FVector2D(91.6667, -8.1012),
     FVector2D(100.0000, 0.0000),
 };
-// AetherManta "wing painting" adornment (aether-manta.svg "wing painting" path9),
-// mapped to the SAME (U,V) frame as the fin: U = chord fraction (0 = LE, 1 = TE),
-// V = span fraction (0 = root, 1 = tip). The closed polygon is rendered as a flat
-// yellow fan raised slightly above the membrane (R.Z = 1 -> +1*MantaMeshScale cm).
-static constexpr int32 MantaPaintCount = 84;
-static const FVector2D MantaPaint[] = {
-    FVector2D(0.544f,-0.178f), FVector2D(0.528f,-0.178f), FVector2D(0.487f,-0.175f), FVector2D(0.428f,-0.171f),
-    FVector2D(0.360f,-0.164f), FVector2D(0.289f,-0.155f), FVector2D(0.225f,-0.142f), FVector2D(0.175f,-0.125f),
-    FVector2D(0.147f,-0.105f), FVector2D(0.133f,-0.073f), FVector2D(0.120f,-0.024f), FVector2D(0.103f,0.036f),
-    FVector2D(0.084f,0.102f), FVector2D(0.069f,0.172f), FVector2D(0.058f,0.238f), FVector2D(0.049f,0.298f),
-    FVector2D(0.045f,0.346f), FVector2D(0.045f,0.395f), FVector2D(0.043f,0.446f), FVector2D(0.042f,0.501f),
-    FVector2D(0.039f,0.558f), FVector2D(0.041f,0.617f), FVector2D(0.050f,0.677f), FVector2D(0.072f,0.739f),
-    FVector2D(0.116f,0.801f), FVector2D(0.152f,0.831f), FVector2D(0.195f,0.855f), FVector2D(0.246f,0.874f),
-    FVector2D(0.300f,0.889f), FVector2D(0.353f,0.900f), FVector2D(0.399f,0.908f), FVector2D(0.429f,0.912f),
-    FVector2D(0.464f,0.912f), FVector2D(0.529f,0.908f), FVector2D(0.621f,0.900f), FVector2D(0.724f,0.887f),
-    FVector2D(0.819f,0.868f), FVector2D(0.894f,0.843f), FVector2D(0.960f,0.811f), FVector2D(1.009f,0.769f),
-    FVector2D(1.011f,0.786f), FVector2D(1.011f,0.798f), FVector2D(1.010f,0.811f), FVector2D(1.007f,0.827f),
-    FVector2D(1.009f,0.844f), FVector2D(1.014f,0.861f), FVector2D(1.015f,0.876f), FVector2D(1.015f,0.891f),
-    FVector2D(1.009f,0.907f), FVector2D(1.017f,0.923f), FVector2D(1.061f,0.938f), FVector2D(1.113f,0.953f),
-    FVector2D(1.174f,0.967f), FVector2D(1.238f,0.980f), FVector2D(1.272f,0.986f), FVector2D(1.303f,0.991f),
-    FVector2D(1.321f,0.994f), FVector2D(1.293f,0.997f), FVector2D(1.136f,0.998f), FVector2D(-0.247f,0.999f),
-    FVector2D(-0.007f,0.933f), FVector2D(-0.011f,0.866f), FVector2D(-0.012f,0.801f), FVector2D(-0.011f,0.737f),
-    FVector2D(-0.010f,0.677f), FVector2D(-0.008f,0.622f), FVector2D(-0.006f,0.573f), FVector2D(-0.004f,0.532f),
-    FVector2D(0.001f,0.496f), FVector2D(0.005f,0.451f), FVector2D(0.009f,0.400f), FVector2D(0.007f,0.347f),
-    FVector2D(0.004f,0.294f), FVector2D(0.002f,0.246f), FVector2D(0.000f,0.207f), FVector2D(-0.000f,0.179f),
-    FVector2D(-0.000f,0.154f), FVector2D(-0.001f,0.122f), FVector2D(-0.001f,0.087f), FVector2D(-0.001f,0.051f),
-    FVector2D(-0.002f,0.019f), FVector2D(-0.003f,-0.009f), FVector2D(-0.005f,-0.027f), FVector2D(-0.141f,-0.235f),
-};
+// The AetherManta "wing painting" adornment geometry (aether-manta.svg path9)
+// lives in Born2FlapWingMesh.h (Born2FlapMantaPaint) — shared with the body
+// disc so the inboard band continues across the fuselage instead of poking
+// through it.
 // Linear-interpolate a (span, chord) polyline at span Y. .X = span, .Y = chord.
 double SampleMembrane(const FVector2D* Poly, int32 Count, double Y)
 {
@@ -247,10 +223,15 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
     {
         // AetherManta pectoral fin — its OWN broad low-aspect-ratio membrane
         // outline, not the kestrel outline (see MantaLE/MantaTE above).
-        Patch(32,16,[](double U,double V){const double Y=100*V;return FVector(SampleMembrane(MantaLE,13,Y)+U*(SampleMembrane(MantaTE,13,Y)-SampleMembrane(MantaLE,13,Y)),Y,0);},FLinearColor(.12,.30,.36));
+        Patch(32,16,[](double U,double V){const double Y=100*V;return FVector(SampleMembrane(MantaLE,13,Y)+U*(SampleMembrane(MantaTE,13,Y)-SampleMembrane(MantaLE,13,Y)),Y,0);},FLinearColor(.95,.95,.95));
         // Yellow "wing painting" adornment overlaid on the fin — a flat fan in the
         // same 100-unit mesh space, raised by R.Z=1 (ApplyShape lifts it by
         // 1*MantaMeshScale ≈ 0.48 cm above the cambered membrane so it never z-fights).
+        // Only the V∈[0,1] portion stays on the fin; the inboard V<0 band belongs
+        // to the fuselage disc (Born2FlapRavenCrow) and no longer swings through
+        // the body on the wing's own axes.
+        TArray<FVector2D> WingPaint;
+        Born2FlapMantaPaint::ClipV(0.0, 1.0, WingPaint);
         auto PaintPos = [Side](const FVector2D& P)
         {
             const double Y = P.Y * 100.0;
@@ -258,20 +239,33 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
             const double TE = SampleMembrane(MantaTE, 13, Y);
             return FVector(LE + P.X*(TE-LE), Side*Y, 1.0);
         };
-        FVector Centroid(0, 0, 1.0);
-        for (int32 I = 0; I < MantaPaintCount; ++I) Centroid += PaintPos(MantaPaint[I]);
-        Centroid /= MantaPaintCount;
+        // Ear-clip the closed outline so the concave shape tiles exactly (a centroid
+        // fan would spill triangles outside it). Emit both windings for a two-sided adornment.
+        TArray<FVector> PaintPts; PaintPts.Reserve(WingPaint.Num());
+        for (const FVector2D& P : WingPaint) PaintPts.Add(PaintPos(P));
+        TArray<int32> PaintTri;
+        Born2FlapTri::Triangulate(PaintPts, PaintTri);
         const int32 Base = RestVertices.Num();
         const FLinearColor Adorn(1.f, .98f, .45f);
-        for (int32 I = 0; I < MantaPaintCount; ++I)
+        for (int32 I = 0; I < PaintPts.Num(); ++I)
         {
-            const FVector A = PaintPos(MantaPaint[I]);
-            const FVector B = PaintPos(MantaPaint[(I+1) % MantaPaintCount]);
-            RestVertices.Add(A); RestVertices.Add(B); RestVertices.Add(Centroid);
-            UV.Add(FVector2D::ZeroVector); UV.Add(FVector2D::ZeroVector); UV.Add(FVector2D::ZeroVector);
-            Colours.Add(Adorn); Colours.Add(Adorn); Colours.Add(Adorn);
-            Triangles.Append({Base+I*3, Base+I*3+1, Base+I*3+2});
-            Triangles.Append({Base+I*3, Base+I*3+2, Base+I*3+1});
+            RestVertices.Add(PaintPts[I]);
+            UV.Add(FVector2D::ZeroVector);
+            Colours.Add(Adorn);
+        }
+        // Single-sided adornment with the SAME +Z (up) winding as the membrane,
+        // regardless of which side mirrored the outline. The ear-clipper emits a
+        // winding that flips with Side, so test the signed area and flip the
+        // back-edge so both wings face +Z (a flipped normal reads as a dark stripe).
+        for (int32 I = 0; I + 2 < PaintTri.Num(); I += 3)
+        {
+            const int32 A0 = PaintTri[I], B0 = PaintTri[I + 1], C0 = PaintTri[I + 2];
+            const FVector NA = PaintPts[A0], NB = PaintPts[B0], NC = PaintPts[C0];
+            const bool bFlip = FVector::CrossProduct(NB - NA, NC - NA).Z < 0.0;
+            const int32 A = Base + A0;
+            const int32 B = Base + (bFlip ? C0 : B0);
+            const int32 C = Base + (bFlip ? B0 : C0);
+            Triangles.Append({A, B, C});
         }
     }
     else

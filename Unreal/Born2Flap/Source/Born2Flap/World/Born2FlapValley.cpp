@@ -23,7 +23,7 @@ double Noise(double X,double Y) { return FMath::PerlinNoise2D(FVector2D(X,Y)); }
 double Hill(double X,double Y,double Cx,double Cy,double Rx,double Ry)
 { return FMath::Exp(-FMath::Square((X-Cx)/Rx)-FMath::Square((Y-Cy)/Ry)); }
 constexpr double InnerExtent=192000., InnerStep=600., OuterStep=9600.;
-constexpr int32 CurrentWorldVersion=6;
+constexpr int32 CurrentWorldVersion=8;
 }
 
 ABorn2FlapValley::ABorn2FlapValley()
@@ -83,14 +83,16 @@ double ABorn2FlapValley::TopHeight(double X,double Y)
 {
     const double G=GroundHeight(X,Y);
     double H=G;
-    // Forest canopy: the fir/oak stands read as a ~12 m low obstacle so wind
+    // Forest canopy: the fir/oak stands read as a ~20 m high obstacle so wind
     // piles against the treeline. Mirrors PlantForest's density field (same
     // noise threshold and dry-land gating — G>=70 already excludes water since
-    // WaterHeight is -120); the windward edge is where lift lives. The flight
+    // WaterHeight is -120) plus the explicit flyable band between the meadow
+    // and the panel housing; the windward edge is where lift lives. The flight
     // meadow stays cleared so the launch field stays calm.
     const bool Cleared = X>-20000 && X<38500 && Y>-14000 && Y<RiverCentre(X/100.)*100.+1000.;
-    if(!Cleared && G>=70 && Noise(X*.000047,Y*.000047)>=-.14)
-        H+=1200.;
+    const bool Banded = X>-47000 && X<-20500 && Y>-46000 && Y<18000;
+    if(!Cleared && G>=70 && (Noise(X*.000047,Y*.000047)>=-.14 || Banded))
+        H+=2000.;
     // Key structures read as tall obstacles for windward upwash. Positions and
     // rough tops mirror Born2FlapRavenLandmarks (barns, panel housing, the
     // ornithopter works, Raven Watch) — keep them in step together.
@@ -111,7 +113,7 @@ void ABorn2FlapValley::BuildWorld()
     for(auto* C:Previous) if(C->ComponentHasTag(TEXT("RavenGenerated"))) C->DestroyComponent();
     Groups.Empty();
     BuildGround(InnerExtent,InnerStep,false); BuildGround(480000,OuterStep,true);
-    BuildRiver(); BuildLandmarks(); BuildFieldDetails(); PlantForest(); BuildAtmosphere();
+    BuildRiver(); BuildLandmarks(); BuildRiverWalk(); BuildFieldDetails(); PlantForest(); BuildAtmosphere();
     for(auto& Pair:Groups) Pair.Value->BuildTreeIfOutdated(false,true);
     WorldVersion=CurrentWorldVersion;
     UE_LOG(LogTemp,Display,TEXT("RAVENSTONEFIELD ready: river, lake, 2 islands, bridge, barns, village, watchtower, meadow, relics"));
@@ -229,6 +231,7 @@ void ABorn2FlapValley::PlantForest()
         if(X>-20000 && X<38500 && Y>-14000 && Y<RiverCentre(X/100)*100+1000) return true;
         if(Y>-30000&&Y<16000&&FMath::Abs(X-FootpathX(Y))<1200)return true;
         if(FMath::Abs(X-18500)<3300 && Y>-33000 && Y<51000) return true;
+        if(X>-62000 && X<47000 && FMath::Abs(Y-RiverWalkY(X))<260) return true;
         for(const FVector2D& Site:{FVector2D(-16000,-15500),FVector2D(-27000,-19000),FVector2D(-8500,-21000),
                                   FVector2D(27000,-15500),FVector2D(32000,-13500),FVector2D(29000,20500)})
             if(FVector2D(X-Site.X,Y-Site.Y).Size()<3200) return true;
@@ -236,14 +239,14 @@ void ABorn2FlapValley::PlantForest()
         return false;
     };
     FRandomStream R(260926); int32 Count=0;
-    for(int32 I=0;I<3400;++I)
+    for(int32 I=0;I<9000;++I)
     {
-        const double X=I<600?R.FRandRange(-18000,48000):R.FRandRange(-155000,165000);
-        const double Y=I<600?R.FRandRange(-33000,44000):R.FRandRange(-110000,110000);
+        const double X=I<1400?R.FRandRange(-18000,48000):R.FRandRange(-155000,165000);
+        const double Y=I<1400?R.FRandRange(-33000,44000):R.FRandRange(-110000,110000);
         if(Protected(X,Y)||IsWater(X,Y)||GroundHeight(X,Y)<70) continue;
         if(FMath::Abs(Y/100-RiverCentre(X/100))<RiverWidth(X/100)+5) continue;
-        if(Noise(X*.000047,Y*.000047)<-.14) continue;
-        const double Z=GroundHeight(X,Y),H=R.FRandRange(800,1950);
+        if(Noise(X*.000047,Y*.000047)<-.18) continue;
+        const double Z=GroundHeight(X,Y),H=R.FRandRange(900,2200);
         Place(I%5==0?Trees[I%3]:Autumn,FVector(X,Y,Z-12),FRotator(0,R.FRandRange(0,360),0),H);++Count;
         if(FVector2D(X,Y).Size()<115000)
         {
@@ -254,33 +257,121 @@ void ABorn2FlapValley::PlantForest()
             AddInstanceComponent(Trunk);Trunk->RegisterComponent();
         }
     }
-    for(int32 I=0;I<900;++I)
+    // Flyable forest band between the flight meadow and the distant panel
+    // housing: jittered-grid giants with guaranteed trunk gaps, so a bird can
+    // weave through the 20 m canopy instead of being locked out of the woods.
+    FRandomStream F(260930); int32 BandCount=0; TArray<FVector2D> Trunks;
+    auto PlantTree=[&](UHierarchicalInstancedStaticMeshComponent* G,double X,double Y,double Z,double H)
+    {
+        Place(G,FVector(X,Y,Z-12),FRotator(0,F.FRandRange(0,360),0),H);
+        auto* Trunk=NewObject<UCapsuleComponent>(this,NAME_None,RF_Transactional);
+        Trunk->ComponentTags.Add(TEXT("RavenGenerated"));Trunk->SetupAttachment(RootComponent);
+        Trunk->SetCapsuleSize(FMath::Max(14.,H*.012),H*.3);Trunk->SetRelativeLocation(FVector(X,Y,Z+H*.3));
+        Trunk->SetCollisionProfileName(TEXT("BlockAll"));Trunk->SetMobility(EComponentMobility::Static);
+        AddInstanceComponent(Trunk);Trunk->RegisterComponent();
+    };
+    for(double X=-47000;X<-20500;X+=2000) for(double Y=-46000;Y<18000;Y+=2000)
+    {
+        const double PX=X+F.FRandRange(-750,750),PY=Y+F.FRandRange(-750,750);
+        if(Protected(PX,PY)||IsWater(PX,PY)||GroundHeight(PX,PY)<70) continue;
+        if(FMath::Abs(PY/100-RiverCentre(PX/100))<RiverWidth(PX/100)+6) continue;
+        if(Noise(PX*.000047,PY*.000047)<-.16) continue;
+        bool Clear=true;
+        for(const FVector2D& T:Trunks) if((T-FVector2D(PX,PY)).Size()<1300){Clear=false;break;}
+        if(Clear)
+        {
+            PlantTree(F.RandHelper(4)==0?Autumn:Trees[F.RandHelper(3)],PX,PY,GroundHeight(PX,PY),F.FRandRange(1900,2400));
+            Trunks.Add(FVector2D(PX,PY));++BandCount;
+        }
+        // Companion mid-storey tree rides the gaps between neighbouring
+        // giants; the offset range pushes it out of its parent cell so the
+        // trunk spacing stays flyable instead of clustering.
+        if(F.FRand()<.6)
+        {
+            const double QX=PX+(F.RandHelper(2)?-1:1)*F.FRandRange(1200,2200);
+            const double QY=PY+(F.RandHelper(2)?-1:1)*F.FRandRange(1200,2200);
+            if(Protected(QX,QY)||IsWater(QX,QY)||GroundHeight(QX,QY)<70) continue;
+            if(FMath::Abs(QY/100-RiverCentre(QX/100))<RiverWidth(QX/100)+6) continue;
+            bool Clear2=true;
+            for(const FVector2D& T:Trunks) if((T-FVector2D(QX,QY)).Size()<1200){Clear2=false;break;}
+            if(Clear2)
+            {
+                PlantTree(F.RandHelper(3)==0?Autumn:Trees[F.RandHelper(3)],QX,QY,GroundHeight(QX,QY),F.FRandRange(900,1600));
+                Trunks.Add(FVector2D(QX,QY));++BandCount;
+            }
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("RavenForestBand trees=%d; flyable 19-24m giants between meadow and panel housing"),BandCount);
+    // Lone specimen trees on the meadow fringe: the flight field itself stays
+    // open, framed by a handful of beautiful autumn crowns.
+    FRandomStream Spec(260931); int32 Specimens=0; TArray<FVector2D> Crowns;
+    for(int32 I=0;I<240 && Specimens<7;++I)
+    {
+        const int32 Zone=Spec.RandHelper(3);
+        const double X=Zone==0?Spec.FRandRange(-17800,-16500):(Zone==1?Spec.FRandRange(30000,36800):Spec.FRandRange(-16000,36000));
+        const double Y=Zone==0?Spec.FRandRange(-12800,14500):(Zone==1?Spec.FRandRange(3000,13000):Spec.FRandRange(-11900,-10600));
+        if(IsWater(X,Y)||(X>-1700&&X<14200&&FMath::Abs(Y)<750)) continue;
+        if(FMath::Abs(X-18500)<3400||FMath::Abs(X-FootpathX(Y))<500) continue;
+        if(FMath::Abs(Y-RiverWalkY(X))<500) continue;
+        if(FVector2D(X+14300,Y+14400).Size()<5000) continue;
+        bool Far=true;
+        for(const FVector2D& C:Crowns) if((C-FVector2D(X,Y)).Size()<6500){Far=false;break;}
+        if(!Far) continue;
+        Crowns.Add(FVector2D(X,Y));
+        PlantTree(Autumn,X,Y,GroundHeight(X,Y),Spec.FRandRange(1300,1700));
+        ++Specimens;
+    }
+    // Bushes: low shrubs dress the meadow fringe, the riverside walk and the
+    // woodland edge; autumn crowns scaled down to hedge height.
+    FRandomStream Bush(260932); int32 BushCount=0;
+    for(int32 I=0;I<5200;++I)
+    {
+        const int32 Zone=Bush.RandHelper(3);
+        const double X=Zone==0?Bush.FRandRange(-17500,36500):(Zone==1?Bush.FRandRange(-60000,42000):Bush.FRandRange(-48000,-19500));
+        const double Y=Zone==0?Bush.FRandRange(-12000,16000):(Zone==1?RiverWalkY(X)+Bush.FRandRange(-700,900):Bush.FRandRange(-45000,19000));
+        if(Zone==0&&!(FMath::Abs(Y)>9200||X<-16000||X>34000)) continue;
+        if(Zone==2&&Protected(X,Y)) continue;
+        if(IsWater(X,Y)||(X>-1700&&X<14200&&FMath::Abs(Y)<750)) continue;
+        if(FMath::Abs(X-18500)<3400||FMath::Abs(X-FootpathX(Y))<200) continue;
+        if(X>-62000&&X<47000&&FMath::Abs(Y-RiverWalkY(X))<180) continue;
+        if(FVector2D(X+14300,Y+14400).Size()<5000) continue;
+        const double Z=GroundHeight(X,Y);
+        if(Bush.RandHelper(5)==0)
+            Place(Periwinkle,FVector(X,Y,Z-2),FRotator(0,Bush.FRandRange(0,360),0),Bush.FRandRange(60,150));
+        else
+            Place(Autumn,FVector(X,Y,Z-6),FRotator(0,Bush.FRandRange(0,360),0),Bush.FRandRange(140,380));
+        ++BushCount;
+    }
+    UE_LOG(LogTemp,Display,TEXT("RavenBushes bushes=%d, meadow specimens=%d"),BushCount,Specimens);
+    for(int32 I=0;I<1300;++I)
     {
         const double X=R.FRandRange(-115000,150000);
-        const double Y=I<430?(RiverCentre(X/100)+(I%2?1:-1)*(RiverWidth(X/100)+R.FRandRange(0,7)))*100:R.FRandRange(-70000,85000);
+        const double Y=I<700?(RiverCentre(X/100)+(I%2?1:-1)*(RiverWidth(X/100)+R.FRandRange(0,7)))*100:R.FRandRange(-70000,85000);
         if(Protected(X,Y)||IsWater(X,Y)) continue;
+        if(X>-62000&&X<47000&&FMath::Abs(Y-RiverWalkY(X))<300) continue;
         Place(I%13==0?Dead:Rocks[I%4],FVector(X,Y,GroundHeight(X,Y)-12),FRotator(0,R.FRandRange(0,360),0),R.FRandRange(40,I%13==0?420:190));
     }
-    for(int32 I=0;I<26000;++I)
+    for(int32 I=0;I<42000;++I)
     {
-        const double X=I<18000?R.FRandRange(-9000,37000):R.FRandRange(-55000,115000);
-        const double Y=I<18000?R.FRandRange(-8500,18000):R.FRandRange(-50000,85000);
+        const double X=I<30000?R.FRandRange(-9000,37000):R.FRandRange(-55000,115000);
+        const double Y=I<30000?R.FRandRange(-8500,18000):R.FRandRange(-50000,85000);
         if(IsWater(X,Y)||FVector2D(X,Y).Size()<350 || (FMath::Abs(X-18500)<1200 && Y>-28000 && Y<34000)) continue;
         if(X>-18000&&X<36500&&Y>-12000&&Y<16000) continue; // Dedicated meadow below.
         if(Y>-30000&&Y<16000&&FMath::Abs(X-FootpathX(Y))<150)continue;
+        if(X>-62000&&X<47000&&FMath::Abs(Y-RiverWalkY(X))<200) continue;
         if(FVector2D(X+14300,Y+14400).Size()<4800) continue;
-        Place(Grass[I%3],FVector(X,Y,GroundHeight(X,Y)-2),FRotator(0,R.FRandRange(0,360),0),R.FRandRange(16,45));
+        Place(Grass[I%3],FVector(X,Y,GroundHeight(X,Y)-2),FRotator(0,R.FRandRange(0,360),0),R.FRandRange(20,55));
     }
     // Undergrowth scatter: same density field as the canopy, so the floor
     // fills where trees stand and thins where the forest opens.
     FRandomStream U(260927); int32 UnderCount=0;
-    for(int32 I=0;I<9000;++I)
+    for(int32 I=0;I<15000;++I)
     {
         const double X=U.FRandRange(-155000,165000);
         const double Y=U.FRandRange(-110000,110000);
         if(Protected(X,Y)||IsWater(X,Y)||GroundHeight(X,Y)<70) continue;
         if(FMath::Abs(Y/100-RiverCentre(X/100))<RiverWidth(X/100)+5) continue;
-        if(Noise(X*.000047,Y*.000047)<-.10) continue;
+        if(Noise(X*.000047,Y*.000047)<-.14) continue;
         const double Z=GroundHeight(X,Y);
         const int32 K=U.RandHelper(10);
         if(K<4)      Place(Fern,FVector(X,Y,Z-1),FRotator(0,U.FRandRange(0,360),0),U.FRandRange(35,95));
@@ -292,9 +383,9 @@ void ABorn2FlapValley::PlantForest()
     // meadow. Laid flat with random roll, sunk into the turf, patchy like a
     // real autumn.
     FRandomStream L(260928); int32 LitterCount=0;
-    for(int32 I=0;I<34000;++I)
+    for(int32 I=0;I<43000;++I)
     {
-        const bool Park=I<8000;
+        const bool Park=I<10000;
         const double X=Park?L.FRandRange(-17500,36000):L.FRandRange(-140000,155000);
         const double Y=Park?L.FRandRange(-11500,15000):L.FRandRange(-100000,95000);
         if(IsWater(X,Y)) continue;
@@ -303,6 +394,7 @@ void ABorn2FlapValley::PlantForest()
             if(FMath::Abs(X-18500)<2800||FVector2D(X+14300,Y+14400).Size()<4400) continue;
             if(X>-1700&&X<14200&&FMath::Abs(Y)<750) continue;
             if(FMath::Abs(X-FootpathX(Y))<160) continue;
+            if(X>-62000&&X<47000&&FMath::Abs(Y-RiverWalkY(X))<200) continue;
             if(Y>RiverCentre(X/100)*100-RiverWidth(X/100)*100-220) continue;
             if(L.FRand()>.45f+.55f*Noise(X*.0012,Y*.0012)) continue;
         }
@@ -324,11 +416,16 @@ void ABorn2FlapValley::PlantForest()
         if(FMath::Abs(X-18500)<2800||FVector2D(X+14300,Y+14400).Size()<4400) continue;
         if(X>-1700&&X<14200&&FMath::Abs(Y)<750) continue;
         if(FMath::Abs(X-FootpathX(Y))<160) continue;
+        if(X>-62000&&X<47000&&FMath::Abs(Y-RiverWalkY(X))<200) continue;
         if(Y>RiverCentre(X/100)*100-RiverWidth(X/100)*100-220) continue;
         if(P.FRand()>(.5f+.5f*Noise(X*.0012,Y*.0012))*.5f) continue;
         Place(Periwinkle,FVector(X,Y,GroundHeight(X,Y)-.5),FRotator(0,P.FRandRange(0,360),0),P.FRandRange(8,18));
         ++PeriCount;
     }
+    // Fettwiese sward: dry grasses dominate, broadleaf tufts and ferns fill
+    // the tall mid strata, periwinkle creeps through the open patches — a
+    // nutrient-rich flower meadow, not a lawn. A second clump per cell in
+    // the richest patches closes the sward into a near-continuous stand.
     TArray<UHierarchicalInstancedStaticMeshComponent*> Sward;
     for(int I=0;I<3;++I)
     {
@@ -337,31 +434,57 @@ void ABorn2FlapValley::PlantForest()
         // the Nanite masked-foliage GPU fault seen during the rendered audit.
         Sward.Last()->bDisallowNanite=true;
     }
+    auto* SwardTuft=Group(TEXT("/Game/Nature/SM_Grass1"),TEXT("/Game/Nature/M_grass_medium_01_Foliage"),false,14000);
+    auto* SwardFern=Group(TEXT("/Game/Nature/SM_Fern0"),TEXT("/Game/Nature/M_fern_02_Foliage"),false,14000);
+    auto* SwardCreep=Group(TEXT("/Game/Nature/periwinkle_plant/periwinkle_plant/StaticMeshes/periwinkle_plant_01_LOD0"),TEXT("/Game/Nature/M_CampusPeriwinkle"),false,14000);
+    auto* SwardTall=Group(TEXT("/Game/Nature/grass_medium_01/StaticMeshes/grass_medium_01_tall_a_LOD0"),TEXT("/Game/Nature/M_grass_medium_01_Foliage"),false,14000);
+    auto* SwardWheat=Group(TEXT("/Game/Ravenstonefield/Meshes/SM_Wheat"),TEXT("/Game/Ravenstonefield/Materials/M_Wheat"),false,14000);
+    auto* SwardNettle=Group(TEXT("/Game/Ravenstonefield/Meshes/SM_Nettle"),TEXT("/Game/Ravenstonefield/Materials/M_Nettle"),false,14000);
     int32 MeadowCount=0;
+    auto PlantSward=[&](double X,double Y,double HeightCm,int32 Species,FRandomStream& RS)
+    {
+        UHierarchicalInstancedStaticMeshComponent* C=Species==3?SwardTuft:(Species==4?SwardFern:(Species==5?SwardCreep:(Species==6?SwardWheat:(Species==7?SwardNettle:(Species==8?SwardTall:Sward[Species])))));
+        if(!C||!C->GetStaticMesh()) return;
+        const FBoxSphereBounds B=C->GetStaticMesh()->GetBounds();
+        const double S=HeightCm/FMath::Max(B.BoxExtent.Z*2,1.);
+        const FVector Scale(S*1.9,S*1.9,S);
+        const FRotator Rz(0,RS.FRandRange(0,360),0);
+        const FVector Offset=FVector(-B.Origin.X,-B.Origin.Y,-B.Origin.Z+B.BoxExtent.Z)*Scale;
+        C->AddInstance(FTransform(Rz,FVector(X,Y,GroundHeight(X,Y)-1)+Rz.RotateVector(Offset),Scale));
+        ++MeadowCount;
+    };
     // Jittered cells prevent both empty random gaps and visible plantation rows.
     // Productive grass dominates; seed-bearing margins remain taller than the mown runway.
-    for(double X=-18000;X<36500;X+=80)for(double Y=-12000;Y<16000;Y+=80)
+    for(double X=-18000;X<36500;X+=60)for(double Y=-12000;Y<16000;Y+=60)
     {
-        const double PX=X+R.FRandRange(0,80),PY=Y+R.FRandRange(0,80);
-        if(IsWater(PX,PY)||FMath::Abs(PX-18500)<3000||FVector2D(PX+700,PY+520).Size()<250||FVector2D(PX+550,PY+950).Size()<130||FMath::Abs(PX-FootpathX(PY))<150) continue;
+        const double PX=X+R.FRandRange(0,60),PY=Y+R.FRandRange(0,60);
+        if(IsWater(PX,PY)||FMath::Abs(PX-18500)<3000||FVector2D(PX+700,PY+520).Size()<250||FVector2D(PX+550,PY+950).Size()<130||FMath::Abs(PX-FootpathX(PY))<150||(PX>-62000&&PX<47000&&FMath::Abs(PY-RiverWalkY(PX))<160)) continue;
         if(FVector2D(PX+14300,PY+14400).Size()<4300)continue;
         if(PY>RiverCentre(PX/100)*100-RiverWidth(PX/100)*100-220) continue;
         const bool Mown=PX>-1500&&PX<14000&&FMath::Abs(PY)<550;
         const double Patch=.5+.5*Noise(PX*.0012,PY*.0012);
-        const double HeightCm=Mown?R.FRandRange(6,10):R.FRandRange(36,65)+Patch*25;
-        auto* Clump=Sward[MeadowCount%3];
-        if(Clump->GetStaticMesh())
+        if(Mown)
         {
-            const FBoxSphereBounds B=Clump->GetStaticMesh()->GetBounds();
-            const double S=HeightCm/FMath::Max(B.BoxExtent.Z*2,1.);
-            const FVector Scale(S*1.9,S*1.9,S);
-            const FRotator Rz(0,R.FRandRange(0,360),0);
-            const FVector Offset=FVector(-B.Origin.X,-B.Origin.Y,-B.Origin.Z+B.BoxExtent.Z)*Scale;
-            Clump->AddInstance(FTransform(Rz,FVector(PX,PY,GroundHeight(PX,PY)-1)+Rz.RotateVector(Offset),Scale));
+            PlantSward(PX,PY,R.FRandRange(6,10),R.RandHelper(3),R);
         }
-        ++MeadowCount;
+        else
+        {
+            // The sward shares the meadow-face field with BuildFieldDetails:
+            // nettle country grows serrated colonies, wheat country golden
+            // stands, and everywhere ferns are thinned to the damp corners.
+            const double Face=.5+.5*Noise(PX*.00021+37,PY*.00021-19);
+            const int32 K=R.RandHelper(10);
+            int32 Species;
+            if(Face>.66)      Species=K<5?R.RandHelper(3):(K<8?(R.RandHelper(10)<7?7:3):(R.RandHelper(2)?4:5));
+            else if(Face<.34) Species=K<5?R.RandHelper(3):(K<8?(R.RandHelper(10)<7?6:8):5);
+            else              Species=K<5?R.RandHelper(3):(K<8?(R.RandHelper(4)?3:4):5);
+            const double HeightCm=Species==5?R.FRandRange(9,18):Species==4?R.FRandRange(38,88):Species==3?R.FRandRange(22,52):Species==6?R.FRandRange(55,95):Species==7?R.FRandRange(45,85):Species==8?R.FRandRange(48,80):R.FRandRange(36,65)+Patch*25;
+            PlantSward(PX,PY,HeightCm,Species,R);
+            if(Patch>.45&&R.FRand()<.85)
+                PlantSward(PX+R.FRandRange(-32,32),PY+R.FRandRange(-32,32),HeightCm*R.FRandRange(.8,1.1),R.RandHelper(10)<7?R.RandHelper(3):Species,R);
+        }
     }
-    UE_LOG(LogTemp,Display,TEXT("RavenManagedMeadow clumps=%d; 6-10cm mown launch strip, 24-60cm productive sward, no collision"),MeadowCount);
+    UE_LOG(LogTemp,Display,TEXT("RavenManagedMeadow clumps=%d; 6-10cm mown launch strip, six-species Fettwiese sward, no collision"),MeadowCount);
     UE_LOG(LogTemp,Display,TEXT("RavenVegetation trees=%d; undergrowth=%d litter=%d periwinkle=%d; autumn broadleaf, fir, dry grass, deadwood"),Count,UnderCount,LitterCount,PeriCount);
 }
 bool ABorn2FlapValley::HasRadioTrack() const
@@ -376,9 +499,9 @@ void ABorn2FlapValley::SetPhotoView(int32 Index)
 {
     auto* PC=UGameplayStatics::GetPlayerController(this,0);if(!PC)return;
     PhotoIndex=Index;if(Index<0){PC->SetViewTargetWithBlend(PC->GetPawn(),.8);return;}
-    const FVector Positions[]={FVector(-8500,-17000,5900),FVector(32000,-11000,12000),FVector(26100,16800,GroundHeight(29000,20500)+1800),FVector(13400,4800,200),FVector(-18500,-19300,650)};
-    const FVector Targets[]={FVector(65000,23000,600),FVector(97000,26000,-100),FVector(29300,20500,GroundHeight(29000,20500)+700),FVector(20500,9800,100),FVector(-15200,-15000,450)};
-    const int32 I=Index%5;if(!PhotoCamera)PhotoCamera=GetWorld()->SpawnActor<ACameraActor>();
+    const FVector Positions[]={FVector(-8500,-17000,5900),FVector(32000,-11000,12000),FVector(26100,16800,GroundHeight(29000,20500)+1800),FVector(13400,4800,200),FVector(-18500,-19300,650),FVector(-21500,2000,5200),FVector(5000,3500,500)};
+    const FVector Targets[]={FVector(65000,23000,600),FVector(97000,26000,-100),FVector(29300,20500,GroundHeight(29000,20500)+700),FVector(20500,9800,100),FVector(-15200,-15000,450),FVector(-42000,-26000,1800),FVector(-30000,4200,350)};
+    const int32 I=Index%7;if(!PhotoCamera)PhotoCamera=GetWorld()->SpawnActor<ACameraActor>();
     FVector Position=Positions[I],Target=Targets[I];
     if(FParse::Param(FCommandLine::Get(),TEXT("B2FRavenWorkshopCapture")))
     {
@@ -410,7 +533,7 @@ void ABorn2FlapValley::Tick(float DeltaSeconds)
         if(CaptureTime>14&&CaptureStage%2==1)
         {FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("RAVENSTONEFIELD_%d.png"),PhotoIndex),false,false);++CaptureStage;CaptureTime=0;}
         else if(CaptureTime>3&&CaptureStage%2==0)
-        {const int Last=FParse::Param(FCommandLine::Get(),TEXT("B2FRavenWorkshopCapture"))?8:4;if(PhotoIndex>=Last){FPlatformMisc::RequestExit(false);return;}SetPhotoView(PhotoIndex+1);++CaptureStage;CaptureTime=0;}
+        {const int Last=FParse::Param(FCommandLine::Get(),TEXT("B2FRavenWorkshopCapture"))?8:6;if(PhotoIndex>=Last){FPlatformMisc::RequestExit(false);return;}SetPhotoView(PhotoIndex+1);++CaptureStage;CaptureTime=0;}
     }
     if(FParse::Param(FCommandLine::Get(),TEXT("B2FRavenTest"))&&CaptureTime>3)FPlatformMisc::RequestExit(false);
 }

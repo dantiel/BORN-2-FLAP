@@ -3,6 +3,7 @@
 #include "GameFramework/Pawn.h"
 #include "Math/Born2FlapMathBridge.h"
 #include "Flight/Born2FlapPhysicsLoads.h"
+#include "Flight/Born2FlapRavenMesh.h"
 #include "Input/Born2FlapRcController.h"
 #include "born2flap_rc_input.h"
 #include "born2flap_desktop_input.h"
@@ -10,6 +11,7 @@
 #include "Born2FlapFlightPawn.generated.h"
 class UBoxComponent;
 class USphereComponent;
+class UProceduralMeshComponent;
 class UCapsuleComponent;
 class UBorn2FlapWingMesh;
 class UStaticMeshComponent;
@@ -72,6 +74,10 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     FString GetZoomToastText() const;
     float GetZoomToastAlpha() const;
     double GetZoomToastEnd() const { return ZoomToastEnd; }
+    // Marked-respawn corner toast: "RESPAWN POINT SET" while its announce
+    // window is open (Alt+R), empty when silent.
+    FString GetEntryToastText() const;
+    float GetEntryToastAlpha() const;
     void SelectBirdModel(int32 Index);
     int32 GetBirdModel() const { return BirdModel; }
     int32 GetAvatarPerson() const { return AvatarPerson; }
@@ -267,6 +273,17 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> MantaLeftShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> MantaRightShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> MantaTailPivot;
+    // Chained whip segments of the manta tail (root -> tip), driven per-frame.
+    UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
+    // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
+    // bent every frame by the physics first-bend-mode state (q + mode shape).
+    UPROPERTY() UProceduralMeshComponent* MantaTailMesh = nullptr;
+    FMantaTailMeshData MantaTailMeshData;
+    TArray<double> MantaTailBendStations;
+    TArray<double> MantaTailBendShape;
+    TArray<double> MantaTailBendSlope;     // dφ/dξ per station (section tilt = q·φ')
+    TArray<double> MantaTailBendSlope2Int; // cumulative ∫₀ˢ φ'² dξ per station (arc-length shortening)
+    bool bMantaTailShapeCached = false;
     UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> CameraBoom;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> SkyDome;
@@ -409,6 +426,17 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // RMB-zoom corner toast: announce window (world seconds) + rendered text.
     double ZoomToastEnd = 0.0;
     FString ZoomToastText;
+    // Marked-respawn corner toast (Alt+R feedback).
+    double EntryToastEnd = 0.0;
+    FString EntryToastText;
+    // Alt+R marks the bird's current pose as the reset entry point; while
+    // valid, ResetFlight teleports back here instead of the selected POI.
+    // The mark survives resets (repeat attempts from the same spot) until
+    // re-marked or the level changes.
+    FVector MarkedRespawnPos = FVector::ZeroVector;
+    FRotator MarkedRespawnRot = FRotator::ZeroRotator;
+    bool bMarkedRespawnValid = false;
+    void MarkResetEntryPoint();
     // The on-foot pilot's own facing, turned by A/D while walking. Kept
     // separate from the camera so MMB orbits the camera around the pilot
     // instead of reorienting the pilot. Invalidated on every landing so the
@@ -437,6 +465,9 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // held; a middle click resets it to RmbZoomDefault.
     static constexpr float RmbZoomDefault = 4.f;
     float RmbZoomFactor = RmbZoomDefault;
+    // Animated RMB lens blend: 0 = unzoomed view, 1 = fully zoomed. Rises on
+    // RMB press and falls on release over ~0.5 s scaled by the chosen factor.
+    float RmbZoomBlend = 0.f;
     // FPV head-turn yaw (Z/X keys). Volatile — J resets it, it is not persisted.
     float FpvCameraYawDeg = 0.f;
     void SaveViewSnapshot();
@@ -532,6 +563,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     bool bBrainPoiOpen = false;
     bool bBrainSettingsOpen = false;
     void BuildRavenCrow();
+    void UpdateMantaTailBend(double Q);
     void SweepWingColliders(float Dt);
     // Fire a one-shot sand/dust burst through the wind-leaves system (landing,
     // wing-touch). Lazily caches the world actor on first use.
@@ -551,9 +583,13 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void SaveTuningPreference(ETuningField Field);
     void LoadFlightPreferences();
     float Throttle = 0, RollInput = 0, YawInput = 0, PitchInput = 0, LeftFlap = 0, RightFlap = 0, BatterySoc = 1;
+    // Last flight-channel values, held while walking (MMB/ALT) so the bird
+    // keeps its last throttle + stick attitude instead of snapping to neutral.
+    // Not applied while an RC transmitter owns the sticks (live channels win).
+    float LastThrottle = 0, LastRoll = 0, LastPitch = 0, LastYaw = 0;
     void DrawVectorOverlay(class UCanvas* Canvas, APlayerController* DebugController);
     FDelegateHandle VectorOverlayHandle;
-    FString VectorLegend, VectorDetail, VectorTotals, VectorAverage, VectorFlow, VectorTail, VectorPitch;
+    FString VectorLegend, VectorDetail, VectorTotals, VectorAverage, VectorFlow, VectorTail, VectorBody, VectorPitch;
     FVector SmoothedStripStats[2]{}; // world vertical lift, forward airflow, body roll moment
     bool bStripStatsValid = false;
     double YawTestBankIntegral = 0, YawTestDuration = 0, YawTestStartHeading = 0;

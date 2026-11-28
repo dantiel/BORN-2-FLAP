@@ -20,5 +20,6 @@
         %Banner{ text: "#{reward_text}", tone: "accent", visible: #{reward_alpha > 0.01} }
         %Banner{ text: "#{camera_toast_text}", tone: "accent", size: "s", visible: #{camera_toast_alpha > 0.01} }
         %Banner{ text: "#{zoom_toast_text}", tone: "info", size: "s", visible: #{zoom_toast_alpha > 0.01} }
+        %Banner{ text: "#{entry_toast_text}", tone: "good", size: "s", visible: #{entry_toast_alpha > 0.01} }
   %Overlay{ align: "right", valign: "top", margin: 24 }
     %Banner{ text: "#{camera_label}", tone: "dim", size: "s" }

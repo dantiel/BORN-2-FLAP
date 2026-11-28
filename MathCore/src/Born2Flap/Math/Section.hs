@@ -9,10 +9,13 @@
 -- later, to every patch of the strip × patch mesh). It expresses exactly the two
 -- behaviours the owner asked for:
 --
---   * __membrane cupping__ — regions with a nonzero @spMembraneK@ billow *deeper*
---     under load: their camber grows with the local lift coefficient, and
---     reverses when the load reverses (a membrane always bulges toward the side
---     being pushed). @spMembraneTau@ is how fast it settles.
+--   * __membrane cupping__ — regions with a nonzero @spMembraneK@ deepen their
+--     camber under load, but this is NOT a free elastic billow: the depth is
+--     bounded by @spCamberCap@, the finite bend of the chordwise spar (the
+--     section-stiffening rod) plus the tensioned membrane. A braced inboard
+--     section has a small cap (it stays open/flat); the unbraced outboard hand
+--     wing has a larger cap (it cups deeper under the same load). @spMembraneTau@
+--     is how fast it settles.
 --
 --   * __inbuilt reflex__ — regions with @spReflex@ carry a trailing-edge reflex
 --     that trims the nose-down pitching moment of their camber toward neutral
@@ -42,31 +45,40 @@ module Born2Flap.Math.Section
 data SectionProfile = SectionProfile
   { spRestCamber  :: !Double  -- ^ built-in camber @f/c@ (0 = flat, + = cambered up)
   , spReflex      :: !Double  -- ^ reflex 0..1 (0 = none, 1 = neutral pitching moment)
-  , spMembraneK   :: !Double  -- ^ membrane compliance: extra camber per unit Cl (billow)
+  , spMembraneK   :: !Double  -- ^ cupping compliance: extra camber per unit Cn (slope at zero load)
+  , spCamberCap   :: !Double  -- ^ max load-induced cupping depth @f/c@ — the finite bend of the chordwise spar, NOT a free membrane
   , spMembraneTau :: !Double  -- ^ membrane relaxation time constant [s]
   } deriving stock (Eq, Show)
 
--- The attached-flow camber feedback is approximately 2*a*K. Keep this
--- below unity for a stable static equilibrium (relaxation alone cannot cure
--- divergence). These compliance values are provisional material calibration.
--- | Bird armwing: moderate camber, mild reflex, a stiffer feathered surface and
--- only modest membrane billow.
+-- The attached-flow camber feedback is approximately 2*(dCl/dα)*spMembraneK.
+-- Keep this below unity for a stable static equilibrium (relaxation alone
+-- cannot cure divergence): with spMembraneK ≤ 0.03 and lift slopes ~4-5 the
+-- gain stays ~0.25. The cupping saturates at spCamberCap — the chordwise spar
+-- can only bend so far, so camber never diverges; this replaces the old
+-- unbounded linear billow with a physically bounded spar bend.
+-- | Bird armwing (inboard): higher built-in camber (thick cambered arm), mild
+-- reflex, and a SMALL cupping cap — the chordwise "mid-chord" + diagonal braces
+-- hold the section open and flat, so it cups only a little under load.
 defaultBirdArmSection :: SectionProfile
 defaultBirdArmSection = SectionProfile
-  { spRestCamber = 0.020
+  { spRestCamber = 0.030
   , spReflex = 0.15
-  , spMembraneK = 0.015
+  , spMembraneK = 0.010
+  , spCamberCap = 0.008
   , spMembraneTau = 0.025
   }
 
--- | Bird handwing: a little less camber, more reflex (washed-out tip feathers
--- that resist the nose-down moment), and a thinner, more membrane-like primary
--- region that cups more readily.
+-- | Bird handwing (outboard): lower built-in camber (thin, flatter primaries),
+-- more reflex (washed-out tip feathers that resist the nose-down moment), and a
+-- LARGER cupping cap — the chordwise braces end here, so the unbraced section
+-- cups deeper under the same load; the deeper flapping airfoil comes from this
+-- (driven by wing twist), not from a free elastic membrane.
 defaultBirdHandSection :: SectionProfile
 defaultBirdHandSection = SectionProfile
-  { spRestCamber = 0.020
+  { spRestCamber = 0.016
   , spReflex = 0.40
-  , spMembraneK = 0.025
+  , spMembraneK = 0.030
+  , spCamberCap = 0.028
   , spMembraneTau = 0.018
   }
 
@@ -116,12 +128,21 @@ sectionTwistMomentCoeff :: Double -> Double -> Double -> Double -> Double
 sectionTwistMomentCoeff camber reflex lever cl =
   sectionPitchMomentCoeff camber reflex - lever * cl
 
--- | Membrane cupping target camber @f/c@ under a local lift coefficient @cl@.
--- A positive @cl@ (lift up, suction on top) cups the membrane deeper (more
--- positive camber); a negative @cl@ reverses the cup. @cl@ is signed.
+-- | Membrane cupping target camber @f/c@ under a local normal-force coefficient
+-- @cn@. A positive @cn@ (lift up, suction on top) cups the section deeper (more
+-- positive camber); a negative @cn@ reverses the cup.
+--
+-- The cupping is NOT a free elastic billow: it saturates at @spCamberCap@, the
+-- finite bend of the chordwise spar (plus tensioned membrane) that holds the
+-- section. Near zero load the response is the linear slope @spMembraneK@; as the
+-- spar bends toward its limit the response flattens (tanh). A braced inboard
+-- section has a small cap and cups little; the unbraced outboard hand wing has a
+-- larger cap and cups deeper — the deeper flapping airfoil forms outboard where
+-- wing twist raises the local load, exactly where the chordwise spar is absent.
 membraneCamberTarget :: SectionProfile -> Double -> Double
-membraneCamberTarget profile cl =
-  spRestCamber profile + spMembraneK profile * cl
+membraneCamberTarget profile cn =
+  let cap = max 1e-6 (spCamberCap profile)
+  in spRestCamber profile + cap * tanh (spMembraneK profile * cn / cap)
 
 -- | First-order relaxation of camber toward a target (unconditionally stable).
 relaxCamber :: Double -> Double -> Double -> Double -> Double

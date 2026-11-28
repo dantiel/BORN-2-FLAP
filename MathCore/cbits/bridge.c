@@ -294,6 +294,7 @@ B2F_EXPORT HsInt32 b2f_math_get_wing_loads(HsPtr context, HsWord32 capacity, HsP
 }
 extern HsInt32 hs_b2f_math_get_tail_incidence(HsPtr context, HsPtr output);
 extern HsInt32 hs_b2f_math_get_tail_fields(HsPtr context, HsWord32 capacity, HsPtr output);
+extern HsInt32 hs_b2f_math_get_body_fields(HsPtr context, HsWord32 capacity, HsPtr output);
 extern HsInt32 hs_b2f_math_get_external_force(HsPtr context, HsPtr output);
 extern HsInt32 hs_b2f_math_set_mass_frame(HsPtr context, HsDouble cg_x, HsDouble iy, HsDouble iz);
 extern HsInt32 hs_b2f_math_set_wing_camber_bias(HsPtr context, HsDouble left, HsDouble right);
@@ -309,8 +310,19 @@ B2F_EXPORT HsInt32 b2f_math_get_external_force(HsPtr context, HsPtr output) {
 B2F_EXPORT HsInt32 b2f_math_get_tail_fields(HsPtr context, HsWord32 capacity, HsPtr output) {
     return hs_b2f_math_get_tail_fields(context, capacity, output);
 }
+B2F_EXPORT HsInt32 b2f_math_get_body_fields(HsPtr context, HsWord32 capacity, HsPtr output) {
+    return hs_b2f_math_get_body_fields(context, capacity, output);
+}
 B2F_EXPORT HsInt32 b2f_math_get_tail_incidence(HsPtr context, HsPtr output) {
     return hs_b2f_math_get_tail_incidence(context, output);
+}
+extern HsInt32 hs_b2f_math_get_tail_bend(HsPtr context, HsPtr output);
+extern HsInt32 hs_b2f_math_get_tail_bend_shape(HsPtr context, HsPtr stations, HsPtr shape);
+B2F_EXPORT HsInt32 b2f_math_get_tail_bend(HsPtr context, HsPtr output) {
+    return hs_b2f_math_get_tail_bend(context, output);
+}
+B2F_EXPORT HsInt32 b2f_math_get_tail_bend_shape(HsPtr context, HsPtr stations, HsPtr shape) {
+    return hs_b2f_math_get_tail_bend_shape(context, stations, shape);
 }
 extern HsInt32 hs_b2f_math_get_hang_state(HsPtr context, HsPtr output);
 B2F_EXPORT HsInt32 b2f_math_get_hang_state(HsPtr context, HsPtr output) {

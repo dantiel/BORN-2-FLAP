@@ -2,7 +2,7 @@
 module Born2Flap.Math.Airframe
   ( airframeInertia, airframeMasses, fuselageDimensions
   , tailRootX, tailOutline, tailSamples
-  , polygonSamples
+  , polygonSamples, polygonSamplesCoarse
   , mantaNoseX, mantaBodyOutline, mantaBodySamples
   , mantaTailRootX, mantaTailOutline, mantaTailSamples
   ) where
@@ -53,6 +53,19 @@ polygonSamples poly = concat [tri a b c | (b,c) <- zip (drop 1 poly) (drop 2 pol
    in [(area/3,wa*ax+wb*bx+wc*cx,wa*ay+wb*by+wc*cy) |
        (wa,wb,wc) <- [(2/3,1/6,1/6),(1/6,2/3,1/6),(1/6,1/6,2/3)]]
 
+-- Coarse one-point (centroid) quadrature of the same fan triangulation: exact
+-- for the sheet's area and first moments (uniform-membrane CG), at one third of
+-- the sample count. Used for the manta's body + tail membranes, whose per-patch
+-- edge sweeps dominate the manta physics step — 108+66 three-point samples
+-- become 36+22 patches.
+polygonSamplesCoarse :: [(Double,Double)] -> [(Double,Double,Double)]
+polygonSamplesCoarse poly = concat [tri a b c | (b,c) <- zip (drop 1 poly) (drop 2 poly)]
+ where
+  a = head poly
+  tri (ax,ay) (bx,by) (cx,cy) =
+   let area=abs ((bx-ax)*(cy-ay)-(by-ay)*(cx-ax))/2
+   in [(area,(ax+bx+cx)/3,(ay+by+cy)/3)]
+
 -- Triangle quadrature exact for second moments of a uniform sheet.
 tailSamples :: [(Double,Double,Double)]
 tailSamples = polygonSamples (drop 1 tailOutline ++ take 1 tailOutline)
@@ -82,7 +95,7 @@ mantaBodyOutline =
   ]
 
 mantaBodySamples :: [(Double,Double,Double)]
-mantaBodySamples = polygonSamples mantaBodyOutline
+mantaBodySamples = polygonSamplesCoarse mantaBodyOutline
 
 mantaTailRootX :: Double
 mantaTailRootX = -0.1028
@@ -102,7 +115,7 @@ mantaTailOutline =
   ]
 
 mantaTailSamples :: [(Double,Double,Double)]
-mantaTailSamples = polygonSamples mantaTailOutline
+mantaTailSamples = polygonSamplesCoarse mantaTailOutline
 
 -- Dry locked-wing diagonal tensor about the requested total CG. The body
 -- core centroid is solved from the component first moments, so subtracting

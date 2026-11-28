@@ -137,7 +137,8 @@ kestrelMembraneWing = defaultBirdWing
            -- trailing edge. Do not remove its pitching moment with a reflex
            -- coefficient inherited from the feathered bird profile.
            (profile {spReflex=0,spRestCamber=freedom*spRestCamber profile,
-                     spMembraneK=freedom*spMembraneK profile})
+                     spMembraneK=freedom*spMembraneK profile,
+                     spCamberCap=freedom*spCamberCap profile})
            (shapeStructure defaultBirdWing f)
 
 -- | RavenCrow ornithopter construction mount angles (fixed; no hidden servo).
@@ -241,7 +242,18 @@ mantaUnitM = mantaGeometryScale / 371.73
 -- (holds surface tension) and 2.5× the modal damping ratio (less flutter).
 mantaSpars :: SparInventory
 mantaSpars = kestrelSpars
-  { siMembraneGJ   = 2.0e-2  -- foam holds surface tension ~2× the film baseline
+  { siBendScale    = 0.8     -- REAL fin whips hard: thin carbon rods + the 13°
+                             -- flap-hinge mount mean the outboard membrane bends
+                             -- several cm under flap loads (owner flies it on
+                             -- Blue Arrow D43S micro servos, it flexes a lot)
+  , siTwistScale   = 2.0     -- no mid-chord brace: twist SOFTER than the kestrel.
+                             -- The diagonal + wing-base braces stop at 20%/12.5%
+                             -- span, so the mid/outboard fin carries only
+                             -- membrane GJ + main-spar torsion and washes out
+                             -- freely under the nose-down pitching moment; the
+                             -- NEW root reflex spar holds the root in reflex
+                             -- while the outboard stays soft (see mantaSparList)
+  , siMembraneGJ   = 2.0e-2  -- foam holds surface tension ~2× the film baseline
   , siDampingRatio = 0.05    -- closed-cell foam: damped recoil, flutter-resistant
   , siSpars        = mantaSparList
   }
@@ -252,6 +264,13 @@ mantaSparList =
   , Spar "outer mainspar" SparMain  1.2e-3 (239.12*mantaUnitM) 0.0 0.3903 1.0
   , Spar "diagonal spar"  SparBrace 0.8e-3 (119.96*mantaUnitM) (92.35*mantaUnitM) 0.0 0.1956
   , Spar "wing base spar" SparBrace 0.7e-3 (128.53*mantaUnitM) (118.93*mantaUnitM) 0.0 0.1253
+  -- Owner-added root-chord reflex spar: a chordwise rib at the base, running
+  -- from the diagonal spar's leading-edge root aft across the full root chord
+  -- (~0.225 m). It sets a few degrees of trailing-edge-up reflex into the root
+  -- section — the flying-wing stability trim — and torsionally locks the root
+  -- so only the outboard fin washes out. Ø0.7 matches the wing base spar; span
+  -- extent is the immediate root region only.
+  , Spar "root reflex spar" SparBrace 0.7e-3 (175.0*mantaUnitM) (175.0*mantaUnitM) 0.0 0.08
   ]
 
 -- | Orcon closed-cell foam (0.2 mm) membrane — material correction vs the
@@ -293,9 +312,13 @@ mantaMembraneWing = defaultBirdWing
       in ShapeStation f (-(0.02+le*scaleCm)) ((le-te)*scaleCm)
            (-3.0*f) 0   -- mild ~3° tip washout (broad fin needs less than a swept wing)
            -- Orcon foam membrane: stiffer (less billow) and more damped than the
-           -- kestrel film. Reflex stays 0 (parabolic mean line, no trimmed TE).
-           (profile { spReflex=0, spRestCamber=freedom*spRestCamber profile,
+           -- kestrel film. Reflex 0.30 = the owner-added root-chord spar's "few
+           -- degrees of trailing-edge-up reflex": trims ~30% of the camber nose-
+           -- down moment toward neutral (flying-wing stability) so the tail works
+           -- less hard and pitch control reads more pronounced.
+           (profile { spReflex=0.30, spRestCamber=freedom*spRestCamber profile,
                       spMembraneK=freedom*spMembraneK profile*orconMembraneKScale,
+                      spCamberCap=freedom*spCamberCap profile*orconMembraneKScale,
                       spMembraneTau=spMembraneTau profile*orconMembraneTauScale })
            (shapeStructure defaultBirdWing f)
 

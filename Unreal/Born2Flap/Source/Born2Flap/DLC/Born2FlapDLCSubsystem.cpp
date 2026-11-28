@@ -4,6 +4,7 @@
 #include "Interfaces/IHttpResponse.h"
 #include "IPlatformFilePak.h"
 #include "HAL/PlatformFileManager.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
@@ -273,10 +274,8 @@ void UBorn2FlapDLCSubsystem::StartDownload(FName WorldName)
     if (IsVersionCurrent(WorldName, *Entry))
     {
         // Already have the right version on disk; just ensure it is mounted.
-        FPakPlatformFile* PakPlatformFile = static_cast<FPakPlatformFile*>(
-            FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName()));
         const FString PakPath = GetDLCFileName(WorldName);
-        const bool bMounted = PakPlatformFile && PakPlatformFile->Mount(*PakPath, 0);
+        const bool bMounted = MountPakFile(PakPath);
         if (bMounted)
         {
             DownloadErrors.Remove(WorldName);
@@ -311,6 +310,7 @@ void UBorn2FlapDLCSubsystem::StartDownload(FName WorldName)
     // set), so no explicit call is needed.
     Request->OnRequestProgress64().BindUObject(this, &UBorn2FlapDLCSubsystem::OnRequestProgress, WorldName);
     Request->OnProcessRequestComplete().BindUObject(this, &UBorn2FlapDLCSubsystem::OnDownloadFinished, WorldName);
+    ActiveRequests.Add(WorldName, Request);
     Request->ProcessRequest();
 
     UE_LOG(LogTemp, Log, TEXT("DLC: downloading %s from %s"), *WorldName.ToString(), *URL);
@@ -323,6 +323,16 @@ void UBorn2FlapDLCSubsystem::OnRequestProgress(FHttpRequestPtr Request, uint64 B
 
 void UBorn2FlapDLCSubsystem::OnDownloadFinished(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bSucceeded, FName WorldName)
 {
+    if (Cancelled.Contains(WorldName))
+    {
+        Cancelled.Remove(WorldName);
+        ActiveRequests.Remove(WorldName);
+        Downloading.Remove(WorldName);
+        DownloadReceived.Remove(WorldName);
+        DownloadTotal.Remove(WorldName);
+        return; // already reported via CancelWorldDownload
+    }
+
     bool bSuccess = false;
     FString ErrorReason;
     const FWorldManifestEntry* Entry = Manifest.Find(WorldName);
@@ -334,11 +344,13 @@ void UBorn2FlapDLCSubsystem::OnDownloadFinished(FHttpRequestPtr Request, FHttpRe
         if (Data.Num() > 0 && VerifyDownload(Data, Entry, VerifyError))
         {
             const FString PakPath = GetDLCFileName(WorldName);
+            // If an older version of this world's pak is already mounted, release
+            // its file handle before overwriting the file — otherwise the write can
+            // hit a sharing violation and the subsequent mount would fail.
+            UnmountPakFile(PakPath);
             if (FFileHelper::SaveArrayToFile(Data, *PakPath))
             {
-                FPakPlatformFile* PakPlatformFile = static_cast<FPakPlatformFile*>(
-                    FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName()));
-                if (PakPlatformFile && PakPlatformFile->Mount(*PakPath, 0))
+                if (MountPakFile(PakPath))
                 {
                     if (Entry)
                     {
@@ -390,6 +402,7 @@ void UBorn2FlapDLCSubsystem::OnDownloadFinished(FHttpRequestPtr Request, FHttpRe
         DownloadErrors.Add(WorldName, ErrorReason);
     }
 
+    ActiveRequests.Remove(WorldName);
     Downloading.Remove(WorldName);
     DownloadReceived.Remove(WorldName);
     DownloadTotal.Remove(WorldName);
@@ -398,21 +411,150 @@ void UBorn2FlapDLCSubsystem::OnDownloadFinished(FHttpRequestPtr Request, FHttpRe
 
 void UBorn2FlapDLCSubsystem::MountAllDownloadedChunks()
 {
-    FPakPlatformFile* PakPlatformFile = static_cast<FPakPlatformFile*>(
-        FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName()));
-    if (!PakPlatformFile)
-    {
-        return;
-    }
-
     for (const FWorldChunk& WC : WorldChunks)
     {
         const FString PakPath = GetDLCFileName(FName(WC.World));
-        if (FPaths::FileExists(PakPath) && PakPlatformFile->Mount(*PakPath, 0))
+        if (FPaths::FileExists(PakPath) && MountPakFile(PakPath))
         {
             UE_LOG(LogTemp, Log, TEXT("DLC: auto-mounted %s"), *PakPath);
         }
     }
+}
+
+FPakPlatformFile* UBorn2FlapDLCSubsystem::GetPakPlatformFile() const
+{
+    FPakPlatformFile* PakPlatformFile = static_cast<FPakPlatformFile*>(
+        FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName()));
+    if (PakPlatformFile)
+    {
+        return PakPlatformFile;
+    }
+
+    // Editor (-game) runs do not put the pak wrapper into the platform-file chain
+    // (FPakPlatformFile::ShouldBeUsed() returns false without -UsePaks), so
+    // FindPlatformFile() returns null and Mount() would never be reached — which
+    // is why "failed to mount" had zero LogPakFile output. The PakFile module
+    // singleton still exists; give it the physical platform file as its lower
+    // level so runtime Mount/Unmount work there too. Packaged builds never hit
+    // this branch (the wrapper is already in the chain).
+    IPlatformFile* Singleton = FPlatformFileManager::Get().GetPlatformFile(FPakPlatformFile::GetTypeName());
+    PakPlatformFile = static_cast<FPakPlatformFile*>(Singleton);
+    if (PakPlatformFile && PakPlatformFile->GetLowerLevel() == nullptr)
+    {
+        PakPlatformFile->SetLowerLevel(&FPlatformFileManager::Get().GetPlatformFile());
+    }
+    return PakPlatformFile;
+}
+
+void UBorn2FlapDLCSubsystem::UnmountPakFile(const FString& PakPath) const
+{
+    FPakPlatformFile* PakPlatformFile = GetPakPlatformFile();
+    if (!PakPlatformFile)
+    {
+        return;
+    }
+    PakPlatformFile->Unmount(*FPaths::ConvertRelativePathToFull(PakPath));
+}
+
+bool UBorn2FlapDLCSubsystem::MountPakFile(const FString& PakPath) const
+{
+    FPakPlatformFile* PakPlatformFile = GetPakPlatformFile();
+    if (!PakPlatformFile)
+    {
+        return false;
+    }
+
+    // The downloaded .b2f-world is a legacy .pak with no companion .utoc/.ucas
+    // IoStore container (the project cooks with bUseIoStore=False). UE 5.8's
+    // Mount() returns false for such a pak unless we opt out of the container-file
+    // step, because it otherwise leaves IoStoreSuccess "Unknown" (no .utoc found)
+    // and the final gate is `bPakSuccess && IoStoreSuccess.IsOk()`.
+    //
+    // ALSO: Mount() resolves the filename against the process CWD via
+    // LowerLevel->FileExists(). FPaths::ProjectSavedDir() can return a path that
+    // is relative to the executable's base dir (e.g. "../../../../BORN 2 FLAP/...")
+    // in -game launches, which does NOT resolve correctly against CWD — the mount
+    // then fails silently (no LogPakFile warning at all). Normalize to absolute
+    // first so the write (SaveArrayToFile) and the mount agree on the same file.
+    const FString AbsolutePakPath = FPaths::ConvertRelativePathToFull(PakPath);
+
+    // Idempotent: an already-mounted pak (e.g. the startup auto-mount) needs no
+    // re-mount — mounting again would stack a duplicate PakFiles entry.
+    TSet<FString> MountedPakFiles;
+    PakPlatformFile->GetMountedPakFilenames(MountedPakFiles);
+    if (MountedPakFiles.Contains(AbsolutePakPath))
+    {
+        return true;
+    }
+
+    // An update may leave a stale mount at this exact path; drop it before
+    // mounting the freshly written pak.
+    PakPlatformFile->Unmount(*AbsolutePakPath);
+
+    FPakMountArgs MountArgs;
+    MountArgs.PakFilename = *AbsolutePakPath;
+    MountArgs.PakOrder = 0;
+    MountArgs.Path = nullptr;
+    MountArgs.MountOptions.MountFlags = FPakMountOptions::EMountFlags::SkipContainerFile;
+    MountArgs.bLoadIndex = true;
+    return PakPlatformFile->Mount(MountArgs);
+}
+
+void UBorn2FlapDLCSubsystem::CancelWorldDownload(FName WorldName)
+{
+    FHttpRequestPtr* Req = ActiveRequests.Find(WorldName);
+    if (Req && (*Req).IsValid())
+    {
+        Cancelled.Add(WorldName);
+        (*Req)->CancelRequest();
+    }
+
+    Downloading.Remove(WorldName);
+    DownloadReceived.Remove(WorldName);
+    DownloadTotal.Remove(WorldName);
+    DownloadErrors.Remove(WorldName);
+    OnDownloadComplete.Broadcast(WorldName, false);
+}
+
+bool UBorn2FlapDLCSubsystem::DeleteWorld(FName WorldName)
+{
+    // Only downloadable DLC worlds can be deleted to reclaim space; base-game
+    // worlds ship in chunk 0 and cannot be removed at runtime.
+    if (FindChunkId(WorldName) == 0)
+    {
+        return false;
+    }
+    // Never tear down a pak mid-download: the completion callback would then
+    // write + re-mount into a deleted slot and report success.
+    if (Downloading.Contains(WorldName))
+    {
+        return false;
+    }
+
+    const FString PakPath = GetDLCFileName(WorldName);
+    // Release the mounted pak's file handle first — deleting a mounted pak from
+    // underneath the platform file can fail (sharing violation) or leave a
+    // dangling PakFiles entry that would shadow a later re-download.
+    UnmountPakFile(PakPath);
+
+    bool bDeleted = false;
+    if (FPaths::FileExists(PakPath))
+    {
+        bDeleted = IFileManager::Get().Delete(*PakPath);
+    }
+
+    // Drop the version sidecar too so a future re-download is treated as a
+    // fresh install (not "already current").
+    const FString VersionPath = GetDLCVersionFile(WorldName);
+    if (FPaths::FileExists(VersionPath))
+    {
+        IFileManager::Get().Delete(*VersionPath);
+    }
+
+    DownloadErrors.Remove(WorldName);
+    DownloadReceived.Remove(WorldName);
+    DownloadTotal.Remove(WorldName);
+    return bDeleted;
 }
 
 int32 UBorn2FlapDLCSubsystem::FindChunkId(FName WorldName) const
@@ -429,12 +571,14 @@ int32 UBorn2FlapDLCSubsystem::FindChunkId(FName WorldName) const
 
 FString UBorn2FlapDLCSubsystem::GetDLCFileName(FName WorldName) const
 {
-    return FPaths::ProjectSavedDir() / TEXT("DLC") / (WorldName.ToString() + TEXT(".b2f-world"));
+    return FPaths::ConvertRelativePathToFull(
+        FPaths::ProjectSavedDir() / TEXT("DLC") / (WorldName.ToString() + TEXT(".b2f-world")));
 }
 
 FString UBorn2FlapDLCSubsystem::GetDLCVersionFile(FName WorldName) const
 {
-    return FPaths::ProjectSavedDir() / TEXT("DLC") / (WorldName.ToString() + TEXT(".b2f-world.version"));
+    return FPaths::ConvertRelativePathToFull(
+        FPaths::ProjectSavedDir() / TEXT("DLC") / (WorldName.ToString() + TEXT(".b2f-world.version")));
 }
 
 FString UBorn2FlapDLCSubsystem::GetManifestURL() const
@@ -443,7 +587,7 @@ FString UBorn2FlapDLCSubsystem::GetManifestURL() const
     GConfig->GetString(TEXT("Born2FlapDLC"), TEXT("ManifestURL"), URL, GGameIni);
     if (URL.IsEmpty())
     {
-        URL = TEXT("https://raw.githubusercontent.com/dantiel/BORN-2-FLAP/main/Unreal/Born2Flap/Config/DLCManifest.json");
+        URL = TEXT("https://github.com/dantiel/BORN-2-FLAP/releases/download/dlc/DLCManifest.json");
     }
     return URL;
 }

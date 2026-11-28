@@ -33,6 +33,9 @@ public:
     bool ReadWingLoads(B2F_WingLoads* Left, B2F_WingLoads* Right) const;
     bool ReadTailIncidence(double& Degrees) const;
     int32 ReadTailFields(B2F_TailField* Fields) const; // returns patch count written, 0 on failure
+    int32 ReadBodyFields(B2F_TailField* Fields) const; // lifting-body patches, 0 on failure
+    bool ReadTailBend(double& Q, double& V) const;     // flexible manta tail tip deflection/rate [m, m/s]
+    bool ReadTailBendShape(double* Stations, double* Shape) const; // 33 stations, phi (0 root, 1 tip)
     bool ReadExternalForce(double* Force) const;
     bool ReadRollBalance(double* Values) const;
     bool SetMassFrame(double CgX, double PitchInertia, double YawInertia) const;
@@ -71,6 +74,9 @@ private:
     using GetWingLoadsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingLoads*, B2F_WingLoads*);
     using GetTailIncidenceFn = int32_t (*)(B2F_MathContext*, double*);
     using GetTailFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_TailField*);
+    using GetBodyFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_TailField*);
+    using GetTailBendFn = int32_t (*)(B2F_MathContext*, double*);
+    using GetTailBendShapeFn = int32_t (*)(B2F_MathContext*, double*, double*);
     using TransportAirfieldsFn = int32_t (*)(B2F_MathContext*, const double*);
     using SetStripWindFn = int32_t (*)(B2F_MathContext*, uint32_t, const double*, const double*);
     using SetWingModelFn = int32_t (*)(B2F_MathContext*, uint32_t);
@@ -94,6 +100,9 @@ private:
     using SetWingCamberBiasFn = int32_t (*)(B2F_MathContext*, double, double);
     SetWingCamberBiasFn SetWingCamberBiasHook = nullptr;
     GetTailFieldsFn GetTailFields = nullptr;
+    GetBodyFieldsFn GetBodyFields = nullptr;
+    GetTailBendFn GetTailBend = nullptr;
+    GetTailBendShapeFn GetTailBendShape = nullptr;
     SetStripWindFn SetStripWindHook = nullptr;
     TransportAirfieldsFn TransportAirfieldsHook = nullptr;
     SetWingModelFn SetWingModelHook = nullptr;

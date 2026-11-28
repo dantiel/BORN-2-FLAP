@@ -138,7 +138,11 @@ private:
     TArray<FVector> SplashPositions;
     TArray<float> SplashAges;
     int32 NextSplash=0, SurfaceFrame=0;
-    float Wetness=0, SnowCoverage=0;
+    float Wetness=0, SnowCoverage=0, SunAmount=1;
+    // Live sun direction (world, toward the sun), refreshed in Apply() and
+    // pushed to MPC_Weather every tick — the foam/surf materials read it for
+    // their wet sun-glint reflection.
+    FVector SunDirectionWS=FVector(0.f,0.f,1.f);
     int32 ExperienceCapture=0;
     UPROPERTY() TObjectPtr<AActor> ExperienceCamera;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Splashes;

@@ -74,7 +74,9 @@ module Born2Flap
             camera_toast_text: locals[:camera_toast_text] || "",
             camera_toast_alpha: (locals[:camera_toast_alpha] || 0.0).to_f,
             zoom_toast_text: locals[:zoom_toast_text] || "",
-            zoom_toast_alpha: (locals[:zoom_toast_alpha] || 0.0).to_f
+            zoom_toast_alpha: (locals[:zoom_toast_alpha] || 0.0).to_f,
+            entry_toast_text: locals[:entry_toast_text] || "",
+            entry_toast_alpha: (locals[:entry_toast_alpha] || 0.0).to_f
           }
         end
       end
