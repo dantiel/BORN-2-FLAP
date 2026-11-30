@@ -22,6 +22,19 @@ struct FMenuSettings
     B2F_TuningConfig Tuning{};
     float LeftWingCamberBiasPercent = 0.25f;
     float RightWingCamberBiasPercent = 0.25f;
+    // Articulated-kestrel wrist-hinge mechanism (model 7 only), mirror of the
+    // pawn's flight-desk knobs. Shoulder lever arm = pushrod throw [mm] (0 = the
+    // fold engages at the horizontal; + longer = above horizontal, - shorter =
+    // below); hand-wing lever arm = wrist crank [mm] (shorter amplifies); spring
+    // softness [%].
+    float ShoulderLeverArmMm = 0.0f;
+    float HandWingLeverArmMm = 17.5f;
+    float WristSpringSoftness = 50.0f;
+    // Gearbox-kestrel mechanism (model 8 only): fixed flap amplitude [deg],
+    // fixed stroke centre/dihedral [deg], and split-elevon V-angle [deg].
+    float GearboxFlapAmplitudeDeg = 35.0f;
+    float GearboxFlapDihedralDeg = 0.0f;
+    float GearboxElevonAngleDeg = 0.0f;
     FMenuSettings()
     {
         // Defaults mirror ABorn2FlapFlightPawn's constructor (reference kestrel:

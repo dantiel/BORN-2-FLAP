@@ -36,5 +36,7 @@ namespace Born2FlapRaven
                            UProceduralMeshComponent** OutMantaTailMesh=nullptr,
                            FMantaTailMeshData* OutMantaTailData=nullptr,
                            TObjectPtr<USceneComponent>* OutLeftWrist=nullptr,
-                           TObjectPtr<USceneComponent>* OutRightWrist=nullptr);
+                           TObjectPtr<USceneComponent>* OutRightWrist=nullptr,
+                           TObjectPtr<USceneComponent>* OutLeftElevon=nullptr,
+                           TObjectPtr<USceneComponent>* OutRightElevon=nullptr);
 }

@@ -1,0 +1,2 @@
+fatal: path 'Unreal/Born2Flap/Tools/finish_weather_assets.py' exists, but not 'Tools/finish_weather_assets.py'
+hint: Did you mean '38f9bcd:Unreal/Born2Flap/Tools/finish_weather_assets.py' aka '38f9bcd:./Tools/finish_weather_assets.py'?

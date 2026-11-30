@@ -1,0 +1,85 @@
+55:     // Cinematic framing: cut to the pilot (3rd person) when the throw wind-up or
+60:     bool IsFpvAirView() const { return bFpvAirView; }
+71:     // open (RMB press, wheel steps, MMB reset), empty when silent.
+117:     // Touch hook: the HUD "THROW" overlay button hand-launches a grounded bird.
+135:     // with the pilot's gaze, which also sets the throw trajectory.
+137:     // Charged throw: press SPACE to wind up (charge 0..1), release to throw.
+139:     void StartThrowCharge();
+140:     void FinishThrowCharge();
+141:     // Re-anchors the throw aim to the captured view direction at charge start:
+143:     void AlignThrowAimToLook(const FRotator& Look);
+144:     void GetThrowAim(float& OutYaw, float& OutPitch) const;
+145:     FVector GetThrowOrigin() const;
+181:     // flight, chase and FPV cameras with their fixed per-view strength ratios.
+184:     bool GetFreeLookInvert() const { return bFreeLookInvert; }
+185:     void SetFreeLookInvert(bool bOn) { bFreeLookInvert = bOn; }
+308:     FRotator GroundGaze = FRotator::ZeroRotator;
+309:     bool bGroundView = false, bFpvAirView = false, bCameraGrounded = false, bGroundGazeReady = false;
+311:     // bGroundView / bFpvAirView / bThirdPersonActor are derived in SyncCameraState().
+312:     bool bFocusActor = false, bFirstPerson = false, bThirdPersonActor = false;
+313:     // AutoFramePilot() remembers the pre-throw focus so RestoreAutoFrame() can
+318:     // with the observer, hides in first-person ground view, and throws the bird.
+324:     // keeps locomotion live (unlike the throw wind-up, which freezes the pilot);
+328:     // this base + the actor-orbit offset (MMB-drag), instead of re-anchoring to
+329:     // the hand-held bird (which would chase its own hand and spin).
+330:     float CarryBaseYaw = 0.f;
+331:     // Facing captured when the throw wind-up starts (or the bird is picked up).
+332:     // During the wind-up the pilot keeps aiming around this base + ActorOrbitYaw,
+334:     float ThrowBaseYaw = 0.f;
+335:     // Charged throw state: hold SPACE to wind up (ThrowCharge 0..1), release to
+336:     // throw. PendingThrowCharge is what LaunchFlight actually reads at release.
+337:     float ThrowCharge = 0.f;
+338:     float PendingThrowCharge = 0.f;
+339:     bool bThrowCharging = false;
+367:     // a later throw then launches from the pilot's position and gaze instead of
+370:     // True while the bird is in a thrown flight awaiting its landing: only then
+374:     bool bThrown = false;
+376:     // button is held and the bird is grounded. Chase-orbit offsets rotate the
+378:     // camera from its auto-aim so the pilot can look away from the bird.
+379:     float ChaseOrbitYaw = 0.f, ChaseOrbitPitch = -12.f;
+380:     float GroundLookYaw = 0.f, GroundLookPitch = 0.f;
+381:     // In the actor-follow (3rd person pilot) view MMB-drag ORBITS the camera
+383:     // pilot). While bAutoFollowBird is on, the offsets are relative to the
+384:     // aim at the bird (yaw AND pitch); when the follow is off they are the
+385:     // absolute orbit yaw/pitch. The wheel only dollies the arm (zoom) ? close
+387:     float ActorOrbitYaw = 0.f;
+388:     float ActorOrbitPitch = 0.f;
+394:     bool bAutoFollowBird = true;
+402:     // separate from the camera so MMB orbits the camera around the pilot
+405:     float PilotFacingYaw = 0.f;
+406:     bool bPilotFacingValid = false;
+410:     // True while the walk/look mode (MMB held) is active this tick ? mirrored
+411:     // for UpdateAvatarState so the avatar faces PilotFacingYaw while walking.
+412:     bool bWalkModeActive = false;
+413:     // RMB temporary zoom + aim: holding the right mouse button snaps the
+417:         float ChaseOrbitYaw = 0.f, ChaseOrbitPitch = -12.f, ChaseArmLength = 480.f;
+418:         float GroundZoom = 1.f, GroundLookYaw = 0.f, GroundLookPitch = 0.f;
+419:         float ActorOrbitYaw = 0.f, ActorOrbitPitch = 0.f, ActorArmLength = 240.f;
+420:         bool bAutoFollowBird = true;
+439:     // Rotate the pilot-centric camera (ground free-look / actor orbit) by the
+441:     void ApplyPilotOrbit(float DeltaYaw, float DeltaPitch);
+443:     // current orbit offsets / follow state.
+444:     void ComputePilotOrbit(FVector& OutPos, FRotator& OutRot) const;
+449:     // Scroll-wheel zoom (MMB held). GroundZoom scales the ground lens FOV;
+450:     // ChaseArmLength dollies the chase spring arm (auto-FPV when close enough).
+452:     float ChaseArmLength = 480.f;
+454:     // release with no mouse move or scroll) snaps the chase orbit + zoom back
+455:     // to default, while a drag leaves the orbit/zoom where the player parked it.
+456:     bool bMmbOrbitDragged = false;
+459:     // it ? chase orbit and flight controls keep their own conventions.
+460:     bool bFreeLookInvert = false;
+481:     // When the avatar is enabled, the throw is shown as "holding the bird":
+483:     // launch at the natural throw moment. Disabled avatar -> instant launch.
+486:     // Preview the charged throw's ballistic arc (wind-aware) while the player
+487:     // holds SPACE ? a lightweight "simulate before you throw" aiming aid.
+488:     void DrawThrowPreview(float Charge, const FVector& Origin, float Yaw, float Pitch);
+562:     // centre so a grounded bird can be thrown by pushing the left stick up.
+632:     // -B2FThrowAnimTest: simulates a grounded SPACE press/release and verifies
+633:     // the pilot's throw animation actually plays (held bird rides the animated
+635:     bool bThrowAnimTest = false;
+636:     double ThrowAnimTestTime = 0;
+637:     void CheckThrowAnimTest(float DeltaSeconds);
+638:     bool bSawHeld = false, bSawThrowing = false, bSawWindup = false;
+639:     FVector ThrowAnimStartPos = FVector::ZeroVector;
+641:     double ThrowAnimStartTime = 0;
+642:     float MaxHandTravel = 0.f, ReleaseDelay = -1.f, ThrowEndTime = -1.f;

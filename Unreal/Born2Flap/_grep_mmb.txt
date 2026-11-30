@@ -1,0 +1,25 @@
+1133:         OutYaw = float(bAutoFollowBird
+1136:         OutPitch = float(bAutoFollowBird ? GroundGaze.Pitch + GroundLookPitch : GroundLookPitch);
+1140:         if (bAutoFollowBird)
+1408:     if (!bAutoFollowBird)
+1647:             ? float(bAutoFollowBird ? GroundGaze.Yaw + GroundLookYaw : PilotFacingYaw + GroundLookYaw)
+1654:             AimPitch = float(bAutoFollowBird ? GroundGaze.Pitch + GroundLookPitch : GroundLookPitch);
+1666:     // K-follow (bAutoFollowBird) with a free bird (not held/carried): the
+1669:     // the view releases the follow (ApplyPilotOrbit) and the avatar falls
+1675:     const bool bFollowFreeBird = bAutoFollowBird && !bBirdHeld && !bBirdCarried;
+2218:     bool WDown = false, MuteMouseYaw = false, MuteMouseRoll = false, MmbDown = false;
+2219:     bool MmbPressed = false, MmbReleased = false;
+2231:         if (PC->WasInputKeyJustPressed(Get(TEXT("ResetView")))) ResetCameraView();
+2232:         if (PC->WasInputKeyJustPressed(Get(TEXT("FollowToggle")))) ToggleAutoFollow();
+2241:         MmbDown = PC->IsInputKeyDown(Get(TEXT("FreeCamera")));
+2242:         MmbPressed = PC->WasInputKeyJustPressed(Get(TEXT("FreeCamera")));
+2243:         MmbReleased = PC->WasInputKeyJustReleased(Get(TEXT("FreeCamera")));
+2288:             if (MmbPressed) RmbZoomFactor = RmbZoomDefault;
+2306:             else if (bGroundView || bThirdPersonActor) ApplyPilotOrbit(CamDelta, 0.f);
+2316:         if (MmbPressed) bMmbOrbitDragged = false;
+2317:         if (MmbDown && (!FMath::IsNearlyZero(MouseX) || !FMath::IsNearlyZero(MouseY) || !FMath::IsNearlyZero(Wheel)))
+2425:     const bool bGroundWalk = MmbDown && !bMenuOpen;
+2486:                     ApplyPilotOrbit(-Inv * MouseX * LookSens, -Inv * MouseY * LookSens);
+2492:                     ApplyPilotOrbit(-MouseX * LookSens, -MouseY * LookSens);
+2588:     if (MmbReleased && !bMmbOrbitDragged && !bMenuOpen)
+2598:         bAutoFollowBird = true;

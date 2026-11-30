@@ -260,6 +260,12 @@ float TuningClamp(ETuningField Field, float Value)
     case ETuningField::ElevatorFerocityMix: return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::LeftWingCamberBias:
     case ETuningField::RightWingCamberBias: return FMath::Clamp(Value, -1.f, 1.f);
+    case ETuningField::ShoulderLeverArm:    return FMath::Clamp(Value, -20.f, 20.f);
+    case ETuningField::HandWingLeverArm:    return FMath::Clamp(Value, 5.f, 50.f);
+    case ETuningField::WristSpringSoftness: return FMath::Clamp(Value, 0.f, 100.f);
+    case ETuningField::GearboxFlapAmplitude: return FMath::Clamp(Value, 5.f, 70.f);
+    case ETuningField::GearboxFlapDihedral:  return FMath::Clamp(Value, -20.f, 20.f);
+    case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
     default: return 0.f;
     }
 }
@@ -297,6 +303,12 @@ float ABorn2FlapFlightPawn::GetTuning(ETuningField Field) const
     case ETuningField::ElevatorFerocityMix: return float(Tuning.elevator_ferocity_mix_percent);
     case ETuningField::LeftWingCamberBias: return LeftWingCamberBiasPercent;
     case ETuningField::RightWingCamberBias: return RightWingCamberBiasPercent;
+    case ETuningField::ShoulderLeverArm:    return ArticulatedShoulderLeverArmMm;
+    case ETuningField::HandWingLeverArm:    return ArticulatedHandWingLeverArmMm;
+    case ETuningField::WristSpringSoftness: return ArticulatedWristSpringSoftness;
+    case ETuningField::GearboxFlapAmplitude: return GearboxFlapAmplitudeDeg;
+    case ETuningField::GearboxFlapDihedral:  return GearboxFlapDihedralDeg;
+    case ETuningField::GearboxElevonAngle:   return GearboxElevonAngleDeg;
     default: return 0.f;
     }
 }
@@ -335,10 +347,34 @@ void ABorn2FlapFlightPawn::SetTuning(ETuningField Field, float Value)
     case ETuningField::ElevatorFerocityMix: Tuning.elevator_ferocity_mix_percent = Value; break;
     case ETuningField::LeftWingCamberBias: LeftWingCamberBiasPercent = Value; break;
     case ETuningField::RightWingCamberBias: RightWingCamberBiasPercent = Value; break;
+    case ETuningField::ShoulderLeverArm:    ArticulatedShoulderLeverArmMm = Value; break;
+    case ETuningField::HandWingLeverArm:    ArticulatedHandWingLeverArmMm = Value; break;
+    case ETuningField::WristSpringSoftness: ArticulatedWristSpringSoftness = Value; break;
+    case ETuningField::GearboxFlapAmplitude: GearboxFlapAmplitudeDeg = Value; break;
+    case ETuningField::GearboxFlapDihedral:  GearboxFlapDihedralDeg = Value; break;
+    case ETuningField::GearboxElevonAngle:   GearboxElevonAngleDeg = Value; break;
     default: return;
     }
     ApplyTuning();
     SaveTuningPreference(Field);
+}
+void ABorn2FlapFlightPawn::UpdateGearboxKestrel(float Dt)
+{
+    if (BirdModel != 8) return;
+    // Gearbox drive: a simple crank oscillates both wings at a FIXED amplitude and
+    // FIXED stroke centre (dihedral) — neither changes in flight, only in the
+    // flight desk. Throttle controls cadence only. The split elevons deflect to the
+    // flight-desk V-angle (+dihedral / -anhedral).
+    const double TwoPi = 6.2831853071795864769;
+    const double FlapHz = FMath::Max(0.0, double(Tuning.flap_base_freq_dhz) * 0.1 * double(Throttle));
+    GearboxFlapPhase = FMath::Fmod(GearboxFlapPhase + FlapHz * TwoPi * double(Dt), TwoPi);
+    const float Stroke = GearboxFlapAmplitudeDeg * (float)FMath::Sin(GearboxFlapPhase);
+    const float FlapL = GearboxFlapDihedralDeg + Stroke;
+    const float FlapR = GearboxFlapDihedralDeg + Stroke;
+    if (GearboxKestrelLeftShoulder)  GearboxKestrelLeftShoulder->SetRelativeRotation(FRotator(0.f, 0.f, FlapL));
+    if (GearboxKestrelRightShoulder) GearboxKestrelRightShoulder->SetRelativeRotation(FRotator(0.f, 0.f, -FlapR));
+    if (GearboxKestrelLeftElevon)  GearboxKestrelLeftElevon->SetRelativeRotation(FRotator(0.f, 0.f, -GearboxElevonAngleDeg));
+    if (GearboxKestrelRightElevon) GearboxKestrelRightElevon->SetRelativeRotation(FRotator(0.f, 0.f, GearboxElevonAngleDeg));
 }
 void ABorn2FlapFlightPawn::ApplyTuning()
 {
@@ -540,7 +576,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         TInlineComponentArray<UBorn2FlapWingMesh*> MembraneWings(this);
         for (auto* Wing : MembraneWings)
-            if (Wing->GetWingDesign() == 2)
+            if (Wing->GetWingDesign() == 2 || Wing->GetWingDesign() == 7)
                 Wing->SetPaintTexture(Membrane);
     }
     LoadFlightPreferences();
@@ -563,7 +599,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         int32 TestBirdModel = BirdModel;
         if (FParse::Value(FCommandLine::Get(), TEXT("B2FTestBirdModel="), TestBirdModel))
-            BirdModel = FMath::Clamp(TestBirdModel, 0, 7);
+            BirdModel = FMath::Clamp(TestBirdModel, 0, 8);
     }
     SelectBirdModel(BirdModel);   // applies the loaded mass + CG for this model
     // Sparse wind motes: a few tiny specks advected by the atmospheric field so
@@ -687,7 +723,7 @@ void ABorn2FlapFlightPawn::SetWingPaint(UTexture2D* Texture)
 void ABorn2FlapFlightPawn::SetMotionBlurAmount(float Amount)
 {
     if (!FMath::IsFinite(Amount)) return;
-    MotionBlurAmount = FMath::Clamp(Amount, 0.f, 1.f);
+    BirdModel = FMath::Clamp(Index, 0, 8);
     if (Camera)
     {
         Camera->PostProcessSettings.bOverride_MotionBlurAmount = true;
@@ -985,31 +1021,46 @@ void ABorn2FlapFlightPawn::UpdateArticulatedWings(float Dt)
         return;
     (void)Dt;
 
-    // Spring rest articulation follows the flap (servo) position: fully stretched
-    // (0°) at the top of the stroke, fully articulated downward (θ_max) at the
-    // bottom. The spring is a passive linkage — no extra motor — so its preload is
-    // purely a function of the up/down position.
-    const auto DownFraction = [](float Flap) -> float
+    // Spring rest articulation follows the flap (servo) position only — the
+    // pushrod+spring linkage pushes AND pulls elastically, with no extra motor.
+    // Fully stretched (0°) at the top of the stroke; folding progressively further
+    // downward as the wing descends into the anhedral/down position. On the
+    // upstroke the same spring pulls the hand wing back into line.
+    //
+    // Flight-desk mechanism knobs — inverse-radius pushrod linkage:
+    //   SHOULDER lever arm (SL, -20..+20 mm) — a longer arm throws the pushrod
+    //   earlier, so the wrist engages ABOVE horizontal for SL > 0, exactly at the
+    //   horizontal for SL = 0, and below horizontal for SL < 0. A longer arm also
+    //   folds DEEPER (more throw).
+    //   HAND-WING lever arm (HL) — a shorter arm converts the same pushrod travel
+    //   into MORE wrist rotation (angle = travel / radius), amplifying the fold.
+    // Reference (SL = 0 / HL = 17.5) reproduces the original fixed behaviour:
+    // engaged exactly at the horizontal with a 35° max fold.
+    const float SL = ArticulatedShoulderLeverArmMm;
+    const float HL = ArticulatedHandWingLeverArmMm;
+    const float EngageDeg  = -SL;                                             // +SL = engage before horizontal
+    const float MaxFoldDeg = FMath::Clamp(35.f * (1.f + SL / 20.f) * (17.5f / HL), 0.f, 90.f);
+    const float StrokeDepth = FMath::Max(1.f, ArticulatedFlapAmplitudeDeg - EngageDeg);
+    const auto DownFraction = [EngageDeg, StrokeDepth](float Flap) -> float
     {
-        return FMath::Clamp(-Flap / ArticulatedFlapAmplitudeDeg, 0.f, 1.f);
+        return FMath::Clamp((-Flap - EngageDeg) / StrokeDepth, 0.f, 1.f);
     };
-    const float RestL = ArticulatedWristMaxArticulationDeg * DownFraction(LeftFlap);
-    const float RestR = ArticulatedWristMaxArticulationDeg * DownFraction(RightFlap);
+    const float RestL = MaxFoldDeg * DownFraction(LeftFlap);
+    const float RestR = MaxFoldDeg * DownFraction(RightFlap);
 
     // Aerodynamic torque on the OUTER hand wing about the wrist (the X hinge
-    // axis). On the downstroke the wing is pressed UP, so this torque lifts the
-    // hand wing toward straight — opposing the downward articulation — and the
-    // spring must therefore overcome it to articulate the wing down. On the
-    // upstroke the relative flow presses the hand wing DOWN, but the rest angle is
-    // already 0 there, so the wing stays straight. The wedge clamps θ ∈ [0, θ_max],
+    // axis). Whenever the wing presses the air it is lifted back toward straight,
+    // so the aero load ALWAYS opposes the downward fold — the spring must overcome
+    // it to articulate the wing down. The aero term is therefore a pure droop
+    // REDUCTION (magnitude only, no stroke-direction sign); on the unloaded
+    // upstroke it lets the clamp settle at straight. The wedge clamps θ ∈ [0, θ_max]
     // so the hand wing can never hyperextend past 180° at the wrist.
     double ForceL[B2F_WING_STATIONS], ForceR[B2F_WING_STATIONS];
     B2F_WingSection ShapeL[B2F_WING_STATIONS], ShapeR[B2F_WING_STATIONS];
     double AeroTorqueUpL = 0.0, AeroTorqueUpR = 0.0;   // [N·m], + = tip-up (opposes droop)
-    const float FlapDir = FMath::Sign(LeftFlap - PrevLeftFlap);  // + rising, - falling
     if (MathBridge && MathBridge->ReadWingShape(ShapeL, ShapeR) && MathBridge->ReadWingForces(ForceL, ForceR))
     {
-        constexpr double WristFrac = 0.55;   // wrist at 55% span (matches the hinge placement)
+        constexpr double WristFrac = 0.40;   // wrist at 40% span (matches the hinge placement)
         constexpr double HalfSpanM = 0.55;   // kestrel half-span
         auto Torque = [&](const B2F_WingSection* S, const double* F) -> double
         {
@@ -1019,18 +1070,32 @@ void ABorn2FlapFlightPawn::UpdateArticulatedWings(float Dt)
                     T += (S[I].span_fraction - WristFrac) * HalfSpanM * FMath::Abs(F[I]);
             return T;
         };
-        // Downstroke (FlapDir<0): air presses the wing UP → tip-up torque (+).
-        // Upstroke (FlapDir>0): air presses the wing DOWN → tip-down torque (-).
-        AeroTorqueUpL = -double(FlapDir) * Torque(ShapeL, ForceL);
-        AeroTorqueUpR = -double(FlapDir) * Torque(ShapeR, ForceR);
+        // Aero lift presses the hand wing back toward straight: a positive tip-up
+        // torque that reduces the fold. Position-driven — no velocity/phase sign.
+        AeroTorqueUpL = Torque(ShapeL, ForceL);
+        AeroTorqueUpR = Torque(ShapeR, ForceR);
     }
 
     // Equilibrium articulation: spring preload minus the aero torque (as a droop
-    // reduction), clamped by the wedge to [0, θ_max].
-    const float AeroDegL = float(FMath::RadiansToDegrees(AeroTorqueUpL / ArticulatedWristSpringK));
-    const float AeroDegR = float(FMath::RadiansToDegrees(AeroTorqueUpR / ArticulatedWristSpringK));
-    LeftWristArticulationDeg  = FMath::Clamp(RestL - AeroDegL, 0.f, ArticulatedWristMaxArticulationDeg);
-    RightWristArticulationDeg = FMath::Clamp(RestR - AeroDegR, 0.f, ArticulatedWristMaxArticulationDeg);
+    // reduction), clamped by the wedge to [0, MaxFoldDeg].
+    // Spring softness [%] → torsional stiffness K [N·m/rad]: 0 % = stiff (0.28),
+    // 100 % = soft (0.02); 50 % ≈ 0.15 (the original fixed value).
+    const double SpringK = FMath::Lerp(0.28, 0.02, double(ArticulatedWristSpringSoftness) * 0.01);
+    const float AeroDegL = float(FMath::RadiansToDegrees(AeroTorqueUpL / SpringK));
+    const float AeroDegR = float(FMath::RadiansToDegrees(AeroTorqueUpR / SpringK));
+
+    // Spring bias: the return spring is slightly SOFTER when PUSHING (downstroke,
+    // folding) and HARDER when PULLING (upstroke, returning). Realised as a small
+    // directional offset on the equilibrium fold — deeper on the push, straighter
+    // on the pull — scaled by softness (a soft spring is more asymmetric).
+    const float SoftFrac = ArticulatedWristSpringSoftness * 0.01f;
+    const float BiasDeg  = FMath::Lerp(0.5f, 3.0f, SoftFrac);
+    const float PushL = (LeftFlap  < PrevArticulatedFlapL) ? +BiasDeg : -BiasDeg;
+    const float PushR = (RightFlap < PrevArticulatedFlapR) ? +BiasDeg : -BiasDeg;
+    LeftWristArticulationDeg  = FMath::Clamp(RestL - AeroDegL + PushL, 0.f, MaxFoldDeg);
+    RightWristArticulationDeg = FMath::Clamp(RestR - AeroDegR + PushR, 0.f, MaxFoldDeg);
+    PrevArticulatedFlapL = LeftFlap;
+    PrevArticulatedFlapR = RightFlap;
 
     // Apply. The hinge axis is parallel to the centreline (roll about the forward
     // X axis); ArticulatedWristAxisYawDeg (0 here) is the reserved deviation for
@@ -2271,6 +2336,14 @@ void ABorn2FlapFlightPawn::UpdateAeroAudio(float Dt)
     const auto* WeatherMode=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
     const FVector Wind = (WeatherMode ? WeatherMode->WindAt(P,WorldTime) : Born2FlapWind::Sample(P,WorldTime))*FMath::SmoothStep(0.0,2.0,double(GetAltitude()));
     const FVector AirVel = V - Wind;
+    // Wind slew — how fast the field is veering/gusting at the bird. Fed into the
+    // aero wind voice so the wing's own hiss swells exactly when the ambient wind
+    // gusts: the airfield and the wind amplify and echo each other.
+    {
+        const FVector WindDelta = Dt>0.f ? (Wind-PrevAudioWind)/Dt : FVector::ZeroVector;
+        PrevAudioWind = Wind;
+        AudioWindSlew = FMath::FInterpTo(AudioWindSlew, FMath::Clamp(WindDelta.Size()/6.f,0.f,1.f), Dt, 5.f);
+    }
 
     born2flap::aeroaudio::FTelemetry Tel;
     Tel.airspeed = AirVel.Size();
@@ -2346,6 +2419,13 @@ void ABorn2FlapFlightPawn::UpdateAeroAudio(float Dt)
 
     born2flap::ui::FProps Voices[5];
     born2flap::aeroaudio::Mix(Tel, Voices);
+    // Echo the field's gust/veer onset into the wing-relative wind voice: the
+    // same sudden direction change that swells the ambient gust layer also makes
+    // the bird's own aero hiss breathe — airfield and wind amplify each other.
+    born2flap::aeroaudio::SetNum(Voices[0], "gust_depth",
+        born2flap::aeroaudio::Clamp01(born2flap::aeroaudio::GetNum(Voices[0],"gust_depth") + .5*AudioWindSlew));
+    born2flap::aeroaudio::SetNum(Voices[0], "gain",
+        born2flap::aeroaudio::GetNum(Voices[0],"gain") * (1.0 + .8*AudioWindSlew));
     const char* const* Names = born2flap::aeroaudio::VoiceNames();
     // Headroom before the synth sums/clamps voices, especially at onboard distance.
     const double CameraGain=bGroundView ? 1.0 : (bFpvAirView ? .40 : .50);
@@ -3724,6 +3804,8 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // span sweeps aft instead of lying straight outboard.
     if(MantaLeftShoulder) MantaLeftShoulder->SetRelativeRotation(FRotator(0, -MantaMountSweepDeg, FlapL));
     if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0, +MantaMountSweepDeg, -FlapR));
+    // Gearbox kestrel: wings flap on a fixed crank, elevons hold their V-angle.
+    UpdateGearboxKestrel(DeltaSeconds);
     // Read the physics tail incidence. The tail is FIXED to the fuselage and
     // rotates with it: mounting trim + the elevator stick's tail-servo command.
     double TailPitch = 0;
@@ -3760,11 +3842,11 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     B2F_WingSection LeftShape[B2F_WING_STATIONS], RightShape[B2F_WING_STATIONS];
     if(MathBridge && MathBridge->ReadWingShape(LeftShape,RightShape))
     {
-        for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get(),MantaLeftShoulder.Get(),MantaRightShoulder.Get(),ArticulatedKestrelLeftShoulder.Get(),ArticulatedKestrelRightShoulder.Get()})
+        for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get(),MantaLeftShoulder.Get(),MantaRightShoulder.Get(),ArticulatedKestrelLeftShoulder.Get(),ArticulatedKestrelRightShoulder.Get(),GearboxKestrelLeftShoulder.Get(),GearboxKestrelRightShoulder.Get()})
             if(Shoulder)
                 for(USceneComponent* Child : Shoulder->GetAttachChildren())
                     if(auto* Wing=Cast<UBorn2FlapWingMesh>(Child))
-                        Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder || Shoulder==MantaLeftShoulder || Shoulder==ArticulatedKestrelLeftShoulder) ? LeftShape : RightShape,
+                        Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder || Shoulder==MantaLeftShoulder || Shoulder==ArticulatedKestrelLeftShoulder || Shoulder==GearboxKestrelLeftShoulder) ? LeftShape : RightShape,
                             (Wing->GetWingDesign()==2 || Wing->GetWingDesign()==6 || Wing->GetWingDesign()==7) ? FMath::DegreesToRadians(double(MountPitch)) : 0.);
         // Articulated kestrel OUTER hand wings hang from the wrist hinges (not the
         // shoulders), each carrying its own spanwise twist.

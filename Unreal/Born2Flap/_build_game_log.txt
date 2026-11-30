@@ -1,0 +1,82 @@
+﻿Using bundled DotNet SDK version: 10.0 win-x64
+Running UnrealBuildTool: dotnet "..\..\Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll" Born2Flap Win64 Development "-Project=V:\BORN 2 FLAP\Unreal\Born2Flap\Born2Flap.uproject" -WaitMutex -NoHotReloadFromIDE
+Log file: C:\Users\d\AppData\Local\UnrealBuildTool\Log.txt
+Determining max actions to execute in parallel (12 physical cores, 24 logical cores)
+  Executing up to 12 processes, one per physical core
+UbaServer - Listening on 0.0.0.0:1345
+Invalidating makefile for Born2Flap (DefaultGame.ini modified)
+UHT compiled-in object format Default
+V:\BORN 2 FLAP\Unreal\Born2Flap\Source\Born2Flap\Platform\Born2FlapPlatformTypes.h(64): Deprecation: The identifier 'UMETA' was detected in a block being skipped and is now being flagged. This will be a warning in a future version of Unreal.
+Building Born2Flap...
+===== Toolchain Information =====
+Using ISPC compiler (V:\UE_5.8\Engine\Source\ThirdParty\Intel\ISPC\bin\Windows\ispc.exe)
+  Intel(r) Implicit SPMD Program Compiler (Intel(r) ISPC), 1.24.0 (build commit  @ 20250404, LLVM 18.1.2) 
+Using Visual Studio 14.44.35228 toolchain (C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207) and Windows 10.0.22621.0 SDK (C:\Program Files (x86)\Windows Kits\10).
+[Adaptive Build] Excluded from Born2Flap unity file: Born2Flap.cpp, Born2FlapAudioSynth.cpp, Born2FlapSoundscape.cpp, Born2FlapAvatar.cpp, Born2FlapAvatarAnimInstance.cpp, Born2FlapFootsteps.cpp, Born2FlapDLCSubsystem.cpp, Born2FlapDesktopTest.cpp, Born2FlapFlightCamera.cpp, Born2FlapFlightPawn.cpp, Born2FlapFlightPreferences.cpp, Born2FlapPhysicsLoads.cpp, Born2FlapRavenCrow.cpp, Born2FlapStaticBird.cpp, Born2FlapThrowAnimTest.cpp, Born2FlapWingMesh.cpp, Born2FlapGameMode.cpp, Born2FlapHarvestWatch.cpp, Born2FlapHUD.cpp, Born2FlapPoiBeacon.cpp, Born2FlapKeybinds.cpp, Born2FlapRcController.cpp, Born2FlapMathBridge.cpp, Born2FlapPlatformBackend.cpp, Born2FlapPlatformSubsystem.cpp, Born2FlapPlatformTypes.cpp, Born2FlapTerrainProbe.cpp, Born2FlapRacing.cpp, Born2FlapSpirit.cpp, Born2FlapGraphics.cpp, Born2FlapMenuSettings.cpp, Born2FlapRadio.cpp, Born2FlapSplash.cpp, Born2FlapStick.cpp, Born2FlapUIBridge.cpp, Born2FlapUIRenderer.cpp, Born2FlapWindArrow.cpp, Born2FlapSurf.cpp, Born2FlapWater.cpp, Born2FlapWaterDirector.cpp, Born2FlapBayCliffs.cpp, Born2FlapBayTerrain.cpp, Born2FlapEasternStation.cpp, Born2FlapEastShore.cpp, Born2FlapInsectSwarm.cpp, Born2FlapMeshPartitionRuntime.cpp, Born2FlapNeonVoid.cpp, Born2FlapRavenLandmarks.cpp, Born2FlapRavenMeadow.cpp, Born2FlapRavenWorkshop.cpp, Born2FlapValley.cpp, Born2FlapWeather.cpp, Born2FlapWeatherProfiles.cpp, Born2FlapWind.cpp, Born2FlapWindLeaves.cpp, Born2FlapYunsha.cpp
+=================================
+Using Unreal Build Accelerator local executor to run 41 action(s)
+  CPU 12 physical cores, 24 logical cores
+  Memory 31.93 GB physical, 53.66 GB/127.84 GB committed
+  UBA Storage capacity 40 GB
+[1/41] Compile [x64] Born2FlapGraphics.cpp
+[2/41] Compile [x64] Born2FlapFootsteps.cpp
+[3/41] Compile [x64] Born2FlapFlightCamera.cpp
+[4/41] Compile [x64] Born2FlapAvatar.cpp
+[5/41] Compile [x64] Born2FlapFlightPreferences.cpp
+[6/41] Compile [x64] Born2FlapDesktopTest.cpp
+[7/41] Compile [x64] Born2FlapDLCSubsystem.cpp
+[8/41] Compile [x64] Born2FlapHarvestWatch.cpp
+[9/41] Compile [x64] Born2FlapHUD.cpp
+[10/41] Compile [x64] Born2FlapMathBridge.cpp
+[11/41] Compile [x64] Born2FlapKeybinds.cpp
+[12/41] Compile [x64] Born2FlapPoiBeacon.cpp
+[13/41] Compile [x64] Born2FlapMenuSettings.cpp
+[14/41] Compile [x64] Born2FlapRacing.cpp
+[15/41] Compile [x64] Born2FlapInsectSwarm.cpp
+[16/41] Compile [x64] Born2FlapRavenCrow.cpp
+[17/41] Compile [x64] Born2FlapRavenMeadow.cpp
+[18/41] Compile [x64] Born2FlapStaticBird.cpp
+[19/41] Compile [x64] Born2FlapRavenLandmarks.cpp
+[20/41] Compile [x64] Born2FlapSpirit.cpp
+[21/41] Compile [x64] Born2FlapSoundscape.cpp
+[22/41] Compile [x64] Born2FlapRadio.cpp
+[23/41] Compile [x64] Born2FlapThrowAnimTest.cpp
+[24/41] Compile [x64] Born2FlapGameMode.cpp
+[25/41] Compile [x64] Born2FlapWater.cpp
+[26/41] Compile [x64] Born2FlapRavenWorkshop.cpp
+[27/41] Compile [x64] Born2FlapWeatherProfiles.cpp
+[28/41] Compile [x64] Born2FlapSurf.cpp
+[29/41] Compile [x64] Born2FlapValley.cpp
+[30/41] Compile [x64] Born2FlapUIBridge.cpp
+[31/41] Compile [x64] Born2FlapFlightPawn.cpp
+[32/41] Compile [x64] Born2FlapWingMesh.cpp
+[33/41] Compile [x64] Born2FlapWaterDirector.cpp
+[34/41] Compile [x64] Born2FlapTerrainProbe.cpp
+[35/41] Compile [x64] Born2FlapYunsha.cpp
+[36/41] Compile [x64] Born2FlapWindLeaves.cpp
+[37/41] Compile [x64] Born2FlapWeather.cpp
+[38/41] Compile [x64] Module.Born2Flap.cpp
+[39/41] Compile [x64] Born2FlapUIRenderer.cpp
+V:\BORN 2 FLAP\Unreal\Born2Flap\Source\Born2Flap\UI\Born2FlapUIRenderer.cpp(1262,15): warning C4996: 'UImage::SetBrushSize': Deprecated. Use SetDesiredSizeOverride instead. - Please update your code to the new API before upgrading to the next release, otherwise your project will no longer compile.
+        Icon->SetBrushSize(FVector2D(22, 22));
+              ^
+V:\BORN 2 FLAP\Unreal\Born2Flap\Source\Born2Flap\UI\Born2FlapUIRenderer.cpp(1864,30): warning C4457: Deklaration von "C" blendet Funktionsparameter aus
+                FLinearColor C = ToneColor;
+                             ^
+V:\BORN 2 FLAP\Unreal\Born2Flap\Source\Born2Flap\UI\Born2FlapUIRenderer.cpp(1591,69): note: Siehe Deklaration von "C"
+void UBorn2FlapUIRenderer::ApplyCompositeProps(UBorn2FlapComposite* C, const FProps& Props)
+                                                                    ^
+V:\BORN 2 FLAP\Unreal\Born2Flap\Source\Born2Flap\UI\Born2FlapUIRenderer.cpp(1916,23): warning C4996: 'UImage::SetBrushSize': Deprecated. Use SetDesiredSizeOverride instead. - Please update your code to the new API before upgrading to the next release, otherwise your project will no longer compile.
+                Icon->SetBrushSize(FVector2D(22, 22));
+                      ^
+[40/41] Link [x64] Born2Flap.exe
+   Bibliothek "V:\BORN 2 FLAP\Unreal\Born2Flap\Binaries\Win64\Born2Flap.lib" und Objekt "V:\BORN 2 FLAP\Unreal\Born2Flap\Binaries\Win64\Born2Flap.exp" werden erstellt.
+[41/41] WriteMetadata Born2Flap.target [NoUba]
+
+Total time in Unreal Build Accelerator local executor: 34.19 seconds
+Output binary: V:\BORN 2 FLAP\Unreal\Born2Flap\Binaries\Win64\Born2Flap.exe
+
+Result: Succeeded
+Total execution time: 37.30 seconds
+Trace written to file C:\Users\d\AppData\Local\UnrealBuildTool\Trace.uba with size 18.3kb
+

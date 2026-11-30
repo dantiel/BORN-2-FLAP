@@ -1,0 +1,8 @@
+SKEL SK_Isis_Skeleton
+HAS get_reference_skeleton: False
+HAS get_bone_tree: False
+HAS get_num_bones: False
+HAS get_bone_names: False
+NUM_ERR 'Skeleton' object has no attribute 'get_num_bones'
+REF_PROP_ERR 'Skeleton' object has no attribute 'reference_skeleton'
+DIR_KEYS ['copy_bones_from_skeleton', 'get_reference_pose']

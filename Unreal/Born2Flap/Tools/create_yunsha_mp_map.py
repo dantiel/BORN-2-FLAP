@@ -85,6 +85,19 @@ def custom(mat, code, inputs):
     return n
 
 
+def custom1(mat, code, inputs):
+    n = expr(mat, 'Custom', code=code, output_type=u.CustomMaterialOutputType.CMOT_FLOAT1)
+    pins = []
+    for name in inputs:
+        p = u.CustomInput()
+        p.set_editor_property('input_name', name)
+        pins.append(p)
+    n.set_editor_property('inputs', pins)
+    for name, value in inputs.items():
+        link(value, n, name)
+    return n
+
+
 def material_usage_flags(m):
     """Enable the UE5.8 usage flags programmatically-built materials need."""
     m.set_editor_property('used_with_nanite', True)
@@ -268,7 +281,7 @@ sand.set_editor_property('tangent_space_normal', False)
 M.recompile_material(sand)
 E.save_loaded_asset(sand)
 from yunsha_oasis import ground_material, plant as plant_oasis, plant_lake
-ground_material(sand, expr, custom, out)
+ground_material(sand, expr, custom, out, '/Game/Shiomori/Textures/T_Sand_Diffuse')
 rock = material('RedSandstone', (1.12, .78, .53), '/Game/Shiomori/Cliffs/Textures/T_Cliff_rock_face_03_Diffuse')
 # Photographic mineral variation and relief at two scales break up the smooth
 # generated silhouette. World-space normals work across the carved interiors.
@@ -294,7 +307,86 @@ dark = material('DeepCopper', (.19, .075, .038))
 jade = material('JadeTiles', (.07, .26, .19), metal=.25)
 cinnabar = material('Cinnabar', (.35, .055, .028))
 gold = material('SunGold', (.65, .38, .075), metal=.72)
-water = material('JadeSpring', (.025, .22, .17), metal=.55)
+
+
+def _ensure_wind_mpc():
+    mpc = u.load_asset('/Game/Weather/MPC_Weather')
+    if mpc is None:
+        mpc = A.create_asset('MPC_Weather', '/Game/Weather', u.MaterialParameterCollection, u.MaterialParameterCollectionFactoryNew())
+    vectors = list(mpc.get_editor_property('vector_parameters'))
+    names = {str(p.get_editor_property('parameter_name')) for p in vectors}
+    if 'Wind' not in names:
+        p = u.CollectionVectorParameter()
+        p.set_editor_property('parameter_name', 'Wind')
+        p.set_editor_property('default_value', u.LinearColor(1.0, 0.0, 0.0, 0.0))
+        vectors.append(p)
+        mpc.set_editor_property('vector_parameters', vectors)
+        E.save_loaded_asset(mpc)
+    return mpc
+
+
+_RIPPLE_DECL = '''float2 W=normalize(Wind.xy+float2(1e-4,1e-4));
+float2 Pw=float2(dot(P.xy,W),dot(P.xy,float2(-W.y,W.x)));
+float spd=clamp(length(Wind.xy)*0.10,2.0,45.0);
+float tt=Time*spd;'''
+
+
+def lake_water_material():
+    """Mirror lake: a strongly sky-reflecting surface with only a hint of depth
+    blue underneath. The Fresnel base is raised and its exponent lowered so the
+    sky reads as a near-mirror even head-on (not only at grazing); opacity is
+    raised so the shore is no longer see-through. Wind-aligned ripples from
+    MPC_Weather.Wind keep the mirror alive without breaking the reflection."""
+    mpc = _ensure_wind_mpc()
+    path = ROOT + '/Materials/M_JadeSpring'
+    mat = u.load_asset(path) if E.does_asset_exist(path) else A.create_asset('M_JadeSpring', ROOT + '/Materials', u.Material, u.MaterialFactoryNew())
+    for _ in range(64):
+        if not M.get_material_expressions(mat):
+            break
+        M.delete_all_material_expressions(mat)
+    mat.set_editor_property('shading_model', u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property('two_sided', True)
+    mat.set_editor_property('tangent_space_normal', False)
+    mat.set_editor_property('refraction_method', u.RefractionMode.RM_NONE)
+    p = expr(mat, 'WorldPosition')
+    sd = expr(mat, 'SceneDepth')
+    pd = expr(mat, 'PixelDepth')
+    fr = expr(mat, 'Fresnel', exponent=1.2, base_reflect_fraction=0.30)
+    t = expr(mat, 'Time')
+    wind = expr(mat, 'CollectionParameter', collection=mpc, parameter_name='Wind')
+    bc = custom(mat, '''float d=max(SceneDepth-PixelDepth,0.0);
+float3 shallow=float3(0.12,0.46,0.68);
+float3 deep=float3(0.02,0.10,0.34);
+float k=1.0-exp(-d*0.0016);
+float3 col=lerp(shallow,deep,k);
+float3 sky=float3(0.44,0.68,1.00);
+float refl=clamp(Fresnel,0.0,1.0);
+col=lerp(col,sky,refl);
+return col;''', {'SceneDepth': sd, 'PixelDepth': pd, 'Fresnel': fr})
+    out(bc, 'BASE_COLOR')
+    opc = custom1(mat, '''float d=max(SceneDepth-PixelDepth,0.0);
+return clamp(0.70+0.30*(1.0-exp(-d*0.0016)),0.0,1.0);''', {'SceneDepth': sd, 'PixelDepth': pd})
+    out(opc, 'OPACITY')
+    nrm = custom(mat, _RIPPLE_DECL + '''float e=3.0;
+float h0=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin((Pw.x+Pw.y)*0.055+tt*0.8);
+float hx=0.85*sin((Pw.x+e)*0.16+tt)+0.6*sin((Pw.x+e)*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin(((Pw.x+e)+Pw.y)*0.055+tt*0.8);
+float hy=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin((Pw.y+e)*0.12+tt*0.5)+0.3*sin((Pw.x+(Pw.y+e))*0.055+tt*0.8);
+float gx=(hx-h0)/e;float gy=(hy-h0)/e;float s=2.5;
+return normalize(float3(-(gx*W.x+gy*(-W.y))*s,-(gx*W.y+gy*W.x)*s,1.0));''', {'P': p, 'Time': t, 'Wind': wind})
+    out(nrm, 'NORMAL')
+    wpo = custom(mat, _RIPPLE_DECL + '''float h=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin((Pw.x+Pw.y)*0.055+tt*0.8);
+return float3(0.0,0.0,h*1.2);''', {'P': p, 'Time': t, 'Wind': wind})
+    out(wpo, 'WORLD_POSITION_OFFSET')
+    out(scalar(mat, 0.04), 'ROUGHNESS')
+    out(scalar(mat, 1.0), 'SPECULAR')
+    out(scalar(mat, 0.0), 'METALLIC')
+    M.recompile_material(mat)
+    assert E.save_loaded_asset(mat)
+    return mat
+
+
+water = lake_water_material()
 mirror = material('SilverMirror', (.40, .52, .58), metal=.96)
 cloud = material('StandingCloud', (.64, .69, .68), cloud=True)
 pigment = material('SunGlass', (.88, .38, .09), mural=True)
@@ -668,8 +760,96 @@ def temple(name, x, y, z, size=1., summit=False):
 # A monumental inhabited oasis, built from retained detailed architecture.
 from yunsha_palace import build as build_palace
 build_palace(imported, place_asset, mesh, actor, material, ground, scan, expr, custom, out)
+
+
+def build_reed_meshes():
+    """Procedural lakeshore reeds authored with their base at local Z=0 so they
+    sit exactly on the ground/waterline: cattails (green blades + brown spike),
+    feathery reed grass (Phragmites plume) and a dense sedge tuft. Crossed
+    two-sided blades read from above, where the player flies."""
+    reed_green = material('Reed', (.16, .37, .20))
+    reed_dry = material('ReedDry', (.50, .43, .26))
+    cattail_head = material('CattailHead', (.44, .30, .16))
+    rng = random.Random(7701)
+    # Realistic imported cattail cluster (Tools/import_yunsha_flora.py) replaces
+    # the procedural body+head pair once its GLB has been dropped in.
+    real_cattail = None
+    f = '/Game/WorldAssets/Yunsha/Cattails'
+    if E.does_directory_exist(f):
+        objs = [u.load_asset(p) for p in E.list_assets(f)]
+        sm = [o for o in objs if isinstance(o, u.StaticMesh)]
+        if sm:
+            real_cattail = sm[0]
+    real_reeds = None
+    f = '/Game/WorldAssets/Yunsha/Reeds'
+    if E.does_directory_exist(f):
+        objs = [u.load_asset(p) for p in E.list_assets(f)]
+        sm = [o for o in objs if isinstance(o, u.StaticMesh)]
+        if sm:
+            real_reeds = sm[0]
+
+    def _quad(v, t, a, b, c, d):
+        k = len(v)
+        v.extend([a, b, c, d])
+        t.extend([(k, k + 1, k + 2), (k, k + 2, k + 3)])
+
+    def blade(v, t, bx, by, bz, h, w, lean, yaw):
+        ca, sa = math.cos(yaw), math.sin(yaw)
+        tx, ty, tz = bx + lean * ca, by + lean * sa, bz + h
+        w0, w1 = w, w * .3
+        px, py = -sa, ca
+        _quad(v, t, (bx + px * w0, by + py * w0, bz), (bx - px * w0, by - py * w0, bz), (tx - px * w1, ty - py * w1, tz), (tx + px * w1, ty + py * w1, tz))
+        _quad(v, t, (bx + ca * w0, by + sa * w0, bz), (bx - ca * w0, by - sa * w0, bz), (tx - ca * w1, ty - sa * w1, tz), (tx + ca * w1, ty + sa * w1, tz))
+
+    def cylinder(v, t, cx, cy, z0, z1, r, sides=8):
+        i0 = len(v)
+        for j in range(sides):
+            a = math.tau * j / sides
+            v.append((cx + r * math.cos(a), cy + r * math.sin(a), z0))
+        i1 = len(v)
+        for j in range(sides):
+            a = math.tau * j / sides
+            v.append((cx + r * math.cos(a), cy + r * math.sin(a), z1))
+        for j in range(sides):
+            n = (j + 1) % sides
+            t.extend([(i0 + j, i0 + n, i1 + n), (i0 + j, i1 + n, i1 + j)])
+        for j in range(1, sides - 1):
+            t.append((i0, i0 + j, i0 + j + 1))
+            t.append((i1, i1 + j + 1, i1 + j))
+
+    v = []
+    t = []
+    for _ in range(7):
+        blade(v, t, 0, 0, 0, rng.uniform(200, 270), 7, rng.uniform(20, 55), rng.uniform(0, math.tau))
+    blade(v, t, 0, 0, 0, 230, 5, 4, 0.0)
+    cattail_body = mesh('ReedCattail', v, t, reed_green, False, recompute_normals=True)
+    v = []
+    t = []
+    cylinder(v, t, 0, 0, 205, 252, 5, 8)
+    cattail_head = mesh('ReedCattailHead', v, t, cattail_head, False, recompute_normals=True)
+    v = []
+    t = []
+    for _ in range(9):
+        blade(v, t, 0, 0, 0, rng.uniform(150, 210), 6, rng.uniform(15, 45), rng.uniform(0, math.tau))
+    for _ in range(16):
+        blade(v, t, 0, 0, 185, rng.uniform(18, 40), 3, rng.uniform(8, 30), rng.uniform(0, math.tau))
+    reed_plume = mesh('ReedPhragmites', v, t, reed_dry, False, recompute_normals=True)
+    v = []
+    t = []
+    for _ in range(14):
+        blade(v, t, 0, 0, 0, rng.uniform(45, 90), 5, rng.uniform(10, 35), rng.uniform(0, math.tau))
+    sedge = mesh('ReedSedge', v, t, reed_green, False, recompute_normals=True)
+    if real_reeds:
+        reed_plume = real_reeds
+        sedge = real_reeds
+    if real_cattail:
+        return {'cattail_body': real_cattail, 'cattail_head': None, 'reed_plume': reed_plume, 'sedge': sedge}
+    return {'cattail_body': cattail_body, 'cattail_head': cattail_head, 'reed_plume': reed_plume, 'sedge': sedge}
+
+
 plant_oasis(imported, ground)
-plant_lake(imported, ground)
+reeds = build_reed_meshes()
+plant_lake(imported, ground, reeds)
 from yunsha_excavation import build as build_excavation
 
 

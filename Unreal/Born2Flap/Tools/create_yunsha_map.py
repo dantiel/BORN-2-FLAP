@@ -15,6 +15,8 @@ sys.path.insert(0,str(HERE))
 from yunsha_escarpment import noise as erosion_noise
 from project_guard import require_project
 require_project()
+from yunsha_wind_binding import repair as repair_wind_bindings
+repair_wind_bindings()
 A=u.AssetToolsHelpers.get_asset_tools(); E=u.EditorAssetLibrary; M=u.MaterialEditingLibrary
 ROOT='/Game/Yunsha'; rng=random.Random(221022)
 for folder in ('Maps','Meshes','Materials','Audio'):E.make_directory(ROOT+'/'+folder)
@@ -179,7 +181,7 @@ out(custom(sand,normal_code(),normal_inputs(sand,expr)),'NORMAL')
 sand.set_editor_property('tangent_space_normal',False)
 M.recompile_material(sand);E.save_loaded_asset(sand)
 from yunsha_oasis import ground_material, plant as plant_oasis, plant_lake
-ground_material(sand,expr,custom,out)
+ground_material(sand,expr,custom,out,'/Game/Shiomori/Textures/T_Sand_Diffuse')
 rock=material('RedSandstone',(1.12,.78,.53),'/Game/Shiomori/Cliffs/Textures/T_Cliff_rock_face_03_Diffuse')
 # Photographic mineral variation and relief at two scales break up the smooth
 # generated silhouette. World-space normals work across the carved interiors.
@@ -291,6 +293,8 @@ def mesh(name,verts,tris,mat,collision=True,recompute_normals=None):
         v=md.create_vertex();md.set_vertex_position(v,u.Vector(x,y,z));i=md.create_vertex_instance(v)
         md.set_vertex_instance_uv(i,u.Vector2D(x/400,y/400),0);ids.append(i)
     for a,b,c in tris:md.create_triangle(pg,[ids[a],ids[c],ids[b]])
+    # New meshes need a source LOD before the editor can set build settings.
+    sm.set_editor_property('allow_cpu_access',True);sm.build_from_static_mesh_descriptions([md],False,False)
     if recompute_normals is not None:
         editor=u.get_editor_subsystem(u.StaticMeshEditorSubsystem) or u.new_object(u.StaticMeshEditorSubsystem)
         bs=editor.get_lod_build_settings(sm,0)
@@ -298,7 +302,6 @@ def mesh(name,verts,tris,mat,collision=True,recompute_normals=None):
         bs.set_editor_property('recompute_tangents',True)
         bs.set_editor_property('use_mikk_t_space',True)
         editor.set_lod_build_settings(sm,0,bs)
-    sm.set_editor_property('allow_cpu_access',True);sm.build_from_static_mesh_descriptions([md],False,False)
     if collision:sm.get_editor_property('body_setup').set_editor_property('collision_trace_flag',u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
     if name.startswith('Dunes_') or name in ('BoneArchiveTerrain','DistantSandSea'):
         u.Born2FlapTerrainBuilder.smooth_yunsha_terrain(sm,u.Vector2D(100000 if name=='BoneArchiveTerrain' else 0,0),name=='DistantSandSea')
@@ -690,9 +693,13 @@ for ci,(cx,cy) in enumerate(clusters):
 # Two eroded buttresses form a real slot with no invisible boundary.
 for side in (-1,1):pillar('Narrows buttress %d'%side,4500+side*8500,74000,18000,3600,49+side)
 
+# Connected sandstone province and the southwest dune-only sea.
+from yunsha_geology import build as build_geology, make_materials as geology_materials
+build_geology(mesh, actor, ground, geology_materials(material, expr, custom, out))
+
 # Grottoes excavated in one continuous mountain, with broad uncarved ribs.
 from yunsha_escarpment import build as build_escarpment, front as cliff_front
-living, temples, forum = build_escarpment(mesh, shifted_actor(-80000), rock, pigment)
+living, temples, forum = build_escarpment(mesh, shifted_actor(-80000), u.load_asset(ROOT+'/Materials/M_AeolianOchre'), pigment)
 # Atlantean dressing: temple facades, the flight-platform forum, hero columns,
 # faint sandstone wall bands and carved doors set into the living grottoes.
 from yunsha_atlantean import build as build_atlantean
@@ -817,9 +824,11 @@ views.extend([((95000,-95000,8000),(125000,-55000,700)),
 # Ground-level wind-ripple checks, exposed sand and lee side.
 for x,y in ((0,-95000),(82000,-6000)):
     views.append(((x,y,ground(x,y)+100),(x+250,y+160,ground(x+250,y+160)+8)))
+from yunsha_geology import VIEWS as geology_views, TAG as geology_tag
+views.extend(geology_views)
 for i,(p,target) in enumerate(views):
     a=u.EditorLevelLibrary.spawn_actor_from_class(u.CameraActor,u.Vector(*p),u.MathLibrary.find_look_at_rotation(u.Vector(*p),u.Vector(*target)))
-    a.tags=['YunshaView%d'%i];a.set_actor_label('Yunsha view %d'%i)
+    a.tags=['YunshaView%d'%i]+([geology_tag] if i>=24 else []);a.set_actor_label('Yunsha view %d'%i)
 u.EditorLevelLibrary.set_level_viewport_camera_info(u.Vector(*views[0][0]),u.MathLibrary.find_look_at_rotation(u.Vector(*views[0][0]),u.Vector(*views[0][1])))
 assert u.EditorLoadingAndSavingUtils.save_map(world,ROOT+'/Maps/YUNSHA')
 # Meshes are shared with the experimental MeshPartition recipe. Do not delete

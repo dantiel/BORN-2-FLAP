@@ -1498,7 +1498,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         auto& S=BrainPreferences;
         bool Changed=true;
         if(Action==TEXT("bird.select")) {
-            const int32 NewModel=FMath::Clamp(FMath::RoundToInt(Value),0,6);
+            const int32 NewModel=FMath::Clamp(FMath::RoundToInt(Value),0,8);
             if(NewModel!=S.BirdModel) {
                 born2flap::MenuSettingsSave(S);              // persist the old model's edits
                 S.BirdModel=NewModel;
@@ -1731,7 +1731,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if (Action == TEXT("bird.select"))
     {
         if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
-            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 7));
+            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 8));
         return;
     }
     if (Action == TEXT("radio.play") || Action == TEXT("radio.volume") || Action == TEXT("radio.mute"))

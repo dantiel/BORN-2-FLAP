@@ -44,6 +44,7 @@ struct FVoice {
     double phase5=0, phase6=0, phase7=0, crack=0, stall=0;
     double flutter=0, flutterLp=0, sepLp=0, gustLp=0, forceLp=0;
     double airspeed=0, damp1=0, damp2=0, paperLp1=0, paperLp2=0;
+    double midLp1=0, midLp2=0;
     double whistlePhase=0, whistleVib=0, whistleHp=0, whistleLp=0, whistleAmp=0;
     double beatLp=0, beatPhase=0;
     uint32_t seed=0x9E3779B9u;
@@ -207,8 +208,11 @@ private:
                               +.11*std::sin(v.phase5)+.07*std::sin(v.phase6)
                               +.05*std::sin(v.phase7);
             const double lowW=.9+.5*stall;
-            const double upW=.55+.6*(1.0-stall)+.4*clampRaw(speed/40.0,0.0,1.0);
-            const double membrane=(lowBody*lowW+upBody*upW)*.58;
+            // Mid-tone body DOUBLED (200%): the 2.1x-4.7x membrane partials are
+            // the air-space resonance -- a warm, dampened mid that amplifies WITH
+            // the bass (the air volume is the resonating body: its lowest mode
+            // carries the mid tones, not a thin whip riding above them).
+            const double upW=1.1+1.2*(1.0-stall)+.8*clampRaw(speed/40.0,0.0,1.0);
             // Air whoosh — broad, steady, airspeed-gated. The constant stream:
             // a flat envelope that only breathes through the subtle noise-carried
             // pump above — never a hard on/off pulse.
@@ -220,14 +224,19 @@ private:
             const double paperN=Noise(v);
             const double paperHp=paperN-LowPass(v.paperLp1,paperN,650.0*pitch);
             const double paper=LowPass(v.paperLp2,paperHp,(3200+1600*crack+12*speed)*pitch);
-            const double paperWhoosh=paper*force*(.14+.34*crack)*pump;
+            const double paperWhoosh=paper*force*(.14+.27*crack)*pump;
             // Tonal membrane — gated by force directly. When the wing stops
             // working the air (perched/clean glide) the membrane falls silent;
             // only the steady whoosh + whistle remain.
-            const double body=membrane*force*(.8+.2*tone);
-            // Stall darkens the top end; speed reopens it.
+            const double env=force*(.8+.2*tone);
+            // Bass body: fundamental + first partial, tight and thumpy.
             const double cut=(105+speed)*(1.0-.45*stall);
-            const double smooth=LowPass(v.damp2,LowPass(v.damp1,body,cut),cut);
+            const double smooth=LowPass(v.damp2,LowPass(v.damp1,lowBody*lowW*.58*env,cut),cut);
+            // Mid body: the 2.1x-4.7x partials through a wider, dampened window
+            // (two cascaded one-poles -> smooth, no ring) -- the warm resonance
+            // that sits on the bass and carries the flap's "body".
+            const double midCut=(300.0+3.0*speed)*(1.0-.35*stall);
+            const double smoothMid=LowPass(v.midLp2,LowPass(v.midLp1,upBody*upW*.58*env,midCut),midCut);
             // FLOW-SEPARATION FLUTTER — broadband "paper-tearing" noise driven
             // by the actual force fluctuation (wing_flutter), NOT a static
             // airspeed/sweep guess. Broad band (high-pass then low-pass, one-pole,
@@ -252,7 +261,7 @@ private:
             const double wHp=wNoise-LowPass(v.whistleHp,wNoise,whistleHz*0.6);
             const double whistleBreath=LowPass(v.whistleLp,wHp,whistleHz*2.8);
             const double whistleVoice=(.35*whistleTone+.65*whistleBreath)*whistle*0.18;
-            return glideWhoosh + (smooth + paperWhoosh) * gain * 1.9 + sepNoise * 0.55 + whistleVoice;
+            return glideWhoosh + (smooth + smoothMid + paperWhoosh) * gain * 1.9 + sepNoise * 0.44 + whistleVoice;
         }
         if (kind == "servo") {
             const double motion=LowPass(v.chirp,clamp(p,"chirp",0,1),16);

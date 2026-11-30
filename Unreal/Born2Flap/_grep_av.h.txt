@@ -1,0 +1,48 @@
+47:     void SetCarrying(bool bCarry);
+50:     void BeginThrow();
+51:     bool IsThrowing() const { return bThrowing; }
+52:     // Wind-up phase (SPACE held): raise the bird to the throw's cocked position
+53:     // and hold it there; BeginThrow() then completes the throw on release.
+54:     void BeginThrowWindup();
+55:     bool IsThrowWindup() const { return bThrowWindup; }
+56:     // Gaze pitch at the throw aim (degrees, up positive). Drives the wind-up
+57:     // lean so the throw is articulated in height as well as direction.
+58:     void SetThrowAimPitch(float PitchDeg);
+62:     void SetHeadLookPitch(float PitchDeg);
+63:     // Strength of the charged throw (0..1), set live by the pawn while the
+64:     // wheel tunes the charge during the SPACE wind-up: the cock pose follows
+66:     void SetThrowCharge(float Charge01);
+72:     USceneComponent* GetCarrySocket() const { return CarrySocket; }
+77:     // world locations. Used by the throw test to capture the real pose curve.
+78:     FString DebugThrowState() const;
+79:     // Halt time of the throw clip (seconds from clip start): the first moment
+80:     // the carrying hand reaches its highest point ? the boundary between the
+81:     // slow reach-back and the normal-speed throw. The SPACE-hold wind-up
+83:     float GetThrowHaltTime() const { return ThrowHaltTime; }
+85:     DECLARE_DELEGATE(FOnThrowRelease);
+86:     FOnThrowRelease OnThrowRelease;
+96:     void PoseThrow(float Dt);
+97:     float ComputeThrowLean() const;
+99:     void UpdateCarrySocket(float Dt);
+100:     // Scrub the throw clip once and measure the carrying hand's height curve to
+101:     // find the wind-up halt (the first moment the bird is lifted high).
+102:     void ComputeThrowHalt();
+104:     // hand apex ? early enough that the pose reads "cocked back", not
+106:     // reach-back and the normal-speed throw sweep.
+107:     float GetThrowCockTime(float ClipDuration) const;
+112:     UPROPERTY() USceneComponent* CarrySocket = nullptr;
+119:     UPROPERTY() UAnimSequence* AnimThrow = nullptr;
+158:     bool bCarrying = false;
+162:     bool bCarryLeftHand = false;
+163:     bool bThrowing = false;
+164:     bool bThrowWindup = false;
+165:     float ThrowTime = 0.f;
+167:     // Measured halt of the throw clip (seconds). -1 = not yet measured.
+168:     float ThrowHaltTime = -1.f;
+169:     bool bThrowHaltComputed = false;
+170:     float ThrowAimPitch = 0.f;
+171:     float HeadLookPitch = 0.f;
+172:     float ThrowCharge = 0.f;
+173:     // Bird roll in the carry socket: sideways (90 deg, dorsal side out) while
+174:     // carried; eased to horizontal while the throw gesture plays.
+175:     float CarryRoll = 0.f;

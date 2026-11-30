@@ -80,14 +80,16 @@ def caves():
     return living, temples, forum
 
 
-def build(mesh, actor, rock, pigment):
+def build(mesh, actor, rock, pigment, dress=True):
     """Carve the three-tier grotto society; return (living, temples, forum)."""
     living, temples, forum = caves()
     mouths = living + temples + [forum]
     vertices = []
     triangles = []
-    ny, nz = 420, 110
-    y0, y1 = -70000, 16000
+    ny, nz = 560, 110
+    # The northern temple recess is centred at y=24000. The old y=16000
+    # termination left that facade outside the mountain altogether.
+    y0, y1 = -70000, 42000
     for j in range(ny + 1):
         y = y0 + (y1 - y0) * j / ny
         end = smooth(y0, y0 + 11000, y) * (1 - smooth(y1 - 12000, y1, y))
@@ -123,7 +125,8 @@ def build(mesh, actor, rock, pigment):
             a = base + j * (width + 1) + i
             b = a + width + 1
             triangles.extend([(a, b, a + 1), (a + 1, b, b + 1)])
-    actor('Bronze mountain carved from bedrock', mesh('BronzeMountain', vertices, triangles, rock), tags=['YunshaEscarpment'])
+    actor('Bronze mountain carved from bedrock', mesh('BronzeMountain', vertices, triangles, rock, recompute_normals=True), tags=['YunshaEscarpment'])
+    if not dress:return living, temples, forum
     # Living grottoes keep their wing murals (a colourful counterpoint to the
     # stone temples); temple/forum recesses are dressed by the Atlantean module.
     for i, (y, z, ry, rz, depth) in enumerate(living):

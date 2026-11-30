@@ -20,6 +20,10 @@
           %TextBlock{ text: #{name.inspect}, tone: "accent", size: "m" }
           - rows.each do |r|
             %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
+        - articulation_groups.each do |name, rows|
+          %TextBlock{ text: #{name.inspect}, tone: "accent", size: "m" }
+          - rows.each do |r|
+            %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
       %Section{ title: "#{t('hangar.servo')}", open: true, visible: #{page == 2} }
         %Dropdown{ label: "#{t('tuning.servo_preset')}", options: #{servo_names}, value: #{servo_preset}, action: "servo.preset", tooltip: "#{t('tuning.servo_preset_help')}" }
         %TextBlock{ text: #{servo_status.inspect}, tone: "#{has_preset ? 'good' : 'dim'}", size: "s" }

@@ -14,10 +14,12 @@ for name in ['wing','servo','wind','mix','wing_slow','wing_fast','servo_light','
     assert .0002<rms<.25 and peak<.8 and dc<.001,(name,rms,peak,dc)
     if name.startswith('wing'):
         low=float(power[(freq>25)&(freq<100)].sum()/total)
+        mid=float(power[(freq>100)&(freq<500)].sum()/total)
         hi=float(power[freq>800].sum()/total)
-        # Fiery melange: the deep membrane still dominates (>50% sub-100 Hz),
-        # but the firecracker crack adds audible high-frequency ferocity.
-        assert low>.5 and hi>1e-4,(name,low,hi)
+        # Resonant body: bass + dampened mid (the air-space resonance) dominate
+        # the flap; the high crack/flutter is a restrained seasoning (the "whip"
+        # trimmed to ~80% of its former harshness).
+        assert low>.40 and mid>.25 and 1e-5<hi<.06,(name,low,mid,hi)
     if name.startswith('servo'):
         band=power[(freq>1800)&(freq<8000)]
         concentration=float(band.max()/band.sum())

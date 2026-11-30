@@ -52,11 +52,13 @@ def ensure_weather_mpc():
     existing={str(p.get_editor_property('parameter_name')):p for p in mpc.get_editor_property('scalar_parameters')}
     for name,default in [('Wetness',0.),('SnowCoverage',0.),('RainAmount',0.),('MistAmount',0.),('SunAmount',1.)]:
         p=existing.get(name,u.CollectionScalarParameter());p.set_editor_property('parameter_name',name);p.set_editor_property('default_value',default);params.append(p)
+    params.extend(p for name,p in existing.items() if name not in {str(v.get_editor_property('parameter_name')) for v in params})
     mpc.set_editor_property('scalar_parameters',params)
     vparams=[]
     existing_v={str(p.get_editor_property('parameter_name')):p for p in mpc.get_editor_property('vector_parameters')}
-    for name,default in [('SunDirection',(0.,0.,0.6,1.))]:
+    for name,default in [('SunDirection',(0.,0.,0.6,1.)),('Wind',(1.,0.,0.,0.))]:
         p=existing_v.get(name,u.CollectionVectorParameter());p.set_editor_property('parameter_name',name);p.set_editor_property('default_value',u.LinearColor(*default));vparams.append(p)
+    vparams.extend(p for name,p in existing_v.items() if name not in {'SunDirection','Wind'})
     mpc.set_editor_property('vector_parameters',vparams)
     if not ela.save_loaded_asset(mpc):
         u.log_warning('MPC_Weather save failed — locked by another editor instance')

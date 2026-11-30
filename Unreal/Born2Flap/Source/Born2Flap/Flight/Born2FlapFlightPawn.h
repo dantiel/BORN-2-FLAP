@@ -35,7 +35,9 @@ enum class ETuningField : uint8
     FlapCentre, VerticalMountAngle, ReturnFerocity, YawScale, StrokeSkew, ReturnSkew,
     ShapeMix, ThrottleThrustShapeMix, ThrottleThrustExpo, AileronSkewMix,
     ThrottleSkewRateMix, AileronSkewRateMix, ElevatorFerocityMix,
-    LeftWingCamberBias, RightWingCamberBias, Count
+    LeftWingCamberBias, RightWingCamberBias,
+    ShoulderLeverArm, HandWingLeverArm, WristSpringSoftness,
+    GearboxFlapAmplitude, GearboxFlapDihedral, GearboxElevonAngle, Count
 };
 // RC channels drive the native actuators. All forces and moments are aerodynamic.
 UCLASS()
@@ -89,7 +91,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     int32 DefaultBirdModel() const;
     // The articulated kestrel (7) flies the common kestrel (2) aerodynamics: the
     // wrist spring is a passive visual/kinematic joint on top of the same model.
-    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7) ? 2 : BirdModel; }
+    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8) ? 2 : BirdModel; }
     bool IsPterosaur() const { return BirdModel==5; }
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetWingPaint(UTexture2D* Texture);
@@ -212,6 +214,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         case 2:  return 58.3f;   // common kestrel: nose +15.7 -> tail -42.6 (0.55 scale)
         case 4:  return 58.3f;   // kestrel light: same silhouette as the common kestrel
         case 7:  return 58.3f;   // articulated common kestrel: same silhouette as the common kestrel
+        case 8:  return 58.3f;   // gearbox kestrel: same silhouette as the common kestrel
         case 1:  return 144.f;   // prototype: beak +59 -> tail plate -85
         case 5:  return 150.f;  // pterosaur: extended crest and counterweighted bill
         case 3:  return 90.f;    // neon turtle: nose +43 -> hind-fin tip -46
@@ -285,6 +288,16 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelTailPivot;
     UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelLeftWrist;
     UPROPERTY() TObjectPtr<USceneComponent> ArticulatedKestrelRightWrist;
+    // Gearbox kestrel (model 8): a kestrel silhouette whose one-piece wing is
+    // driven by a simple gearbox — fixed flap amplitude + fixed stroke centre
+    // (dihedral), set only in the flight desk — and whose tail is split into two
+    // long elevons on micro servos (±45° dihedral / anhedral).
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelTailPivot;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelLeftElevon;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelRightElevon;
     // Chained whip segments of the manta tail (root -> tip), driven per-frame.
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
     // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
@@ -550,6 +563,8 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     double MeasuredWingbeatHz = 0.0; // actual flap frequency measured from the servo
     double FlapHz = 0.0;             // commanded flap cadence from the mixer (servo-capped)
     double WingForceLp = 0.0;        // low-passed total |strip force| for force-driven audio
+    FVector PrevAudioWind = FVector::ZeroVector; // wind vector last audio tick (slew detection)
+    float AudioWindSlew = 0.f;       // smoothed |dWind/dt| — gust/veer onset for the aero wind voice
     born2flap::DesktopInput Desktop;
     float ControlExpo=.65f;
     float WingbeatVolume=1.0f;   // wingbeat-only voice volume (0..4)
@@ -604,11 +619,31 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // axis is parallel to the centreline (roll about the forward X axis); the
     // reserved yaw is the hook for future birds with a deviating axis.
     static constexpr float ArticulatedWristAxisYawDeg = 0.0f;      // 0 = parallel to centreline
-    static constexpr float ArticulatedWristMaxArticulationDeg = 35.0f; // wedge-clamped max downward fold
     static constexpr float ArticulatedFlapAmplitudeDeg = 40.0f;    // reference stroke for the spring linkage
-    static constexpr double ArticulatedWristSpringK = 0.15;        // torsional spring stiffness [N·m/rad]
+    // Wrist-hinge mechanism knobs (flight-desk tunable, articulated kestrel
+    // model 7 only). Shoulder lever arm = pushrod throw at the shoulder; 0 = the
+    // fold engages exactly at the horizontal, + longer = engages ABOVE horizontal
+    // and folds deeper, - shorter = engages below horizontal. Hand-wing lever arm
+    // = wrist crank radius (shorter amplifies the fold, inverse); spring softness
+    // = how easily the aero load pushes the hand wing back toward straight (also
+    // scales the push/pull bias).
+    float ArticulatedShoulderLeverArmMm = 0.0f;    // shoulder lever [mm], -20..+20; 0 = engage at horizontal
+    float ArticulatedHandWingLeverArmMm = 17.5f;   // hand-wing lever [mm], 5..50; shorter = deeper fold
+    float ArticulatedWristSpringSoftness = 50.0f;  // spring softness [%], 50 → 0.15 N·m/rad
     float LeftWristArticulationDeg = 0.f;    // live per-wing articulation (0 = straight, + = drooped)
     float RightWristArticulationDeg = 0.f;
+    float PrevArticulatedFlapL = 0.f;        // last flap for the spring push/pull bias
+    float PrevArticulatedFlapR = 0.f;
+    // Gearbox kestrel (model 8) mechanism knobs (flight-desk tunable). The
+    // gearbox drives both wings at a FIXED amplitude and FIXED stroke centre
+    // (dihedral) — neither changes in flight, only in the flight desk. The split
+    // elevon tail V-angle is also a flight-desk setting (+45° dihedral tail,
+    // roll opposes yaw; -45° anhedral tail, proverse roll-yaw coupling).
+    float GearboxFlapAmplitudeDeg = 35.0f;   // gearbox stroke amplitude [deg], 5..70
+    float GearboxFlapDihedralDeg = 0.0f;     // gearbox stroke centre (dihedral) [deg], -20..+20
+    float GearboxElevonAngleDeg = 0.0f;      // split-elevon V-angle [deg], -45..+45 (+dihedral/-anhedral)
+    double GearboxFlapPhase = 0.0;           // local gearbox oscillator phase [rad]
+    void UpdateGearboxKestrel(float Dt);     // fixed-amplitude/dihedral flap + elevon drive (model 8)
     // Last flight-channel values, held while walking (MMB/ALT) so the bird
     // keeps its last throttle + stick attitude instead of snapping to neutral.
     // Not applied while an RC transmitter owns the sticks (live channels win).

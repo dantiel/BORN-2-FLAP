@@ -55,6 +55,12 @@ float MenuSettingsTuningClamp(ETuningField Field, float Value)
     case ETuningField::ElevatorFerocityMix: return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::LeftWingCamberBias:
     case ETuningField::RightWingCamberBias: return FMath::Clamp(Value, -1.f, 1.f);
+    case ETuningField::ShoulderLeverArm:    return FMath::Clamp(Value, -20.f, 20.f);
+    case ETuningField::HandWingLeverArm:    return FMath::Clamp(Value, 5.f, 50.f);
+    case ETuningField::WristSpringSoftness: return FMath::Clamp(Value, 0.f, 100.f);
+    case ETuningField::GearboxFlapAmplitude: return FMath::Clamp(Value, 5.f, 70.f);
+    case ETuningField::GearboxFlapDihedral:  return FMath::Clamp(Value, -20.f, 20.f);
+    case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
     default: return 0.f;
     }
 }
@@ -92,6 +98,12 @@ float MenuSettingsGetTuning(const FMenuSettings& S, ETuningField Field)
     case ETuningField::ElevatorFerocityMix: return float(S.Tuning.elevator_ferocity_mix_percent);
     case ETuningField::LeftWingCamberBias: return S.LeftWingCamberBiasPercent;
     case ETuningField::RightWingCamberBias: return S.RightWingCamberBiasPercent;
+    case ETuningField::ShoulderLeverArm:    return S.ShoulderLeverArmMm;
+    case ETuningField::HandWingLeverArm:    return S.HandWingLeverArmMm;
+    case ETuningField::WristSpringSoftness: return S.WristSpringSoftness;
+    case ETuningField::GearboxFlapAmplitude: return S.GearboxFlapAmplitudeDeg;
+    case ETuningField::GearboxFlapDihedral:  return S.GearboxFlapDihedralDeg;
+    case ETuningField::GearboxElevonAngle:   return S.GearboxElevonAngleDeg;
     default: return 0.f;
     }
 }
@@ -131,13 +143,19 @@ void MenuSettingsSetTuning(FMenuSettings& S, ETuningField Field, float Value)
     case ETuningField::ElevatorFerocityMix: S.Tuning.elevator_ferocity_mix_percent = Value; break;
     case ETuningField::LeftWingCamberBias: S.LeftWingCamberBiasPercent = Value; break;
     case ETuningField::RightWingCamberBias: S.RightWingCamberBiasPercent = Value; break;
+    case ETuningField::ShoulderLeverArm:    S.ShoulderLeverArmMm = Value; break;
+    case ETuningField::HandWingLeverArm:    S.HandWingLeverArmMm = Value; break;
+    case ETuningField::WristSpringSoftness: S.WristSpringSoftness = Value; break;
+    case ETuningField::GearboxFlapAmplitude: S.GearboxFlapAmplitudeDeg = Value; break;
+    case ETuningField::GearboxFlapDihedral:  S.GearboxFlapDihedralDeg = Value; break;
+    case ETuningField::GearboxElevonAngle:   S.GearboxElevonAngleDeg = Value; break;
     default: return;
     }
 }
 
 FString MenuSettingsModelTuningSection(int32 Model)
 {
-    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 7));
+    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 8));
 }
 
 namespace
@@ -160,6 +178,12 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model)
 {
     const B2F_TuningConfig ControlBackup = S.Tuning;
     S.LeftWingCamberBiasPercent = S.RightWingCamberBiasPercent = 0.25f;
+    S.ShoulderLeverArmMm = 0.0f;
+    S.HandWingLeverArmMm = 17.5f;
+    S.WristSpringSoftness = 50.0f;
+    S.GearboxFlapAmplitudeDeg = 35.0f;
+    S.GearboxFlapDihedralDeg = 0.0f;
+    S.GearboxElevonAngleDeg = 0.0f;
     S.Tuning = born2flap::tuning::DefaultTuningForModel(Model);
     S.BodyMassKg = born2flap::tuning::DefaultBodyMassForModel(Model);
     S.CgOffsetMm = born2flap::tuning::DefaultCgOffsetForModel(Model);
@@ -169,12 +193,18 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model)
 
 void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
 {
-    if (Model < 0 || Model > 7)
+    if (Model < 0 || Model > 8)
         return;
     // Control authority is global (CONTROL SETTINGS) — preserved across the
     // per-model load so a silhouette can never shadow the shared rates.
     const B2F_TuningConfig ControlBackup = S.Tuning;
     S.LeftWingCamberBiasPercent = S.RightWingCamberBiasPercent = 0.25f;
+    S.ShoulderLeverArmMm = 0.0f;
+    S.HandWingLeverArmMm = 17.5f;
+    S.WristSpringSoftness = 50.0f;
+    S.GearboxFlapAmplitudeDeg = 35.0f;
+    S.GearboxFlapDihedralDeg = 0.0f;
+    S.GearboxElevonAngleDeg = 0.0f;
     const FString Path = PreferencesPath();
     FConfigFile Config;
     Config.Read(Path);
@@ -282,7 +312,7 @@ void MenuSettingsLoad(FMenuSettings& Out)
     // Bird model: only persist an explicit choice. -1 means "level default".
     int32 Model = -1;
     Config.GetInt(TEXT("Flight"), TEXT("BirdModel"), Model);
-    Out.BirdModel = (Model >= 0 && Model <= 7) ? Model : -1;
+    Out.BirdModel = (Model >= 0 && Model <= 8) ? Model : -1;
 
     // Per-model profile: a saved override wins; otherwise this model starts from
     // its factory defaults (not another model's edits).
@@ -314,6 +344,12 @@ void MenuSettingsLoad(FMenuSettings& Out)
         {
             Out.Tuning = born2flap::tuning::DefaultTuningForModel(Out.BirdModel);
             Out.LeftWingCamberBiasPercent = Out.RightWingCamberBiasPercent = 0.25f;
+            Out.ShoulderLeverArmMm = 0.0f;
+            Out.HandWingLeverArmMm = 17.5f;
+            Out.WristSpringSoftness = 50.0f;
+            Out.GearboxFlapAmplitudeDeg = 35.0f;
+            Out.GearboxFlapDihedralDeg = 0.0f;
+            Out.GearboxElevonAngleDeg = 0.0f;
             Out.BodyMassKg = born2flap::tuning::DefaultBodyMassForModel(Out.BirdModel);
             Out.CgOffsetMm = born2flap::tuning::DefaultCgOffsetForModel(Out.BirdModel);
             born2flap::tuning::ApplyFlightProfile(Out.Tuning, Out.CgOffsetMm, Out.FlightProfile);

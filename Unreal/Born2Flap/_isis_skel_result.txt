@@ -1,0 +1,4 @@
+MESH_BOUNDS_EXTENT_Z_CM 196.00
+MESH_BOUNDS_ORIGIN 0.020 -5.735 98.000
+REF_ERR 'Skeleton' object has no attribute 'get_reference_skeleton'
+THROW_LEN 2.333

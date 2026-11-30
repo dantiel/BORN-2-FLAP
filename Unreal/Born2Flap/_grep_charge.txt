@@ -1,0 +1,19 @@
+1201:         Avatar->IsCatching() || bThrowCharging)
+1220:     bThrowCharging = false;
+1221:     ThrowCharge = 0.f;
+1222:     PendingThrowCharge = 0.f;
+1349: void ABorn2FlapFlightPawn::StartThrowCharge()
+1351:     bThrowCharging = true;
+1352:     ThrowCharge = 0.f;
+1379: void ABorn2FlapFlightPawn::FinishThrowCharge()
+1381:     if (!bThrowCharging)
+1383:     bThrowCharging = false;
+1384:     PendingThrowCharge = ThrowCharge;
+1385:     ThrowCharge = 0.f;
+1481:     const float Charge = FMath::Clamp(PendingThrowCharge, 0.f, 1.f);
+2676:             StartThrowCharge();
+2679:         FinishThrowCharge();
+2684:     if (bThrowCharging)
+2706:         ThrowCharge = FMath::Clamp(ThrowCharge + Wheel * 0.15f, 0.f, 1.f);
+2711:             Avatar->SetThrowCharge(ThrowCharge);
+2715:         DrawThrowPreview(ThrowCharge, GetThrowOrigin(), PreviewYaw, PreviewPitch);

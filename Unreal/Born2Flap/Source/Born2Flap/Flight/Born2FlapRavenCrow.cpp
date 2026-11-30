@@ -252,10 +252,11 @@ void BuildTurtleHindFins(AActor* Owner, USceneComponent* Parent)
 // and scale factors below are the authored silhouette multiplied by this one
 // factor (the wing membrane is scaled separately, inside Born2FlapWingMesh).
 constexpr float KestrelScale = 0.55f;             // matches Born2FlapWingMesh::KestrelMeshScale
-// Articulated-wing wrist hinge: the joint sits at 55% of the authored 100-unit
+// Articulated-wing wrist hinge: the joint sits at 40% of the authored 100-unit
 // membrane span (matches Born2FlapWingMesh::KestrelWristSpan), so the inner arm
-// wing spans 0..30.25 cm and the outer hand wing the remaining 30.25..55 cm.
-constexpr float KestrelWristSpanMesh = 55.0f;     // authored membrane span units (0..100)
+// wing spans 0..22 cm and the outer hand wing the remaining 22..55 cm — the
+// hand wing is the larger section, as in most birds.
+constexpr float KestrelWristSpanMesh = 40.0f;     // authored membrane span units (0..100)
 constexpr float KestrelNoseX = 28.5f * KestrelScale;                // nose position (+forward); shifted aft 4 cm
 constexpr float KestrelFuselageLengthCm = 82.f * KestrelScale;      // nose -> aft end of the body (elongated, slim)
 constexpr float KestrelFuselageWidthCm = 15.f * KestrelScale;       // full side-to-side width (de-bulked)
@@ -332,6 +333,59 @@ void BuildKestrelTail(AActor* Owner, USceneComponent* Parent, int32 Design = 2)
     Mesh->CreateMeshSection_LinearColor(0, V, T, N, UV, C, {}, false);
     if (auto* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelTail")))
         Mesh->SetMaterial(0, Mat);
+}
+
+// Split elevon tail (gearbox kestrel, design 8): the kestrel fan is cut along its
+// fore-aft centreline into two long elevons, each hinged at the centreline and
+// driven by a micro servo. Rotating about the fore-aft (X) axis gives the V/A-tail
+// angle: +angle = dihedral (V-tail, tips up, roll opposes yaw), -angle = anhedral
+// (A-tail, tips down, proverse roll-yaw coupling). The fan is a clean symmetric
+// delta; each elevon is one half (outboard = +Y in its local space).
+static void BuildGearboxKestrelTail(AActor* Owner, USceneComponent* TailPivot, int32 Design,
+                                     TObjectPtr<USceneComponent>* OutLeftElevon,
+                                     TObjectPtr<USceneComponent>* OutRightElevon)
+{
+    const float RootHalf = 3.5f;    // root half-span (cm)
+    const float TipX     = -21.7f;  // tail tip, aft of the root pivot (cm)
+    const float TipHalf  = 14.0f;   // tip half-span (cm)
+
+    for (int32 Side : {-1, 1})
+    {
+        auto* Pivot = NewObject<USceneComponent>(Owner, *FString::Printf(TEXT("GearboxElevonPivot%d_%d"), Side, Design));
+        Owner->AddInstanceComponent(Pivot);
+        Pivot->SetupAttachment(TailPivot);
+        Pivot->SetRelativeLocation(FVector::ZeroVector);
+        Pivot->RegisterComponent();
+
+        const float Sy = (float)Side;
+        TArray<FVector> V;
+        V.Add(FVector(0.f, 0.f, 0.f));            // root centreline (hinge)
+        V.Add(FVector(0.f, Sy * RootHalf, 0.f));  // root outboard
+        V.Add(FVector(TipX, Sy * TipHalf, 0.f));  // tip outboard
+        V.Add(FVector(TipX, 0.f, 0.f));           // tip centreline
+        TArray<int32> T = { 0, 1, 2, 0, 2, 3 };
+        TArray<FVector> N; N.Init(FVector(0.f, 0.f, 1.f), 4);
+        TArray<FVector2D> UV;
+        UV.Add(FVector2D(0.f, 0.5f));
+        UV.Add(FVector2D(0.f, Sy < 0.f ? 0.f : 1.f));
+        UV.Add(FVector2D(1.f, Sy < 0.f ? 0.f : 1.f));
+        UV.Add(FVector2D(1.f, 0.5f));
+        TArray<FLinearColor> C; C.Init(FLinearColor::White, 4);
+
+        auto* Mesh = NewObject<UProceduralMeshComponent>(Owner, *FString::Printf(TEXT("GearboxElevon%d_%d"), Side, Design));
+        Owner->AddInstanceComponent(Mesh);
+        Mesh->SetupAttachment(Pivot);
+        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Mesh->SetCastShadow(true);
+        Mesh->bNeverDistanceCull = true;
+        Mesh->RegisterComponent();
+        Mesh->CreateMeshSection_LinearColor(0, V, T, N, UV, C, {}, false);
+        if (auto* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelTail")))
+            Mesh->SetMaterial(0, Mat);
+
+        if (Side < 0) { if (OutLeftElevon) *OutLeftElevon = Pivot; }
+        else          { if (OutRightElevon) *OutRightElevon = Pivot; }
+    }
 }
 
 // Shared by the common kestrel (Design 2) and the articulated common kestrel
@@ -479,13 +533,17 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
                                         UProceduralMeshComponent** OutMantaTailMesh,
                                         FMantaTailMeshData* OutMantaTailData,
                                         TObjectPtr<USceneComponent>* OutLeftWrist,
-                                        TObjectPtr<USceneComponent>* OutRightWrist)
+                                        TObjectPtr<USceneComponent>* OutRightWrist,
+                                        TObjectPtr<USceneComponent>* OutLeftElevon,
+                                        TObjectPtr<USceneComponent>* OutRightElevon)
 {
     if (!Owner || !Parent)
         return nullptr;
     OutLeftShoulder = OutRightShoulder = OutTailPivot = nullptr;
     if (OutLeftWrist) *OutLeftWrist = nullptr;
     if (OutRightWrist) *OutRightWrist = nullptr;
+    if (OutLeftElevon) *OutLeftElevon = nullptr;
+    if (OutRightElevon) *OutRightElevon = nullptr;
     auto Node = [&](FName Name,USceneComponent* P,FVector Position)
     {
         auto* C = NewObject<USceneComponent>(Owner,*FString::Printf(TEXT("%s_%d"),*Name.ToString(),Design));
@@ -549,7 +607,43 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
         }
         return RavenRoot;
     }
-    if (Design == 2)
+    if (Design == 8)
+    {
+        // Gearbox kestrel: the authored kestrel fuselage + a one-piece kestrel
+        // wing (reusing Design 2's membrane so plumage, twist and ApplyShape stay
+        // identical), but the tail is a split elevon pair instead of the fixed fan.
+        // The wings are gearbox-driven at a FIXED amplitude + dihedral (flight-desk
+        // only), so there is no wrist hinge / spring state here.
+        auto* Fuselage = NewObject<UStaticMeshComponent>(Owner, *FString::Printf(TEXT("GearboxKestrelFuselage_%d"), Design));
+        Owner->AddInstanceComponent(Fuselage);
+        Fuselage->SetupAttachment(RavenRoot);
+        Fuselage->SetRelativeLocation(FVector(KestrelNoseX, 0.f, 0.f));
+        Fuselage->SetRelativeRotation(FRotator(0, 180, 0));
+        Fuselage->SetRelativeScale3D(FVector(KestrelFuselageXScale, KestrelFuselageYScale, KestrelFuselageHeightScale));
+        Fuselage->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Fuselage->SetCastShadow(true);
+        Fuselage->bNeverDistanceCull = true;
+        if (auto* FusMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Birds/SM_KestrelFuselage")))
+            Fuselage->SetStaticMesh(FusMesh);
+        if (auto* FusMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_KestrelFuselage")))
+            Fuselage->SetMaterial(0, FusMat);
+        Fuselage->RegisterComponent();
+
+        BuildGearboxKestrelTail(Owner, TailPivot, Design, OutLeftElevon, OutRightElevon);
+
+        for (int Side : {-1, 1})
+        {
+            auto* Shoulder = Node(*FString::Printf(TEXT("GearboxShoulder%d"), Side), RavenRoot, FVector(3, Side * 1., 2));
+            if (Side < 0) OutLeftShoulder = Shoulder; else OutRightShoulder = Shoulder;
+            auto* Wing = NewObject<UBorn2FlapWingMesh>(Owner, *FString::Printf(TEXT("GearboxWing%d_%d"), Side, Design));
+            Owner->AddInstanceComponent(Wing);
+            Wing->SetupAttachment(Shoulder);
+            Wing->RegisterComponent();
+            Wing->InitializeWing(Side, 2);   // reuse the kestrel one-piece membrane
+        }
+        return RavenRoot;
+    }
+    if (Design == 6)
     {
         // Common kestrel: the authored fuselage mesh + textured tail membrane.
         // The mesh is yawed 180 (nose forward) and scaled by the layout constants
@@ -727,12 +821,14 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
     TurtleRoot = Born2FlapRaven::Build(this, VisualRoot, TurtleLeftShoulder, TurtleRightShoulder, TurtleTailPivot, 3);
     MantaRoot = Born2FlapRaven::Build(this, VisualRoot, MantaLeftShoulder, MantaRightShoulder, MantaTailPivot, 6, &MantaTailSegments, &MantaTailMesh, &MantaTailMeshData);
     ArticulatedKestrelRoot = Born2FlapRaven::Build(this, VisualRoot, ArticulatedKestrelLeftShoulder, ArticulatedKestrelRightShoulder, ArticulatedKestrelTailPivot, 7,
-                                                   nullptr, nullptr, nullptr, &ArticulatedKestrelLeftWrist, &ArticulatedKestrelRightWrist);
+                                                    nullptr, nullptr, nullptr, &ArticulatedKestrelLeftWrist, &ArticulatedKestrelRightWrist);
+    GearboxKestrelRoot = Born2FlapRaven::Build(this, VisualRoot, GearboxKestrelLeftShoulder, GearboxKestrelRightShoulder, GearboxKestrelTailPivot, 8,
+                                                nullptr, nullptr, nullptr, nullptr, nullptr, &GearboxKestrelLeftElevon, &GearboxKestrelRightElevon);
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
-    BirdModel = FMath::Clamp(Index, 0, 7);
+    BirdModel = FMath::Clamp(Index, 0, 8);
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
@@ -750,7 +846,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
     ApplyRoot(TurtleRoot, BirdModel == 3);
     ApplyRoot(MantaRoot, BirdModel == 6);
     ApplyRoot(ArticulatedKestrelRoot, BirdModel == 7);
-    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s"),
+    ApplyRoot(GearboxKestrelRoot, BirdModel == 8);
+    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s"),
         BirdModel,
         PrototypeRoot ? TEXT("ok") : TEXT("NULL"),
         RavenRoot ? TEXT("ok") : TEXT("NULL"),
@@ -758,7 +855,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
         PterosaurRoot ? TEXT("ok") : TEXT("NULL"),
         TurtleRoot ? TEXT("ok") : TEXT("NULL"),
         MantaRoot ? TEXT("ok") : TEXT("NULL"),
-        ArticulatedKestrelRoot ? TEXT("ok") : TEXT("NULL"));
+        ArticulatedKestrelRoot ? TEXT("ok") : TEXT("NULL"),
+        GearboxKestrelRoot ? TEXT("ok") : TEXT("NULL"));
     // Reset the wrist-spring state so a freshly selected articulated kestrel
     // starts with its hand wings straight (no residual droop from another bird).
     LeftWristArticulationDeg = RightWristArticulationDeg = 0.f;

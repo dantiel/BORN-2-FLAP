@@ -190,3 +190,56 @@ MathCore/tools/export-models/
 /Unreal/Born2Flap/Content/Actor/
 /Unreal/Born2Flap/SourceAssets/
 /Unreal/Born2Flap/Build/
+
+# --- Scratch/junk from concurrent sessions (agent shell artifacts, one-off diagnostics) ---
+# Accidental shell-redirect artifacts (mis-quoted PowerShell/cmd)
+/&
+/;
+/echo
+/EXIT=$LASTEXITCODE;
+/$null
+/[0-9][0-9][0-9][0-9]
+/[0-9][0-9][0-9][0-9][0-9]*
+MathCore/&
+MathCore/;
+MathCore/echo
+MathCore/EXIT=$LASTEXITCODE;
+MathCore/$null
+MathCore/Section.hs
+MathCore/probe
+
+# MathCore build/scratch debris
+MathCore/.build-tmp/
+MathCore/test/*.exe
+
+# One-off diagnostic scripts (underscore-prefixed scratch, matching _analyze* convention)
+/Tools/_*.py
+/Tools/_*.txt
+/Tools/_*.cmd
+/Unreal/Born2Flap/Tools/_*.py
+/Unreal/Born2Flap/Tools/_*.txt
+/Unreal/Born2Flap/Tools/_*.cmd
+
+# Grep/forensic text dumps next to source
+/Unreal/Born2Flap/Source/**/*_g.txt
+/Unreal/Born2Flap/Source/**/_grep_*.txt
+
+# Archived builds (stale)
+/Unreal/Born2Flap/ArchivedBuilds/
+.aether-favourites.json
+Tools/_focus_win.ps1
+/Unreal/Born2Flap/Tools/_bake_water_blue.ps1
+/Unreal/Born2Flap/Tools/build_out.txt
+/Unreal/home/
+/repro_*.png
+/tmp/
+/scratch_water_fp.ps1
+/_*.py
+/_*.json
+/_*.txt
+/_*.cmd
+/_*.png
+/_*.ps1
+/_*.cpp
+/_*.out
+/home/

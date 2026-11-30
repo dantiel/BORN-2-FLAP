@@ -20,7 +20,7 @@ from yunsha_oasis import ground_material
 sand=material('WindRippleSand',(1.0,.77,.48))
 out(custom(sand,normal_code(),normal_inputs(sand,expr)),'NORMAL')
 sand.set_editor_property('tangent_space_normal',False)
-ground_material(sand,expr,custom,out)
+ground_material(sand,expr,custom,out,'/Game/Shiomori/Textures/T_Sand_Diffuse')
 M.recompile_material(sand)
 assert E.save_loaded_asset(sand)
 # Rebuild the excavation material graph without running its geometry builder.

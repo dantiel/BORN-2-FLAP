@@ -1,0 +1,13 @@
+1143:             ComputePilotOrbit(Pos, Rot);
+1401:     // mirrors ComputePilotOrbit), so re-deriving the offsets from the captured
+1416:     ComputePilotOrbit(CamPos, CamRot);   // CamYaw now == Look.Yaw
+1658:             ComputePilotOrbit(CamPos, CamRot);
+1669:     // the view releases the follow (ApplyPilotOrbit) and the avatar falls
+2231:         if (PC->WasInputKeyJustPressed(Get(TEXT("ResetView")))) ResetCameraView();
+2232:         if (PC->WasInputKeyJustPressed(Get(TEXT("FollowToggle")))) ToggleAutoFollow();
+2306:             else if (bGroundView || bThirdPersonActor) ApplyPilotOrbit(CamDelta, 0.f);
+2486:                     ApplyPilotOrbit(-Inv * MouseX * LookSens, -Inv * MouseY * LookSens);
+2492:                     ApplyPilotOrbit(-MouseX * LookSens, -MouseY * LookSens);
+2522:                             SyncCameraState();
+2558:                         SyncCameraState();
+2726:     // and re-enters this path. CalcCamera keeps running independently, so look/

@@ -1,0 +1,162 @@
+514:     bThrowAnimTest = FParse::Param(FCommandLine::Get(), TEXT("B2FThrowAnimTest"));
+541:     // Dev/test override so the throw-animation test can sweep the roster
+544:     if (bThrowAnimTest)
+754:     bThrown = false;
+852:     // Droplet burst: billboarded M_SurfDroplet sprites thrown ballistically ?
+857:     // countdown in UpdateWaterRipples deactivates it once the burst is thrown.
+960:     if (bBirdHeld)
+1110:     // throw animation, releasing at the natural moment (30% of the throw).
+1111:     // OnThrowRelease is bound to LaunchFlight, which detaches and launches.
+1112:     // If the hold can't be set up (no socket, already held, not grounded) we
+1114:     if (Avatar && bCameraGrounded && !Avatar->IsThrowing() && !Avatar->IsThrowWindup() && HoldBird())
+1116:         AutoFramePilot();   // cut to the pilot so the throw is visible
+1117:         Avatar->BeginThrow();
+1123: void ABorn2FlapFlightPawn::GetThrowAim(float& OutYaw, float& OutPitch) const
+1125:     // The throw follows the pilot's gaze (the camera direction):
+1160: FVector ABorn2FlapFlightPawn::GetThrowOrigin() const
+1162:     // Launch from clearly ABOVE the pilot's head (overhead throw), not waist or
+1175:     // Optional shortcut: pick the grounded bird up into the pilot's hand (carry
+1176:     // while walking/standing) or set it back down. Carrying keeps locomotion live;
+1180:     if (!bBirdHeld)
+1185:             CarryBaseYaw = Avatar->GetFacingYaw();
+1187:             Avatar->SetCarrying(true);
+1190:     else if (!Avatar->IsThrowing())
+1194:         Avatar->SetCarrying(false);
+1200:     if (!bFlying || !Avatar || bBirdHeld || bBirdCarried || Avatar->IsThrowing() ||
+1201:         Avatar->IsCatching() || bThrowCharging)
+1220:     bThrowCharging = false;
+1221:     ThrowCharge = 0.f;
+1222:     PendingThrowCharge = 0.f;
+1227:     Avatar->SetCarrying(false);
+1230:     bThrown = false;   // a catch is no landing ? the observer stays put
+1349: void ABorn2FlapFlightPawn::StartThrowCharge()
+1351:     bThrowCharging = true;
+1352:     ThrowCharge = 0.f;
+1365:     if (!bBirdHeld && bCameraGrounded)
+1367:     if (bBirdHeld)
+1371:         Avatar->SetCarrying(false);
+1372:         // Raise the hands to the throw's cocked position and hold the bird there
+1373:         // while SPACE is held; the release completes the throw on SPACE up.
+1374:         Avatar->BeginThrowWindup();
+1375:         AlignThrowAimToLook(StartLook);
+1379: void ABorn2FlapFlightPawn::FinishThrowCharge()
+1381:     if (!bThrowCharging)
+1383:     bThrowCharging = false;
+1384:     PendingThrowCharge = ThrowCharge;
+1385:     ThrowCharge = 0.f;
+1386:     if (Avatar && bBirdHeld)
+1388:         // Play the throw animation; OnThrowRelease ? LaunchFlight reads the charge.
+1389:         Avatar->SetCarrying(false);
+1390:         Avatar->BeginThrow();
+1393:     // No avatar (or not held): direct launch with the charged strength.
+1397: void ABorn2FlapFlightPawn::AlignThrowAimToLook(const FRotator& Look)
+1400:     // the camera and the throw aim share the same orbit offsets (GetThrowAim
+1414:     ActorOrbitYaw = float(Look.Yaw - ThrowBaseYaw);
+1418:     // the (hand-held) bird's part so the camera pitch lands on the captured
+1425: // One source of truth for the charged throw's initial velocity: the preview arc
+1427: // diverge from where the bird is initially thrown.
+1428: static FVector ThrowLaunchVelocity(float Charge, float Yaw, float Pitch)
+1432:     // The old separate upward bias (220 + charge*150) made every throw arc up,
+1433:     // so aiming down could never actually throw down.
+1439: void ABorn2FlapFlightPawn::DrawThrowPreview(float Charge, const FVector& Origin, float Yaw, float Pitch)
+1446:     FVector Vel = ThrowLaunchVelocity(Charge, Yaw, Pitch);
+1465:     // A held bird is mid-throw at hand height ? never "grounded" ? so it must
+1466:     // bypass the grounded/altitude gate. Otherwise the throw release is blocked
+1469:     const bool bWasHeld = bBirdHeld;
+1470:     // A held bird rides the pilot's hand: its reported velocity/altitude are
+1473:     if (!bHealthy || (!bWasHeld && ((!bCameraGrounded && GetAltitude() > .4f) || GetSpeed() > 1.f)))
+1477:     // If the pilot walked away from the bird (ground walk mode) the throw
+1480:     const bool bFromPilot = bPilotWalked || bWasHeld;
+1481:     const float Charge = FMath::Clamp(PendingThrowCharge, 0.f, 1.f);
+1487:         // Throw along the pilot's gaze (yaw + pitch), launched from clearly
+1490:         // Read the aim BEFORE releasing the hand-held bird: GetThrowAim must
+1491:         // still see bBirdHeld so it uses the stable ThrowBaseYaw/CarryBaseYaw
+1494:         GetThrowAim(LaunchYaw, LaunchPitch);
+1495:         LaunchPos = GetThrowOrigin();
+1497:     // If the bird was held in the pilot's hands, detach it and resume physics
+1499:     if (bWasHeld)
+1512:     // Charged throw: strength scales with the wheel during the SPACE wind-up,
+1515:     const FVector LaunchVel = ThrowLaunchVelocity(Charge, LaunchYaw, LaunchPitch);
+1518:     // Fresh aeroelastic/servo/battery history for the throw: the resting bird
+1533:     bThrown = true;   // awaiting a genuine landing for the observer teleport
+1536:     // Hard-reset the virtual mouse stick at the moment of the throw so a residual
+1544:     if (!Avatar || !Avatar->GetCarrySocket() || bBirdHeld)
+1546:     bBirdHeld = true;
+1548:     // over-the-shoulder rig, the avatar facing and the throw all rotate around
+1549:     // this base + ActorOrbitYaw, instead of re-anchoring to the hand-held bird
+1551:     // start cleanly from the current facing, exactly like carrying.
+1552:     ThrowBaseYaw = Avatar->GetFacingYaw();
+1555:     Body->AttachToComponent(Avatar->GetCarrySocket(),
+1561:     // held, so without this the wings would freeze mid-flap (the "rolling left and
+1569:     if (!bBirdHeld)
+1571:     bBirdHeld = false;
+1590:     Avatar->OnThrowRelease.BindUObject(this, &ABorn2FlapFlightPawn::LaunchFlight);
+1607:         // Return a held bird to the world before tearing the pilot down.
+1608:         if (bBirdHeld)
+1638:     // Throw wind-up (bird held, not carried): freeze locomotion while the throw
+1640:     // throw (yaw follows the gaze; pitch is the over-the-shoulder lens tilt).
+1642:     if (bBirdHeld && !bBirdCarried)
+1648:             : (bWalkModeActive ? PilotFacingYaw : ThrowBaseYaw + ActorOrbitYaw);
+1650:         // Height articulation: pass the gaze pitch through so the throw arc
+1651:         // leans back (high lob) or forward (flat throw) with the aim.
+1661:         Avatar->SetThrowAimPitch(AimPitch);
+1666:     // K-follow (bAutoFollowBird) with a free bird (not held/carried): the
+1672:     // landing). Otherwise they face the bird; when carrying, the bird is in
+1674:     // the hand-held bird would chase the pilot's own hand and spin.
+1675:     const bool bFollowFreeBird = bAutoFollowBird && !bBirdHeld && !bBirdCarried;
+1689:         FaceYaw = CarryBaseYaw + ActorOrbitYaw;
+2218:     bool WDown = false, MuteMouseYaw = false, MuteMouseRoll = false, MmbDown = false;
+2219:     bool MmbPressed = false, MmbReleased = false;
+2223:     bool bThrowPressed = false, bThrowReleased = false;
+2241:         MmbDown = PC->IsInputKeyDown(Get(TEXT("FreeCamera")));
+2242:         MmbPressed = PC->WasInputKeyJustPressed(Get(TEXT("FreeCamera")));
+2243:         MmbReleased = PC->WasInputKeyJustReleased(Get(TEXT("FreeCamera")));
+2282:         // While the RMB zoom is held, the wheel tunes the zoom factor (2..20)
+2288:             if (MmbPressed) RmbZoomFactor = RmbZoomDefault;
+2293:             // factor moves (wheel steps, MMB reset).
+2314:         // A drag (any mouse move or scroll while MMB is held) marks the press as
+2316:         if (MmbPressed) bMmbOrbitDragged = false;
+2317:         if (MmbDown && (!FMath::IsNearlyZero(MouseX) || !FMath::IsNearlyZero(MouseY) || !FMath::IsNearlyZero(Wheel)))
+2318:             bMmbOrbitDragged = true;
+2381:         // Desktop throw is charged: SPACE press winds up, release throws (hold
+2383:         bThrowPressed  = PC->WasInputKeyJustPressed(Get(TEXT("Launch")));
+2384:         bThrowReleased = PC->WasInputKeyJustReleased(Get(TEXT("Launch")));
+2391:         // Always hard-reset the virtual mouse stick on a throw (rebound-safe), so
+2393:         if (Launch || bThrowPressed)
+2396:         // hand (carry while walking) or set it back down. In flight the pickup
+2420:     // bird in chase view. Releasing MMB returns to flight inputs, where W flaps
+2421:     // the wings to creep the bird into position for the next throw.
+2425:     const bool bGroundWalk = MmbDown && !bMenuOpen;
+2456:             // bird (or the carry/throw base when the bird is in the hand).
+2461:                 PilotFacingYaw = bBirdCarried ? CarryBaseYaw
+2462:                     : bBirdHeld ? ThrowBaseYaw
+2490:                     // Actor-follow: MMB-drag orbits the camera around the pilot;
+2502:             // Scroll-wheel zoom (MMB held). Ground view: lens zoom to keep a far
+2588:     if (MmbReleased && !bMmbOrbitDragged && !bMenuOpen)
+2610:     // pinch + pivot walk the ground observer. Mirrors the desktop MMB orbit/walk.
+2665:     // Desktop charged throw: press winds up (may pick the bird up), release
+2666:     // throws. Must run BEFORE the held-bird early return below, otherwise the
+2670:     // resets the wing position"). On the ground SPACE keeps its charged throw.
+2671:     if (bThrowPressed && !bMenuOpen)
+2676:             StartThrowCharge();
+2678:     if (bThrowReleased && !bMenuOpen)
+2679:         FinishThrowCharge();
+2680:     // While SPACE is held the mouse re-aims the throw and the wheel sets the
+2683:     // into the flight stick on the non-held (avatar-less) charge path.
+2684:     if (bThrowCharging)
+2686:         const float AimSens = 0.22f;   // degrees per raw mouse count (as MMB orbit)
+2706:         ThrowCharge = FMath::Clamp(ThrowCharge + Wheel * 0.15f, 0.f, 1.f);
+2708:         // live, so more strength = a deeper reach-back and the throw starts
+2711:             Avatar->SetThrowCharge(ThrowCharge);
+2714:         GetThrowAim(PreviewYaw, PreviewPitch);
+2715:         DrawThrowPreview(ThrowCharge, GetThrowOrigin(), PreviewYaw, PreviewPitch);
+2718:     // Must run BEFORE the held-bird early return below: the held phase is exactly
+2719:     // what the throw-anim test samples (hand travel while the clip plays).
+2720:     if (bThrowAnimTest)
+2721:         CheckThrowAnimTest(DeltaSeconds);
+2722:     // Held bird = passive prop: skip the entire flight simulation (servo, aero
+2724:     // pilot's throw animation plays. The avatar's own Tick fires OnThrowRelease
+2725:     // ? LaunchFlight ? ReleaseBird at the natural moment, which clears bBirdHeld
+2728:     if (bBirdHeld)
+3126:                 // Grip contract: the held differential must counter-rotate the
+3353:     // next throw (complementing the wing-tip lever in SweepWingColliders).

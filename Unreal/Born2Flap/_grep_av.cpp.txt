@@ -1,0 +1,143 @@
+17: // Throw animation: total duration and the release moment (fraction 0..1).
+18: constexpr float ThrowDuration = 0.65f;
+19: constexpr float ThrowReleaseFraction = 0.45f;
+20: // Throw wind-up (SPACE held): clip-time advanced per real second while the
+23: // apex itself, which already looks like the released throw.
+24: constexpr float ThrowWindupRate = 0.5f;
+25: // The reach-back hold scales with the charged strength: a weak throw cocks at
+26: // a shallow reach-back, a strong one sweeps the arm further back ? the throw
+28: constexpr float ThrowCockMin = 0.35f;   // of the hand apex at charge 0
+29: constexpr float ThrowCockMax = 0.85f;   // of the hand apex at charge 1
+170:     CarrySocket = CreateDefaultSubobject<USceneComponent>(TEXT("CarrySocket"));
+171:     CarrySocket->SetupAttachment(Body);
+179:     // The bird hangs sideways in the carry hand (dorsal side out) and eases to
+180:     // horizontal while the throw gesture plays.
+181:     CarryRoll = bCarryLeftHand ? -90.f : 90.f;
+206:     // A different person has a different throw clip (possibly a different
+207:     // length/curve): the hand-apex halt must be re-measured for the new clip.
+208:     ThrowHaltTime = -1.f;
+209:     bThrowHaltComputed = false;
+252:     // A person may carry a second body section sharing the same mixamorig
+271:     AnimThrow    = LoadAnim(TEXT("Throw"));
+367:     const float TiltDeg = ComputeThrowLean();
+370:         // Height articulation: tilt the whole throw arc with the launch pitch
+371:         // (lean back for a high lob, forward for a flat throw). The lean is a
+392:     if (bThrowing || bThrowWindup)
+394:         Target = AnimThrow;
+431:         if (!bThrowing && !bCatching && !bThrowWindup)
+438:             // previous loop's playback position over, and a short throw/catch
+441:             Body->SetPosition(0.f, false);
+448:     if (Target && !bThrowing && !bCatching && !bThrowWindup && bMoving)
+450:     else if (!bThrowing && !bCatching && !bThrowWindup)
+453:     // Throw wind-up (SPACE held): drive the throw clip SLOWLY up to the reach-
+457:     if (bThrowWindup)
+459:         const float ThrowDur = AnimThrow ? AnimThrow->GetPlayLength() : ThrowDuration;
+460:         // The cock pose follows the charge live (the wheel tunes the strength
+464:         ThrowTime = FMath::FInterpConstantTo(ThrowTime, GetThrowCockTime(ThrowDur), DeltaSeconds, ThrowWindupRate);
+465:         if (AnimThrow)
+466:             Body->SetPosition(ThrowTime, false);
+469:     // Throw release (SPACE released): reach back FIRST ? finish the wind-up
+471:     // head) ? then play forth at normal speed for the throw; the release fires
+474:     if (bThrowing)
+476:         const float ThrowDur = AnimThrow ? AnimThrow->GetPlayLength() : ThrowDuration;
+477:         const float ApexTime = ThrowHaltTime >= 0.f ? ThrowHaltTime : ThrowDur * ThrowReleaseFraction;
+478:         if (ThrowTime < ApexTime)
+479:             ThrowTime = FMath::Min(ThrowTime + DeltaSeconds * ThrowWindupRate, ApexTime);
+481:             ThrowTime += DeltaSeconds;
+482:         if (AnimThrow)
+483:             Body->SetPosition(ThrowTime, false);
+484:         if (!bReleaseFired && ThrowTime >= ThrowDur * ThrowReleaseFraction)
+487:             OnThrowRelease.ExecuteIfBound();
+489:         if (ThrowTime >= ThrowDur)
+491:             bThrowing = false;
+492:             ThrowTime = 0.f;
+498:     // return to idle/walk. The caught bird rides the CarrySocket through the
+512:     UpdateCarrySocket(DeltaSeconds);
+515:     // The throw/catch one-shots animate the head themselves, so suspend the
+519:         const bool bLookAtBird = !bThrowing && !bThrowWindup && !bCatching;
+520:         HeadAnim->SetHeadLook(bLookAtBird ? HeadLookPitch : 0.f, ForwardYawOffset, BoneHead);
+652: void ABorn2FlapAvatar::SetCarrying(bool bCarry)
+654:     bCarrying = bCarry;
+666: void ABorn2FlapAvatar::SetThrowAimPitch(float PitchDeg)
+668:     ThrowAimPitch = PitchDeg;
+671: void ABorn2FlapAvatar::SetHeadLookPitch(float PitchDeg)
+673:     HeadLookPitch = PitchDeg;
+676: void ABorn2FlapAvatar::SetThrowCharge(float Charge01)
+678:     ThrowCharge = FMath::Clamp(Charge01, 0.f, 1.f);
+681: void ABorn2FlapAvatar::BeginThrow()
+683:     if (bThrowing)
+685:     // A new throw interrupts an unfinished catch pose.
+688:     // Complete the throw from wherever the wind-up left the clock: a long hold
+689:     // is already at the cocked position (the bird leaves on the next tick), a
+691:     bThrowWindup = false;
+692:     bThrowing = true;
+696: void ABorn2FlapAvatar::BeginThrowWindup()
+698:     if (bThrowWindup || bThrowing)
+703:     bThrowWindup = true;
+704:     ThrowTime = 0.f;
+705:     ThrowCharge = 0.f;
+707:     // Measure the throw clip's hand-apex once (per person) so the wind-up can
+708:     // halt at the first moment the bird is lifted high instead of the release
+710:     if (!bThrowHaltComputed)
+711:         ComputeThrowHalt();
+714: void ABorn2FlapAvatar::ComputeThrowHalt()
+716:     ThrowHaltTime = -1.f;
+717:     bThrowHaltComputed = true;
+718:     if (!AnimThrow || !Body || Body->GetNumBones() == 0)
+720:     const float Dur = AnimThrow->GetPlayLength();
+730:     const int32 HandBone = bCarryLeftHand ? BoneLHand : BoneRHand;
+734:         Body->SetAnimation(AnimThrow);
+735:         Body->SetPosition(0.f, false);
+739:         // follow-through after the release can never hijack the halt.
+748:             Body->SetPosition(Dur * i / float(Samples), false);
+760:             // First moment the hand reaches 98% of its raise = the cocked top.
+766:                     ThrowHaltTime = Dur * i / float(Samples);
+777:         Body->SetPosition(PrevPos, false);
+783:     // Never halt after the authored release: the hand must still have room to
+786:     const float ReleaseAt = Dur * ThrowReleaseFraction;
+787:     if (ThrowHaltTime < 0.f)
+788:         ThrowHaltTime = ReleaseAt * 0.7f;
+790:         ThrowHaltTime = FMath::Min(ThrowHaltTime, ReleaseAt);
+792:     UE_LOG(LogTemp, Display, TEXT("ThrowHalt %s dur=%.2fs halt=%.3fs (%.0f%%) cockRange=%.0f%%-%.0f%% raise=%.1fcm"),
+793:         *AnimThrow->GetName(), Dur, ThrowHaltTime, 100.f * ThrowHaltTime / Dur,
+794:         100.f * ThrowCockMin, 100.f * ThrowCockMax, RaiseCm);
+797: float ABorn2FlapAvatar::GetThrowCockTime(float ClipDuration) const
+802:     // arm is still swept back. More throw strength = deeper wind-up, and the
+804:     const float Apex = ThrowHaltTime >= 0.f ? ThrowHaltTime : ClipDuration * ThrowReleaseFraction;
+805:     return Apex * FMath::Lerp(ThrowCockMin, ThrowCockMax, ThrowCharge);
+810:     if (bCatching || bThrowing || bThrowWindup)
+823: FString ABorn2FlapAvatar::DebugThrowState() const
+831:     return FString::Printf(TEXT("anim=%s pos=%.2f rate=%.2f throwing=%d charge=%.2f hands=(%.0f,%.0f,%.0f)/(%.0f,%.0f,%.0f) spine=(%.0f,%.0f,%.0f)"),
+835:         bThrowing ? 1 : 0,
+836:         ThrowCharge,
+858:     if (bCarrying)
+874:     UpdateCarrySocket(Dt);
+877: float ABorn2FlapAvatar::ComputeThrowLean() const
+879:     if (!bThrowing && !bThrowWindup)
+881:     const float ThrowDur = AnimThrow ? AnimThrow->GetPlayLength() : ThrowDuration;
+882:     const float T = ThrowDur > 0.f ? FMath::Clamp(ThrowTime / ThrowDur, 0.f, 1.f) : 1.f;
+883:     const float AimPitch = FMath::Clamp(ThrowAimPitch, -20.f, 60.f);
+884:     if (T < ThrowReleaseFraction)
+887:         const float E = FMath::Clamp(T / ThrowReleaseFraction, 0.f, 1.f);
+891:     const float E = FMath::Clamp((T - ThrowReleaseFraction) / (1.f - ThrowReleaseFraction), 0.f, 1.f);
+895: void ABorn2FlapAvatar::PoseThrow(float Dt)
+897:     ThrowTime += Dt;
+898:     const float T = ThrowDuration > 0.f ? FMath::Clamp(ThrowTime / ThrowDuration, 0.f, 1.f) : 1.f;
+901:     if (T < ThrowReleaseFraction)
+903:         const float K = T / ThrowReleaseFraction;
+911:         const float K = FMath::Clamp((T - ThrowReleaseFraction) / (1.f - ThrowReleaseFraction), 0.f, 1.f);
+923:     UpdateCarrySocket(Dt);
+925:     if (!bReleaseFired && T >= ThrowReleaseFraction)
+928:         OnThrowRelease.ExecuteIfBound();
+932:         bThrowing = false;
+933:         ThrowTime = 0.f;
+937: void ABorn2FlapAvatar::UpdateCarrySocket(float Dt)
+939:     if (!CarrySocket || !Body)
+943:     // carrying hand through the walk/run/catch/throw motion.
+944:     const int32 HandBone = bCarryLeftHand ? BoneLHand : BoneRHand;
+948:     CarrySocket->SetRelativeLocation(Body->GetComponentTransform().InverseTransformPosition(Hand));
+950:     // +Y), and the socket would inherit that offset from the mesh ? a bird
+953:     // avatar's facing. While the throw gesture plays (wind-up or release) the
+958:     const float RollTarget = (bThrowing || bThrowWindup) ? 0.f : (bCarryLeftHand ? -90.f : 90.f);
+959:     CarryRoll = FMath::FInterpTo(CarryRoll, RollTarget, Dt, 8.f);
+960:     CarrySocket->SetRelativeRotation(FRotator(0.f, ForwardYawOffset, CarryRoll));

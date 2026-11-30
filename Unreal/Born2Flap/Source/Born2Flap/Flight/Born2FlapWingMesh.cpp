@@ -108,7 +108,7 @@ constexpr double KestrelMeshScale = 0.55; // authored at 100 cm half-span → 55
 // Wrist articulation of the articulated common kestrel (Design 7), as a fraction
 // of the authored 100-unit membrane span. Matches Born2FlapRavenCrow's
 // KestrelWristSpanMesh so the hinge and the two wing bands never drift apart.
-constexpr double KestrelWristSpan = 55.0;
+constexpr double KestrelWristSpan = 40.0;
 constexpr double MantaMeshScale = 0.477;  // 100 cm half-span → 47.7 cm: the SVG fin's 371.73 units map to the 0.477 m physics half-span
 // Neon turtle flipper planform (Design 3), shared by the rest-mesh builder and
 // ApplyShape so the chord bounds never drift apart.

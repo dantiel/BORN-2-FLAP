@@ -1,0 +1,60 @@
+1: #include "Avatar/Born2FlapAvatar.h"
+2: #include "Avatar/Born2FlapAvatarAnimInstance.h"
+3: #include "Avatar/Born2FlapFootsteps.h"
+4: #include "Components/SceneComponent.h"
+5: #include "Components/SkeletalMeshComponent.h"
+6: #include "Engine/SkeletalMesh.h"
+7: #include "Animation/AnimInstance.h"
+8: #include "Animation/AnimSequence.h"
+9: #include "Animation/AnimSingleNodeInstance.h"
+10: #include "Materials/MaterialInstanceDynamic.h"
+11: #include "Materials/MaterialInterface.h"
+12: 
+13: namespace
+14: {
+15: // One full gait cycle covers this much forward travel (cm).
+16: constexpr float StrideCm = 65.f;
+17: // Throw animation: total duration and the release moment (fraction 0..1).
+18: constexpr float ThrowDuration = 0.65f;
+19: constexpr float ThrowReleaseFraction = 0.45f;
+20: // Throw wind-up (SPACE held): clip-time advanced per real second while the
+21: // raise plays ? deliberately slow so the reach-back reads. The hold stops at
+22: // the reach-back pose (a fraction of the measured hand apex), well BEFORE the
+23: // apex itself, which already looks like the released throw.
+24: constexpr float ThrowWindupRate = 0.5f;
+25: // The reach-back hold scales with the charged strength: a weak throw cocks at
+26: // a shallow reach-back, a strong one sweeps the arm further back ? the throw
+27: // then starts from that deeper wind-up on release.
+28: constexpr float ThrowCockMin = 0.35f;   // of the hand apex at charge 0
+29: constexpr float ThrowCockMax = 0.85f;   // of the hand apex at charge 1
+30: // Catch animation: fallback duration when SK_FounderCatch is missing.
+31: constexpr float CatchDuration = 1.0f;
+32: // Normalise any imported character to this standing height (cm).
+33: constexpr float TargetHeightCm = 180.f;
+34: // Native (authored) ground speed each baked clip implies, in cm/s. The baked
+35: // Mixamo clips are in-place (no root motion), so cadence is matched to the
+36: // pawn's actual ground speed by scaling the play rate: rate = speed / native.
+37: // Native (authored) ground speed each baked clip implies, in cm/s. The baked
+38: // Mixamo clips are in-place (no root motion), so cadence is matched to the
+39: // pawn's actual ground speed by scaling the play rate: rate = speed / native.
+40: // These are tuned so the feet don't slide at the pawn's 220 cm/s walk / 440 cm/s run.
+41: constexpr float WalkNativeSpeed = 105.f;
+42: // A run cycle is much shorter than a walk cycle. With the baked clips all
+43: // authored at the same 1.0 s cycle, the run must play back faster so its
+44: // cadence exceeds the walk's (otherwise 440 cm/s runs "too slow").
+45: constexpr float RunNativeSpeed = 200.f;
+46: constexpr float StrafeNativeSpeed = 90.f;   // lateral side-step, shorter stride
+47: constexpr float WalkBackNativeSpeed = 85.f;
+48: constexpr float PlayRateMin = 0.6f;
+49: constexpr float PlayRateMax = 3.0f;
+50: 
+51: // Colour palettes per skin index. Cloth / Skin / Hair / Accent.
+52: struct FB2FAvatarPalette
+53: {
+54:     FLinearColor Cloth, Skin, Hair, Accent;
+55: };
+56: struct FB2FAvatarPersonDef
+57: {
+58:     const TCHAR* Name;   // display name (menu/settings)
+59:     const TCHAR* Base;   // asset folder root, e.g. /Game/Actor/SK_Scout
+60:     const TCHAR* Mesh;   // skeletal mesh asset name inside the folder

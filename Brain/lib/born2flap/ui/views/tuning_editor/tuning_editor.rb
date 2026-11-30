@@ -81,6 +81,9 @@ module Born2Flap
         BIRD_GROUPS = [
           ['tuning.group_geometry', %w[FlapBaseFreq TailElevatorAngle GlideAngle FlapCentre VerticalMountAngle]]
         ].freeze
+        # Articulation mechanism knobs — only meaningful for the articulated
+        # common kestrel (model 7), so the group is gated on bird_model == 7.
+        ARTICULATION_KEYS = %w[ShoulderLeverArm HandWingLeverArm WristSpringSoftness].freeze
         FIRMWARE_GROUPS = [
           ['tuning.group_ferocity',  %w[StrokeFerocity ReturnFerocity]],
           ['tuning.group_waveform',  %w[StrokeSkew ReturnSkew ShapeMix ThrottleThrustShapeMix ThrottleThrustExpo ThrottleSkewRateMix]],
@@ -160,6 +163,12 @@ module Born2Flap
             members = field_keys.map { |fk| fetch_row.call(fk) }.compact
             [I18n.t(group_key, lang: lang), members]
           end.reject { |_title, members| members.empty? }
+          articulation_groups = if locals.fetch(:bird_model, 0).to_i == 7
+                                  members = ARTICULATION_KEYS.map { |fk| fetch_row.call(fk) }.compact
+                                  members.empty? ? [] : [[I18n.t('tuning.group_articulation', lang: lang), members]]
+                                else
+                                  []
+                                end
 
           # ---- Servo desk (SERVO tab) — data from the C++ backend ----
           servo_presets = locals[:servo_presets] || []
@@ -212,6 +221,7 @@ module Born2Flap
           {
             page: locals.fetch(:settings_page, 0).to_i.clamp(0, 4),
             bird_groups: bird_groups,
+            articulation_groups: articulation_groups,
             tabs: TABS.map { |k| I18n.t(TAB_KEYS[k], lang: lang) },
             birds: BIRD_KEYS.map { |k| I18n.t(k, lang: lang) },
             profiles: FLIGHT_PROFILES.map { |k| I18n.t(PROFILE_KEYS[k], lang: lang) },

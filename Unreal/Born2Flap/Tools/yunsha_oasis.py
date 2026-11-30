@@ -5,13 +5,38 @@ import unreal as u
 from yunsha_sand import HLSL, RELIEF, DRY_COLOUR
 
 
-def ground_material(mat,expr,custom,out):
-    # Keep actual oasis plants, but never blend photographs of grass/moss into sand.
-    out(custom(mat,RELIEF+DRY_COLOUR+r'''
+_SAND_TEXTURE_ALBEDO = r'''
+// Layered photographic desert sand: two world-space scales blended so the
+// aeolian dunes read as real sand instead of flat colour. The mineral base
+// only tints the photograph; no grass/moss photography is ever blended in.
+float3 sdFine=Texture2DSample(S,SSampler,P.xy/360.0).rgb;
+float3 sdBroad=Texture2DSample(S,SSampler,P.xy/2200.0+7.31).rgb;
+float3 sdTex=lerp(sdFine,sdBroad,0.32);
+float sdVar=relief.fbm(P.xy*0.00009)+0.5;
+float3 dry=sdTex*lerp(float3(0.90,0.72,0.52),float3(1.06,0.86,0.62),sdVar);
+'''
+
+_BANK = r'''
 float outer=length(P.xy/float2(15600,9600)-float2(0,-52000.0/9600.0));
 float bank=1.0-smoothstep(0.0,0.10,abs(outer-1.0));
 return dry*(1.0-0.12*bank);
-''',{'P':expr(mat,'WorldPosition')}),'BASE_COLOR')
+'''
+
+
+def ground_material(mat,expr,custom,out,sand_texture=None):
+    # Sand terrain gets a photographic desert texture layered over the mineral
+    # base (two world-space scales break tiling). Garden/moss callers pass
+    # sand_texture=None and keep the pure procedural ground.
+    if sand_texture:
+        tex = u.load_asset(sand_texture)
+        assert tex, sand_texture
+        code = RELIEF + _SAND_TEXTURE_ALBEDO
+        inputs = {'P': expr(mat, 'WorldPosition'),
+                  'S': expr(mat, 'TextureObject', texture=tex)}
+    else:
+        code = RELIEF + DRY_COLOUR
+        inputs = {'P': expr(mat, 'WorldPosition')}
+    out(custom(mat, code + _BANK, inputs), 'BASE_COLOR')
     u.MaterialEditingLibrary.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
 
