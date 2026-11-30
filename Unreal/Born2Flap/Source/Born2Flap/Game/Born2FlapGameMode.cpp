@@ -1447,6 +1447,26 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         Born2FlapGraphics::ApplyViewDistance(Scale);
         return;
     }
+    // MOBILE twin-stick layout (iOS/Android). Invert touch pitch + which
+    // on-screen stick carries throttle/roll. Applied live to the pawn in-level,
+    // otherwise persisted for the next spawn (same FlightPreferences.ini store).
+    if (Action == TEXT("mobile.invert.pitch") || Action == TEXT("mobile.throttle.stick") || Action == TEXT("mobile.roll.stick"))
+    {
+        if (Action == TEXT("mobile.invert.pitch"))
+            BrainPreferences.bMobileInvertPitch = !BrainPreferences.bMobileInvertPitch;
+        else if (Action == TEXT("mobile.throttle.stick"))
+            BrainPreferences.MobileThrottleStick = FMath::Clamp(FMath::RoundToInt(Value), 0, 1);
+        else
+            BrainPreferences.MobileRollStick = FMath::Clamp(FMath::RoundToInt(Value), 0, 1);
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+        {
+            Bird->SetMobileInvertPitch(BrainPreferences.bMobileInvertPitch);
+            Bird->SetMobileThrottleStick(BrainPreferences.MobileThrottleStick);
+            Bird->SetMobileRollStick(BrainPreferences.MobileRollStick);
+        }
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
     // WEATHER VISUALS — intensity sliders for the rain-wetness and foliage-
     // wind material responses. Applied live: the weather actor multiplies the
     // MPC_Weather values by these cached multipliers on its next tick, so the
@@ -2407,6 +2427,8 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
 
     Root->SetNumberField(TEXT("graphics_quality"),Born2FlapGraphics::LoadQuality());
     Root->SetNumberField(TEXT("view_distance"), Born2FlapGraphics::LoadViewDistance());
+    Root->SetNumberField(TEXT("motion_blur"), Born2FlapGraphics::LoadMotionBlur());
+    Root->SetBoolField(TEXT("show_fps"), Born2FlapGraphics::LoadShowFps());
     Root->SetNumberField(TEXT("wetness_intensity"), Born2FlapGraphics::LoadWetnessIntensity());
     Root->SetNumberField(TEXT("wind_intensity"), Born2FlapGraphics::LoadWindSwayIntensity());
     Root->SetNumberField(TEXT("surf_detail"), Born2FlapGraphics::LoadSurfDetail());

@@ -47,6 +47,8 @@
         %Select{ label: "#{t('settings.graphics_quality')}", options: ["LOW", "MEDIUM", "HIGH", "EPIC"], value: #{graphics_quality}, action: "graphics.quality", tooltip: "Lower tiers reduce lighting and volumetric effects. Hardware features depend on GPU support." }
         %Slider{ label: "#{t('settings.ui_scale')}", value: #{ui_scale}, min: 0.5, max: 2.0, step: 0.05, unit: "×", action: "ui.scale", tooltip: "#{t('settings.ui_scale_hint')}" }
         %Slider{ label: "#{t('settings.view_distance')}", value: #{view_distance}, min: 0.5, max: 2.0, step: 0.05, unit: "×", action: "view.distance", tooltip: "#{t('settings.view_distance_hint')}" }
+        %Slider{ label: "#{t('settings.motion_blur')}", value: #{motion_blur}, min: 0, max: 1, step: 0.05, action: "graphics.motionblur", tooltip: "Blurs fast motion for a smoother look." }
+        %Toggle{ label: "#{t('settings.show_fps')}", value: #{show_fps}, on: "ON", off: "OFF", action: "graphics.fps" }
         %Slider{ label: "#{t('settings.wetness_intensity')}", value: #{wetness_intensity}, min: 0.0, max: 1.0, step: 0.05, unit: "×", action: "visual.wetness", tooltip: "#{t('settings.wetness_intensity_hint')}" }
         %Slider{ label: "#{t('settings.wind_intensity')}", value: #{wind_intensity}, min: 0.0, max: 2.0, step: 0.05, unit: "×", action: "visual.wind", tooltip: "#{t('settings.wind_intensity_hint')}" }
         %Dropdown{ label: "#{t('settings.surf_detail')}", options: ["LOW", "MEDIUM", "HIGH"], value: #{surf_detail}, action: "visual.surf_detail", tooltip: "#{t('settings.surf_detail_hint')}" }
