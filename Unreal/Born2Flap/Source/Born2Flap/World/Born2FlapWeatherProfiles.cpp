@@ -220,6 +220,18 @@ FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P
         // rotor downdraft — the flip side of the upwash, harder to fly through.
         Result.Z+=Born2FlapWind::LeeDraft(P,Result,&ABorn2FlapValley::TopHeight);
     }
+    // Surface-reflected wind, building-edge vortex shedding and gusty downbursts
+    // ride on top of the base field. They live on the levels with an analytic
+    // obstacle-top sampler (coast + valley); the desert's SoaringWind already
+    // composes its own soaring field and the training field stays calm.
+    if(Level!=TEXT("Training") && Level!=TEXT("Yunsha"))
+    {
+        const double GustLevel=FMath::Clamp(GustMag/4.0,0.0,1.0);
+        const Born2FlapWind::FHeightSampler Height=Level==TEXT("Shiomori") ? &Born2FlapBay::TopHeight : &ABorn2FlapValley::TopHeight;
+        Result+=Born2FlapWind::GroundReflection(P,Result,Height);
+        Result+=Born2FlapWind::EdgeVortices(P,Result,Height,Time);
+        Result+=Born2FlapWind::Downburst(P,Time,GustLevel);
+    }
     return Result;
 }
 }

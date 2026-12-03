@@ -37,7 +37,8 @@ enum class ETuningField : uint8
     ThrottleSkewRateMix, AileronSkewRateMix, ElevatorFerocityMix,
     LeftWingCamberBias, RightWingCamberBias,
     ShoulderLeverArm, HandWingLeverArm, WristSpringSoftness,
-    GearboxFlapAmplitude, GearboxFlapDihedral, GearboxElevonAngle, Count
+    GearboxFlapAmplitude, GearboxFlapDihedral, GearboxElevonAngle,
+    GearboxMotor, GearboxGearRatio, Count
 };
 // RC channels drive the native actuators. All forces and moments are aerodynamic.
 UCLASS()
@@ -91,7 +92,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     int32 DefaultBirdModel() const;
     // The articulated kestrel (7) flies the common kestrel (2) aerodynamics: the
     // wrist spring is a passive visual/kinematic joint on top of the same model.
-    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8) ? 2 : BirdModel; }
+    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9) ? 2 : BirdModel; }
     bool IsPterosaur() const { return BirdModel==5; }
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetWingPaint(UTexture2D* Texture);
@@ -100,6 +101,15 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void SetMouseGain(int32 Axis, float Gain);
     float GetControlExpo() const { return ControlExpo; }
     void SetControlExpo(float Value) { if(FMath::IsFinite(Value)) ControlExpo=FMath::Clamp(Value,0.f,1.f); }
+    // Solver accuracy/effort knobs (Newton tolerance, iteration budget, rate).
+    // Tolerance is the residual max-abs norm in physical units (1e-7 maximum,
+    // 1e-5 balanced, 1e-3 fast). Rate is the implicit-solve step frequency.
+    double GetSolverTolerance() const { return SolverTolerance; }
+    void SetSolverTolerance(double Value) { if (FMath::IsFinite(Value)) { SolverTolerance = FMath::Clamp(Value, 1e-7, 1e-3); ApplyTuning(); } }
+    int32 GetSolverMaxIterations() const { return SolverMaxIterations; }
+    void SetSolverMaxIterations(int32 Value) { SolverMaxIterations = FMath::Clamp(Value, 2, 40); ApplyTuning(); }
+    int32 GetSolverRateHz() const { return SolverRateHz; }
+    void SetSolverRateHz(int32 Value) { SolverRateHz = FMath::Clamp(Value, 30, 480); }
     // Flight-safety reset amount: 0 = off, 1 = very low (acro-friendly), 2 = normal.
     float GetFlightSafety() const { return FlightSafety; }
     void SetFlightSafety(float Value) { if(FMath::IsFinite(Value)) FlightSafety=FMath::Clamp(Value,0.f,2.f); }
@@ -215,6 +225,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         case 4:  return 58.3f;   // kestrel light: same silhouette as the common kestrel
         case 7:  return 58.3f;   // articulated common kestrel: same silhouette as the common kestrel
         case 8:  return 58.3f;   // gearbox kestrel: same silhouette as the common kestrel
+        case 9:  return 58.3f;   // gearbox + articulation kestrel: same silhouette
         case 1:  return 144.f;   // prototype: beak +59 -> tail plate -85
         case 5:  return 150.f;  // pterosaur: extended crest and counterweighted bill
         case 3:  return 90.f;    // neon turtle: nose +43 -> hind-fin tip -46
@@ -296,8 +307,24 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelLeftShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelRightShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelTailPivot;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelLeftTailV;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelRightTailV;
     UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelLeftElevon;
     UPROPERTY() TObjectPtr<USceneComponent> GearboxKestrelRightElevon;
+    // Gearbox + articulation kestrel (model 9): the gearbox kestrel's fuselage +
+    // split-elevon tail, but each wing is split at the wrist into an inner arm
+    // wing + a spring-folded outer hand wing (the model-7 articulated hinge on
+    // the model-8 one-motor drive).
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedTailPivot;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedLeftTailV;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRightTailV;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedLeftWrist;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRightWrist;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedLeftElevon;
+    UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRightElevon;
     // Chained whip segments of the manta tail (root -> tip), driven per-frame.
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
     // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
@@ -563,10 +590,11 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     double MeasuredWingbeatHz = 0.0; // actual flap frequency measured from the servo
     double FlapHz = 0.0;             // commanded flap cadence from the mixer (servo-capped)
     double WingForceLp = 0.0;        // low-passed total |strip force| for force-driven audio
-    FVector PrevAudioWind = FVector::ZeroVector; // wind vector last audio tick (slew detection)
-    float AudioWindSlew = 0.f;       // smoothed |dWind/dt| — gust/veer onset for the aero wind voice
     born2flap::DesktopInput Desktop;
     float ControlExpo=.65f;
+    double SolverTolerance = 1e-5;   // Newton residual norm threshold (physical units)
+    int32 SolverMaxIterations = 15;  // Newton iteration budget
+    int32 SolverRateHz = 120;        // implicit-solve step frequency
     float WingbeatVolume=1.0f;   // wingbeat-only voice volume (0..4)
     float FootstepVolume=1.0f;   // on-foot pilot footsteps volume (0..1)
     float FlightSafety=1.0f;  // 0 off · 1 very low (acro) · 2 normal
@@ -627,7 +655,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // = wrist crank radius (shorter amplifies the fold, inverse); spring softness
     // = how easily the aero load pushes the hand wing back toward straight (also
     // scales the push/pull bias).
-    float ArticulatedShoulderLeverArmMm = 0.0f;    // shoulder lever [mm], -20..+20; 0 = engage at horizontal
+    float ArticulatedShoulderLeverArmMm = 0.0f;    // shoulder lever [mm], -20..+50; 0 = engage at horizontal
     float ArticulatedHandWingLeverArmMm = 17.5f;   // hand-wing lever [mm], 5..50; shorter = deeper fold
     float ArticulatedWristSpringSoftness = 50.0f;  // spring softness [%], 50 → 0.15 N·m/rad
     float LeftWristArticulationDeg = 0.f;    // live per-wing articulation (0 = straight, + = drooped)
@@ -642,8 +670,12 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float GearboxFlapAmplitudeDeg = 35.0f;   // gearbox stroke amplitude [deg], 5..70
     float GearboxFlapDihedralDeg = 0.0f;     // gearbox stroke centre (dihedral) [deg], -20..+20
     float GearboxElevonAngleDeg = 0.0f;      // split-elevon V-angle [deg], -45..+45 (+dihedral/-anhedral)
+    int32 GearboxMotorIndex = 1;             // outrunner preset index (see GMotorPresets in cpp)
+    float GearboxGearRatioValue = 8.0f;      // reduction ratio (crank = rotor / ratio), 2..20
     double GearboxFlapPhase = 0.0;           // local gearbox oscillator phase [rad]
-    void UpdateGearboxKestrel(float Dt);     // fixed-amplitude/dihedral flap + elevon drive (model 8)
+    void UpdateGearboxKestrel(float Dt);     // fixed-amplitude/dihedral flap + elevon drive (models 8, 9)
+    void ApplyPropulsion();                  // swap servo pair <-> gearbox crank on the math context
+    void ApplyArticulation();                // enable the wrist fold + set its spring on the math context
     // Last flight-channel values, held while walking (MMB/ALT) so the bird
     // keeps its last throttle + stick attitude instead of snapping to neutral.
     // Not applied while an RC transmitter owns the sticks (live channels win).
@@ -655,7 +687,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     bool bStripStatsValid = false;
     double YawTestBankIntegral = 0, YawTestDuration = 0, YawTestStartHeading = 0;
     double YawTestStartBank = 0, YawTestEarlyBank = 0;
-    int32 VectorView = 0; // F5: off, strip lift/thrust/resultant, airflow/pressure/torque
+    int32 VectorView = 0; // F5: off, forces, airflow/torque, free wake (loops + induced velocity)
     bool bFlying = false, bHealthy = false, bVectors = false, bReturning = false;
     // Mesh Partition terrain cooks its collision bodies asynchronously at
     // runtime; until a blocking surface exists below the spawn the bird is

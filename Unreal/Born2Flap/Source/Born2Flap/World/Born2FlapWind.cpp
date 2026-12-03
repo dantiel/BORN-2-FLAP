@@ -151,4 +151,111 @@ double LeeDraft(const FVector& P, const FVector& Wind, FHeightSampler Height)
     // Signed downward: callers add it straight onto Result.Z.
     return -FMath::Clamp(W * Best * 2.0, 0.0, 14.0);
 }
+
+namespace
+{
+// Lateral relief gradient (dimensionless slope) — the "sharpness" of an edge.
+// Warehouse roofs, canopy rims and cliff lips read steep; rolling terrain low.
+double EdgeSharpness(FHeightSampler Height, double X, double Y, double StepM)
+{
+    if (!Height) return 0.0;
+    const double S = StepM * 100.0;   // cm probe width
+    const double Hx = Height(X + S, Y) - Height(X - S, Y);
+    const double Hy = Height(X, Y + S) - Height(X, Y - S);
+    return FMath::Sqrt(Hx * Hx + Hy * Hy) / (2.0 * S);
+}
+}
+
+FVector EdgeVortices(const FVector& P, const FVector& Wind, FHeightSampler Height, double Time)
+{
+    // Alternating vortex street shed from sharp obstacle edges. The phase is a
+    // travelling wave — it advances with time AND advects downwind — so the
+    // street is coherent: a bird crossing the wake feels a transverse push that
+    // flips sign every half period (a Kármán street), not independent noise.
+    const double W = FMath::Sqrt(Wind.X * Wind.X + Wind.Y * Wind.Y);
+    if (W < 0.5 || !Height) return FVector::ZeroVector;
+    const FVector2D Dir = FVector2D(Wind.X, Wind.Y).GetSafeNormal();
+    const FVector2D Nrm(-Dir.Y, Dir.X);
+    const double X = P.X / 100.0, Y = P.Y / 100.0, Z = P.Z / 100.0;
+
+    // The sharpest upwind edge within reach dominates the local street.
+    double BestSlope = 0.0, BestD = 0.0, BestTop = 0.0;
+    for (double D : { 4.0, 8.0, 16.0, 32.0, 64.0, 128.0 })
+    {
+        const double Qx = X - Dir.X * D, Qy = Y - Dir.Y * D;
+        const double S = EdgeSharpness(Height, Qx * 100.0, Qy * 100.0, 3.0);
+        if (S > BestSlope) { BestSlope = S; BestD = D; BestTop = Height(Qx * 100.0, Qy * 100.0) / 100.0; }
+    }
+    if (BestSlope < 0.20) return FVector::ZeroVector;   // no sharp edge
+
+    // Strouhal shedding (St ~ 0.2) at the edge's length scale; the wake advects
+    // at a fraction of the wind and decays downwind + above the obstacle top.
+    const double EdgeSize = FMath::Clamp(BestSlope * 6.0, 6.0, 60.0);
+    const double Freq = 0.20 * W / EdgeSize;
+    const double Uadv = 0.8 * W;
+    const double Phase = Freq * (Time - BestD / Uadv);
+    const double WakeLen = FMath::Max(30.0, EdgeSize * 10.0);
+    const double Decay = FMath::Exp(-BestD / WakeLen) * FMath::Exp(-FMath::Max(0.0, Z - BestTop) / 40.0);
+    const double A = FMath::Clamp(0.5 * W * BestSlope * Decay, 0.0, 3.0);
+
+    FVector V;
+    V.X = Dir.X * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.X * (A * FMath::Sin(Phase));
+    V.Y = Dir.Y * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.Y * (A * FMath::Sin(Phase));
+    V.Z = 0.5 * A * FMath::Cos(Phase) * Decay;
+    return V;
+}
+
+FVector Downburst(const FVector& P, double Time, double GustLevel)
+{
+    // Gusty weather only: a set of deterministic microburst cells fire on slow
+    // independent periods. Each is a sinking column aloft that turns into a
+    // radial outflow as it meets the ground — the classic aviation fallwind.
+    if (GustLevel < 0.35) return FVector::ZeroVector;
+    const double X = P.X / 100.0, Y = P.Y / 100.0, Z = P.Z / 100.0;
+    FVector Acc = FVector::ZeroVector;
+    for (int32 I = 0; I < 6; ++I)
+    {
+        const double Cx = (Hash01(I, 7) * 2.0 - 1.0) * 400.0;
+        const double Cy = (Hash01(I, 8) * 2.0 - 1.0) * 400.0;
+        const double Period = 90.0 + Hash01(I, 9) * 120.0;
+        const double Phase0 = Hash01(I, 10) * Period;
+        const double T = FMath::Fmod(Time + Phase0, Period);
+        const double Active = FMath::Exp(-FMath::Square((T - Period * 0.35) / (Period * 0.08)));
+        if (Active < 0.05) continue;
+        const double R = 40.0 + Hash01(I, 11) * 60.0;
+        const double R2 = (X - Cx) * (X - Cx) + (Y - Cy) * (Y - Cy);
+        const double Radial = FMath::Exp(-R2 / (R * R));
+        // Sinking core: strongest a little aloft, tapering to zero at the ground.
+        const double Sink = FMath::Exp(-FMath::Max(0.0, Z - 15.0) / 120.0) * FMath::Clamp(Z / 15.0, 0.0, 1.0);
+        Acc.Z -= (8.0 + 6.0 * GustLevel) * Radial * Sink * Active;
+        // Near-surface outflow: air spreads radially outward as it hits the ground.
+        const double Outflow = (9.0 + 7.0 * GustLevel) * Radial * Active * FMath::Exp(-FMath::Max(0.0, Z) / 25.0);
+        const FVector2D Rd((float)(X - Cx), (float)(Y - Cy));
+        if (Rd.Size() > 1.0) { const FVector2D O = Rd.GetSafeNormal(); Acc.X += O.X * Outflow; Acc.Y += O.Y * Outflow; }
+    }
+    return Acc;
+}
+
+FVector GroundReflection(const FVector& P, const FVector& Wind, FHeightSampler Height)
+{
+    // Near any solid surface the impenetrable boundary redirects the flow into
+    // ground-parallel motion: the vertical component is suppressed (or, where
+    // the flow points into an up-slope, mirrored into a weak upward bounce) and
+    // the horizontal wind follows the local terrain through a thin shear layer.
+    if (!Height) return FVector::ZeroVector;
+    const double H0 = Height(P.X, P.Y);           // cm
+    const double h = (P.Z - H0) / 100.0;          // metres above surface
+    if (h > 60.0) return FVector::ZeroVector;     // only near the surface
+    const double Fall = FMath::Exp(-h / 18.0);    // shear-layer thickness 18 m
+    const double S = 400.0;                       // cm probe width
+    const double gx = (Height(P.X + S, P.Y) - Height(P.X - S, P.Y)) / (2.0 * S);
+    const double gy = (Height(P.X, P.Y + S) - Height(P.X, P.Y - S)) / (2.0 * S);
+    FVector N(-gx, -gy, 1.0); N.Normalize();      // upward surface normal
+    const double Wn = Wind | N;
+    const FVector Tangential = Wind - N * Wn;     // ground-parallel part
+    const double IntoSurface = FMath::Clamp(-Wn / FMath::Max(0.5, Wind.Size()), 0.0, 1.0);
+    // The reflection only matters when the flow points into the surface; the
+    // tangential component rides the slope, the mirrored normal component bounces.
+    return (Tangential * 0.55 + (Wind - N * (2.0 * Wn)) * 0.45 * IntoSurface) * Fall;
+}
 }

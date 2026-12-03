@@ -40,9 +40,19 @@ public:
     bool ReadRollBalance(double* Values) const;
     bool SetMassFrame(double CgX, double PitchInertia, double YawInertia) const;
     bool SetWingCamberBias(double LeftFraction, double RightFraction) const;
+    bool SetSolverQuality(double Tolerance, int32 MaxIterations) const;
     bool TransportAirfields(const FVector& RotationVector) const;
     bool SetStripWind(const double* Left, const double* Right) const;
     bool ReadMassProperties(double CgX, B2F_MassProperties& Out) const;
+
+    // Free-wake visualization (additive ABI v27). Writes up to `capacity`
+    // vortex loops, B2F_WAKE_LOOP_DOUBLES doubles each (4 corners + Γ + age),
+    // body frame. Returns the loop count written (0 on failure).
+    int32 ReadWakeLoops(double* Loops, uint32_t Capacity) const;
+    // Samples the wake-induced velocity (m/s, body frame) on an nx×ny×nz grid,
+    // x-major; 3 doubles per probe. Returns probe count written (0 on failure).
+    int32 ReadWakeField(double* Field, uint32_t Nx, uint32_t Ny, uint32_t Nz,
+                        const double* Origin, const double* Spacing) const;
 
     // Apply a complete live tuning profile (servo/battery/controller knobs) to
     // the running context in place. Takes effect next step; no-op if unready.
@@ -55,6 +65,24 @@ public:
     // Dry mass of a model by id [kg], read from the math core's model config.
     // Returns 0.0 if unready/unsupported.
     double GetModelMassKg(uint32_t ModelId) const;
+
+    // Swap the propulsion drive (0 = servo pair, 1 = gearbox crank). MotorConfig
+    // is 6 doubles (NULL = defaults); amplitude/dihedral are the fixed gearbox
+    // stroke geometry; ElevonVDeg is the split-elevon V-angle (tail cant).
+    bool SetPropulsion(uint32_t PropulsionType, const double* MotorConfig,
+                       double AmplitudeDeg, double DihedralDeg, double ElevonVDeg) const;
+
+    // Comma-joined solver addon list of a model by id. Returns false if unready.
+    bool GetModelSolvers(uint32_t ModelId, char* Buffer, uint32_t BufferSize) const;
+
+    // Gearbox split-elevon deflection [common_deg, differential_deg] from the
+    // solver's tail-only control. Returns false if unready.
+    bool GetGearboxElevons(double& CommonDeg, double& DifferentialDeg) const;
+
+    // Articulated wrist fold: enable the fold DOF + set its spring, and read
+    // the solved fold angles [left_deg, right_deg] (droop positive).
+    bool SetArticulation(uint32_t Enabled, double SpringK, double MaxFoldDeg, double EngageDeg) const;
+    bool GetArticulation(double& LeftDeg, double& RightDeg) const;
 
     const FString& GetStatus() const { return Status; }
 
@@ -81,6 +109,13 @@ private:
     using SetStripWindFn = int32_t (*)(B2F_MathContext*, uint32_t, const double*, const double*);
     using SetWingModelFn = int32_t (*)(B2F_MathContext*, uint32_t);
     using GetModelMassKgFn = double (*)(uint32_t);
+    using SetPropulsionFn = int32_t (*)(B2F_MathContext*, uint32_t, const double*, double, double, double);
+    using GetModelSolversFn = int32_t (*)(uint32_t, char*, uint32_t);
+    using GetGearboxElevonsFn = int32_t (*)(B2F_MathContext*, double*);
+    using SetArticulationFn = int32_t (*)(B2F_MathContext*, uint32_t, double, double, double);
+    using GetArticulationFn = int32_t (*)(B2F_MathContext*, double*);
+    using GetWakeLoopsFn = int32_t (*)(B2F_MathContext*, uint32_t, double*);
+    using GetWakeFieldFn = int32_t (*)(B2F_MathContext*, uint32_t, uint32_t, uint32_t, const double*, const double*, double*);
     void* LibraryHandle = nullptr;
     B2F_MathContext* Context = nullptr;
     bool bRuntimeInitialized = false;
@@ -99,6 +134,8 @@ private:
     SetMassFrameFn SetMassFrameHook = nullptr;
     using SetWingCamberBiasFn = int32_t (*)(B2F_MathContext*, double, double);
     SetWingCamberBiasFn SetWingCamberBiasHook = nullptr;
+    using SetSolverQualityFn = int32_t (*)(B2F_MathContext*, double, int32_t);
+    SetSolverQualityFn SetSolverQualityHook = nullptr;
     GetTailFieldsFn GetTailFields = nullptr;
     GetBodyFieldsFn GetBodyFields = nullptr;
     GetTailBendFn GetTailBend = nullptr;
@@ -107,7 +144,14 @@ private:
     TransportAirfieldsFn TransportAirfieldsHook = nullptr;
     SetWingModelFn SetWingModelHook = nullptr;
     GetModelMassKgFn GetModelMassKgHook = nullptr;
+    SetPropulsionFn SetPropulsionHook = nullptr;
+    GetModelSolversFn GetModelSolversHook = nullptr;
+    GetGearboxElevonsFn GetGearboxElevonsHook = nullptr;
+    SetArticulationFn SetArticulationHook = nullptr;
+    GetArticulationFn GetArticulationHook = nullptr;
     using MassPropertiesFn = int32_t (*)(B2F_MathContext*, double, B2F_MassProperties*);
     MassPropertiesFn GetMassProperties = nullptr;
+    GetWakeLoopsFn GetWakeLoops = nullptr;
+    GetWakeFieldFn GetWakeField = nullptr;
     FString Status = TEXT("Math backend not loaded");
 };

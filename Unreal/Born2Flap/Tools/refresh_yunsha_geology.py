@@ -33,8 +33,12 @@ for a in u.EditorLevelLibrary.get_all_level_actors():
     if TAG in [str(t) for t in a.tags]:
         u.EditorLevelLibrary.destroy_actor(a)
 materials=make_materials(material,expr,custom,out)
+from yunsha_summits import resize_existing
+resized_spires=resize_existing()
 repair_wind_bindings()
 count=build(mesh,actor,u.Born2FlapYunsha.ground_height,materials)
+from yunsha_summits import clear_landings
+clear_landings()
 landscape_mesh_count=len(generated_meshes)
 # Finish the rock volume behind the existing northern grotto facades. Keep
 # every temple, mural and furnished interior actor in place.
@@ -56,7 +60,7 @@ assert u.EditorLoadingAndSavingUtils.save_current_level()
 assert u.EditorLoadingAndSavingUtils.load_map('/Game/Yunsha/Maps/YUNSHA')
 actors=[a for a in u.EditorLevelLibrary.get_all_level_actors() if TAG in [str(t) for t in a.tags]]
 assert len(actors)==count,(len(actors),count)
-report={'actors':count,'meshes':landscape_mesh_count,'grotto_rebuilt':True,'reloaded':True,'backup':str(backup)}
+report={'actors':count,'meshes':landscape_mesh_count,'grotto_rebuilt':True,'reloaded':True,'backup':str(backup),'resized_spires':resized_spires}
 (project/'Saved'/'YunshaMetrics').mkdir(exist_ok=True)
 (project/'Saved'/'YunshaMetrics'/'geology.json').write_text(json.dumps(report,indent=2))
 u.log('YUNSHA_GEOLOGY_SAVED_RELOADED '+json.dumps(report))

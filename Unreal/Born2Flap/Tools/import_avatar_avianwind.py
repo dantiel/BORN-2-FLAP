@@ -69,6 +69,18 @@ def _import_mesh(base, mesh_name, src):
     options.mesh_type_to_import = u.FBXImportType.FBXIT_SKELETAL_MESH
     options.original_import_type = u.FBXImportType.FBXIT_SKELETAL_MESH
     options.import_animations = False
+    # CC4/iClone FBX carries GlobalSettings UpAxis=Y but the geometry is authored
+    # Z-up; the default Y-up->Z-up conversion pitches the pilot face-down ~90 deg.
+    # Disable it (parity with reimport_avian_upright.py) so the pilot stays
+    # upright — and so the textured front face faces the camera, not the ground.
+    try:
+        options.set_editor_property("convert_scene", False)
+    except Exception as e:
+        print("CONVERT_SCENE_FAIL", e)
+    try:
+        options.set_editor_property("force_front_x_axis", True)
+    except Exception as e:
+        print("FORCE_FRONT_FAIL", e)
 
     task = u.AssetImportTask()
     task.filename = str(src)
@@ -246,7 +258,17 @@ def _build_materials(base, fbx_name):
     c2 = MEL.create_material_expression(mat, u.MaterialExpressionConstant, -600, -900)
     c2.set_editor_property('r', 0.6)
     MEL.connect_material_property(c2, '', u.MaterialProperty.MP_ROUGHNESS)
-    LIB.save_asset(mat_path)
+    # CC4 normals can come out inverted after the axis hand-off; render both faces
+    # so the textured side is never culled.
+    try:
+        mat.set_editor_property('two_sided', True)
+    except Exception as e:
+        print("TWO_SIDED_FAIL", e)
+    mat.set_editor_property('used_with_skeletal_mesh', True)
+    errors = MEL.recompile_material(mat)
+    if errors:
+        raise RuntimeError('Avian material shader errors: ' + str(errors))
+    assert LIB.save_asset(mat_path)
 
     mesh = u.load_asset('/Game/Actor/%s/SkeletalMeshes/%s' % (base, base))
     if mesh is not None and isinstance(mesh, u.SkeletalMesh):

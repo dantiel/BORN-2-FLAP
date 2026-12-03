@@ -55,7 +55,7 @@ float MenuSettingsTuningClamp(ETuningField Field, float Value)
     case ETuningField::ElevatorFerocityMix: return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::LeftWingCamberBias:
     case ETuningField::RightWingCamberBias: return FMath::Clamp(Value, -1.f, 1.f);
-    case ETuningField::ShoulderLeverArm:    return FMath::Clamp(Value, -20.f, 20.f);
+    case ETuningField::ShoulderLeverArm:    return FMath::Clamp(Value, -20.f, 50.f);
     case ETuningField::HandWingLeverArm:    return FMath::Clamp(Value, 5.f, 50.f);
     case ETuningField::WristSpringSoftness: return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::GearboxFlapAmplitude: return FMath::Clamp(Value, 5.f, 70.f);
@@ -292,6 +292,18 @@ void MenuSettingsLoad(FMenuSettings& Out)
     Config.GetDouble(TEXT("Controls"), TEXT("SpeedModifier"), SpeedMod);
     Out.SpeedModifier = FMath::IsFinite(SpeedMod) ? FMath::Clamp((float)SpeedMod, 0.f, 1.f) : 0.5f;
 
+    double SolverTol = Out.SolverTolerance;
+    Config.GetDouble(TEXT("Simulation"), TEXT("SolverTolerance"), SolverTol);
+    Out.SolverTolerance = FMath::IsFinite(SolverTol) ? FMath::Clamp(SolverTol, 1e-7, 1e-3) : 1e-5;
+    int32 SolverIter = Out.SolverMaxIterations;
+    Config.GetInt(TEXT("Simulation"), TEXT("SolverMaxIterations"), SolverIter);
+    Out.SolverMaxIterations = FMath::Clamp(SolverIter, 2, 40);
+    int32 SolverHz = Out.SolverRateHz;
+    Config.GetInt(TEXT("Simulation"), TEXT("SolverRateHz"), SolverHz);
+    // Snap legacy/free values into the discrete 60/120/240 Hz ladder so the
+    // selector and the running solver can never disagree.
+    Out.SolverRateHz = (SolverHz >= 180) ? 240 : (SolverHz >= 90 ? 120 : 60);
+
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
         double Gain = Out.MouseGains[Axis];
@@ -420,6 +432,9 @@ void MenuSettingsSave(const FMenuSettings& In)
     Config.SetFloat(TEXT("Audio"), TEXT("WingbeatVolume"), In.WingbeatVolume);
     Config.SetFloat(TEXT("Audio"), TEXT("FootstepVolume"), In.FootstepVolume);
     Config.SetDouble(TEXT("Controls"), TEXT("SpeedModifier"), In.SpeedModifier);
+    Config.SetDouble(TEXT("Simulation"), TEXT("SolverTolerance"), In.SolverTolerance);
+    Config.SetInt64(TEXT("Simulation"), TEXT("SolverMaxIterations"), In.SolverMaxIterations);
+    Config.SetInt64(TEXT("Simulation"), TEXT("SolverRateHz"), In.SolverRateHz);
     for (int32 Axis = 0; Axis < 3; ++Axis)
         Config.SetDouble(TEXT("Mouse"), *FString::Printf(TEXT("Gain%d"), Axis), In.MouseGains[Axis]);
     for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
@@ -485,6 +500,9 @@ void MenuSettingsFromPawn(const ABorn2FlapFlightPawn* Pawn, FMenuSettings& Out)
     Out.MouseGains = Pawn->GetMouseGains();
     Out.ControlExpo = Pawn->GetControlExpo();
     Out.SpeedModifier = Pawn->GetSpeedModifier();
+    Out.SolverTolerance = Pawn->GetSolverTolerance();
+    Out.SolverMaxIterations = Pawn->GetSolverMaxIterations();
+    Out.SolverRateHz = Pawn->GetSolverRateHz();
     Out.bReplaySpirits = Pawn->GetReplaySpiritsEnabled();
     Out.bShowTrickToasts = Pawn->GetTrickToastsEnabled();
     Out.FlightSafety = Pawn->GetFlightSafety();
@@ -500,7 +518,7 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
         Pawn->SetTuning(ETuningField(I), MenuSettingsGetTuning(In, ETuningField(I)));
     // Select the model first so the CG offset is clamped to the correct
     // length-derived range (a larger craft allows a wider CG travel).
-    if (In.BirdModel >= 0 && In.BirdModel <= 7)
+    if (In.BirdModel >= 0 && In.BirdModel <= 9)
         Pawn->SelectBirdModel(In.BirdModel);
     Pawn->SetAvatarEnabled(In.bAvatarEnabled);
     Pawn->SetAvatarPerson(In.AvatarPerson);
@@ -518,6 +536,9 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
         Pawn->SetMouseGain(Axis, In.MouseGains[Axis]);
     Pawn->SetControlExpo(In.ControlExpo);
     Pawn->SetSpeedModifier(In.SpeedModifier);
+    Pawn->SetSolverTolerance(In.SolverTolerance);
+    Pawn->SetSolverMaxIterations(In.SolverMaxIterations);
+    Pawn->SetSolverRateHz(In.SolverRateHz);
     Pawn->SetReplaySpiritsEnabled(In.bReplaySpirits);
     Pawn->SetTrickToastsEnabled(In.bShowTrickToasts);
     Pawn->SetFlightSafety(In.FlightSafety);

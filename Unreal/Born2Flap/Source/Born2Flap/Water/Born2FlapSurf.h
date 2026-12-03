@@ -52,17 +52,21 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SurfMID;
     UPROPERTY() TObjectPtr<UTexture2D> RockTex;
     // Foam-coloured spray: camera-local Niagara bursts riding the breaking
-    // crest lip. Five anchors (camera column ± 45/90 m) cover the strip.
+    // crest lip. Nine anchors (camera column ± 88 m at 22 m spacing).
     UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> SprayFX;
     // Water-coloured spray: teal droplets thrown off the wave face ahead of
     // the lip — the still-liquid part of the wave, not yet foamed.
     UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> WaterSprayFX;
     // Surf mist: a soft Niagara haze settling over the white-water wash.
     UPROPERTY() TObjectPtr<UNiagaraComponent> MistFX;
+    // Surf foam: the secondary aerated-foam layer — a flat white wash ON the
+    // water surface at each breaking crest (the fractal Kanagawa white-water
+    // trail that persists after the lip collapses).
+    UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> FoamFX;
     // Per-rock crest-passage hysteresis (aligned with the director's rock
     // registry): triggers exactly one rock burst per wave passage.
     TArray<float> RockLastPass;
-    // Spray/mist activation gates (5 foam + 5 water + 1 mist).
+    // Spray/mist/foam activation gates (9 foam spray + 9 water + 9 foam + 1 mist).
     TArray<bool> FxOn;
     int32 BuiltNX=0, BuiltNY=0, BuiltWaves=0;
 };

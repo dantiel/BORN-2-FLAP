@@ -67,6 +67,7 @@ bool FBorn2FlapMathBridge::Load()
         GetExternalForce = &::b2f_math_get_external_force;
         SetMassFrameHook = &::b2f_math_set_mass_frame;
         SetWingCamberBiasHook = &::b2f_math_set_wing_camber_bias;
+        SetSolverQualityHook = &::b2f_math_set_solver_quality;
         GetTailFields = &::b2f_math_get_tail_fields;
         GetBodyFields = &::b2f_math_get_body_fields;
         GetTailBend = &::b2f_math_get_tail_bend;
@@ -75,6 +76,13 @@ bool FBorn2FlapMathBridge::Load()
         TransportAirfieldsHook = &::b2f_math_transport_airfields;
         SetWingModelHook = &::b2f_math_set_wing_model;
         GetModelMassKgHook = &::b2f_math_get_model_mass_kg;
+        SetPropulsionHook = &::b2f_math_set_propulsion;
+        GetGearboxElevonsHook = &::b2f_math_get_gearbox_elevons;
+        GetModelSolversHook = &::b2f_math_get_model_solvers;
+        SetArticulationHook = &::b2f_math_set_articulation;
+        GetArticulationHook = &::b2f_math_get_articulation;
+        GetWakeLoops = &::b2f_math_get_wake_loops;
+        GetWakeField = &::b2f_math_get_wake_field;
 
         B2F_FirmwareConfig FlightConfig{};
         FlightConfig.servo_no_load_speed_deg_s = 857;
@@ -147,6 +155,7 @@ bool FBorn2FlapMathBridge::Load()
     GetExternalForce = LoadExport<GetTailIncidenceFn>(LibraryHandle, TEXT("b2f_math_get_external_force"));
     SetMassFrameHook = LoadExport<SetMassFrameFn>(LibraryHandle, TEXT("b2f_math_set_mass_frame"));
     SetWingCamberBiasHook = LoadExport<SetWingCamberBiasFn>(LibraryHandle, TEXT("b2f_math_set_wing_camber_bias"));
+    SetSolverQualityHook = LoadExport<SetSolverQualityFn>(LibraryHandle, TEXT("b2f_math_set_solver_quality"));
     if (!SetWingCamberBiasHook)
         UE_LOG(LogTemp, Warning, TEXT("Airfoil bias unavailable in this physics library; rebuild the Haskell backend."));
     GetTailFields = LoadExport<GetTailFieldsFn>(LibraryHandle, TEXT("b2f_math_get_tail_fields"));
@@ -157,7 +166,14 @@ bool FBorn2FlapMathBridge::Load()
     SetStripWindHook = LoadExport<SetStripWindFn>(LibraryHandle, TEXT("b2f_math_set_strip_wind"));
     SetWingModelHook = LoadExport<SetWingModelFn>(LibraryHandle, TEXT("b2f_math_set_wing_model"));
     GetModelMassKgHook = LoadExport<GetModelMassKgFn>(LibraryHandle, TEXT("b2f_math_get_model_mass_kg"));
+    SetPropulsionHook = LoadExport<SetPropulsionFn>(LibraryHandle, TEXT("b2f_math_set_propulsion"));
+    GetModelSolversHook = LoadExport<GetModelSolversFn>(LibraryHandle, TEXT("b2f_math_get_model_solvers"));
+    GetGearboxElevonsHook = LoadExport<GetGearboxElevonsFn>(LibraryHandle, TEXT("b2f_math_get_gearbox_elevons"));
+    SetArticulationHook = LoadExport<SetArticulationFn>(LibraryHandle, TEXT("b2f_math_set_articulation"));
+    GetArticulationHook = LoadExport<GetArticulationFn>(LibraryHandle, TEXT("b2f_math_get_articulation"));
     GetMassProperties = LoadExport<MassPropertiesFn>(LibraryHandle, TEXT("b2f_math_get_mass_properties"));
+    GetWakeLoops = LoadExport<GetWakeLoopsFn>(LibraryHandle, TEXT("b2f_math_get_wake_loops"));
+    GetWakeField = LoadExport<GetWakeFieldFn>(LibraryHandle, TEXT("b2f_math_get_wake_field"));
     if (!GetWingShape)
         UE_LOG(LogTemp, Warning, TEXT("Wing deformation unavailable: rebuild the Haskell backend for wing-shape telemetry."));
     if (!GetWingForces)
@@ -250,6 +266,13 @@ void FBorn2FlapMathBridge::Unload()
     TransportAirfieldsHook = nullptr;
     SetWingModelHook = nullptr;
     GetModelMassKgHook = nullptr;
+    SetPropulsionHook = nullptr;
+    GetModelSolversHook = nullptr;
+    GetGearboxElevonsHook = nullptr;
+    SetArticulationHook = nullptr;
+    GetArticulationHook = nullptr;
+    GetWakeLoops = nullptr;
+    GetWakeField = nullptr;
     if (LibraryHandle)
     {
         // The process owns the loader reference, not this aircraft.
@@ -280,6 +303,39 @@ bool FBorn2FlapMathBridge::SetWingModel(uint32_t ModelId) const
 double FBorn2FlapMathBridge::GetModelMassKg(uint32_t ModelId) const
 {
     return GetModelMassKgHook ? GetModelMassKgHook(ModelId) : 0.0;
+}
+bool FBorn2FlapMathBridge::SetPropulsion(uint32_t PropulsionType, const double* MotorConfig,
+                                         double AmplitudeDeg, double DihedralDeg, double ElevonVDeg) const
+{
+    return Context && SetPropulsionHook &&
+        SetPropulsionHook(Context, PropulsionType, MotorConfig, AmplitudeDeg, DihedralDeg, ElevonVDeg) != 0;
+}
+bool FBorn2FlapMathBridge::GetModelSolvers(uint32_t ModelId, char* Buffer, uint32_t BufferSize) const
+{
+    return GetModelSolversHook && GetModelSolversHook(ModelId, Buffer, BufferSize) != 0;
+}
+bool FBorn2FlapMathBridge::GetGearboxElevons(double& CommonDeg, double& DifferentialDeg) const
+{
+    if (!Context || !GetGearboxElevonsHook) return false;
+    double Out[2] = { 0.0, 0.0 };
+    if (GetGearboxElevonsHook(Context, Out) != 1) return false;
+    CommonDeg = Out[0];
+    DifferentialDeg = Out[1];
+    return true;
+}
+bool FBorn2FlapMathBridge::SetArticulation(uint32_t Enabled, double SpringK, double MaxFoldDeg, double EngageDeg) const
+{
+    return Context && SetArticulationHook &&
+        SetArticulationHook(Context, Enabled, SpringK, MaxFoldDeg, EngageDeg) != 0;
+}
+bool FBorn2FlapMathBridge::GetArticulation(double& LeftDeg, double& RightDeg) const
+{
+    if (!Context || !GetArticulationHook) return false;
+    double Out[2] = { 0.0, 0.0 };
+    if (GetArticulationHook(Context, Out) != 1) return false;
+    LeftDeg = Out[0];
+    RightDeg = Out[1];
+    return true;
 }
 bool FBorn2FlapMathBridge::ReadWingShape(B2F_WingSection* Left, B2F_WingSection* Right) const
 {
@@ -359,6 +415,11 @@ bool FBorn2FlapMathBridge::SetWingCamberBias(double LeftFraction, double RightFr
     return Context && SetWingCamberBiasHook && SetWingCamberBiasHook(Context, LeftFraction, RightFraction) == 1;
 }
 
+bool FBorn2FlapMathBridge::SetSolverQuality(double Tolerance, int32 MaxIterations) const
+{
+    return Context && SetSolverQualityHook && SetSolverQualityHook(Context, Tolerance, MaxIterations) == 1;
+}
+
 bool FBorn2FlapMathBridge::SetStripWind(const double* Left, const double* Right) const
 {
     return Context && SetStripWindHook && SetStripWindHook(Context, B2F_WING_STATIONS, Left, Right) == 1;
@@ -373,4 +434,15 @@ bool FBorn2FlapMathBridge::TransportAirfields(const FVector& RotationVector) con
 {
     const double Rotation[3] = {RotationVector.X, RotationVector.Y, RotationVector.Z};
     return Context && TransportAirfieldsHook && TransportAirfieldsHook(Context, Rotation) == 1;
+}
+
+int32 FBorn2FlapMathBridge::ReadWakeLoops(double* Loops, uint32_t Capacity) const
+{
+    return Context && GetWakeLoops ? GetWakeLoops(Context, Capacity, Loops) : 0;
+}
+
+int32 FBorn2FlapMathBridge::ReadWakeField(double* Field, uint32_t Nx, uint32_t Ny, uint32_t Nz,
+                                          const double* Origin, const double* Spacing) const
+{
+    return Context && GetWakeField ? GetWakeField(Context, Nx, Ny, Nz, Origin, Spacing, Field) : 0;
 }

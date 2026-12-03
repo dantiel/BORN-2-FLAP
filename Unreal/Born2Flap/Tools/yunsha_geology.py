@@ -12,7 +12,10 @@ def grid(x0, y0, nx, ny, step, ground, height):
     for j in range(ny + 1):
         for i in range(nx + 1):
             x, y = x0 + i * step, y0 + j * step
-            verts.append((x, y, ground(x, y) - 90 + height(x, y)))
+            h=height(x,y)
+            # Feather the dune toe into the terrain. A 90cm buried edge cut
+            # across a still-steep slope and left a visible shading boundary.
+            verts.append((x, y, ground(x, y) - 1 + h*smooth(0,350,h)))
     for j in range(ny):
         for i in range(nx):
             k = j * (nx + 1) + i
@@ -28,11 +31,18 @@ def build(mesh, actor, ground, materials):
     def emit(name, geometry, mat):
         nonlocal count
         verts, tris = geometry
-        actor(name, mesh(name, verts, tris, mat, recompute_normals=True), tags=[TAG])
+        actor(name, mesh(name, verts, tris, mat, recompute_normals=True), tags=[TAG]+(['YunshaSummitPOI'] if name.startswith('Summit_') else []))
         count += 1
     sculpt(emit, ground, materials)
+    from yunsha_summits import build as build_summits
+    build_summits(emit, materials)
     connect_existing(emit, ground, materials)
     count += dress_scans(actor, materials, TAG, ground)
+    build_dunes(emit, ground, materials)
+    return count
+
+
+def build_dunes(emit, ground, materials):
     r = random.Random(281126)
     # Preserve the already-saved dune sea while the northern geology changes.
     for _ in range(33):r.random()
@@ -51,7 +61,6 @@ def build(mesh, actor, ground, materials):
                 edge=(1-smooth(17000,23000,abs(dx)))*(1-smooth(17000,23000,abs(dy)))
                 return height*math.exp(-1.7*(crest/width)**2-1.8*v**4)*edge
             emit('ErgCrescent_%d_%d'%(i,j),grid(cx-23000,cy-23000,92,92,500,ground,dune),materials[3])
-    return count
 
 
 def make_materials(material, expr, custom, out):
@@ -67,10 +76,15 @@ def make_materials(material, expr, custom, out):
         tint_code='float3(%s)' % ','.join(str(v) for v in tint)
         normal_inputs={'P':p,'N':n}
         if name=='ErgSilica':
-            from yunsha_sand import RELIEF, DRY_COLOUR
-            code=RELIEF+DRY_COLOUR+'return dry;'
-            normal='''float q=P.x*.16+P.y*.075+2*sin(P.y*.001);
-            return normalize(N+float3(.035,.016,0)*cos(q));'''
+            from yunsha_sand import normal_code, normal_inputs as sand_inputs
+            from yunsha_oasis import ground_material
+            ground_material(m,expr,custom,out,'/Game/Shiomori/Textures/T_Sand_Diffuse')
+            out(custom(m,normal_code(),sand_inputs(m,expr)),'NORMAL')
+            m.set_editor_property('tangent_space_normal',False)
+            u.MaterialEditingLibrary.recompile_material(m)
+            assert u.EditorAssetLibrary.save_loaded_asset(m)
+            result.append(m)
+            continue
         else:
             code='''float3 w=pow(abs(N),4);w/=max(.0001,w.x+w.y+w.z);
             float3 detail=Texture2DSample(T,TSampler,P.yz/700).rgb*w.x+Texture2DSample(T,TSampler,P.xz/700).rgb*w.y+Texture2DSample(T,TSampler,P.xy/700).rgb*w.z;

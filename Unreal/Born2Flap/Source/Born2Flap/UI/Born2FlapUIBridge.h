@@ -66,7 +66,7 @@ public:
     // cockpit fallback (DEPRECATED) is the only thing keeping UI alive.
     bool IsBrainActive() const
     {
-#if PLATFORM_IOS
+#if PLATFORM_IOS || PLATFORM_ANDROID
         return MrubyHost.IsActive();
 #else
         return BrainProcess.IsValid();

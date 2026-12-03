@@ -1,5 +1,6 @@
 #include "Water/Born2FlapSurf.h"
 #include "Water/Born2FlapWaterDirector.h"
+#include "Water/Born2FlapFluidWater.h"
 #include "Game/Born2FlapGameMode.h"
 #include "ProceduralMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -48,9 +49,11 @@ ABorn2FlapSurf::ABorn2FlapSurf()
     Mesh->SetCastShadow(false);
     // Water precedes translucent bird membranes; it must not paint over them.
     Mesh->TranslucencySortPriority=-10;
-    // Five spray anchors (camera column ± 45/90 m): the visible strip reads as
-    // one continuous foam/water spray field instead of a single pinned puff.
-    for (int32 I=0; I<5; ++I)
+    // Nine spray anchors (camera column ± 88 m at 22 m spacing): the visible
+    // Nine spray anchors (camera column ± 88 m at 22 m spacing): the visible
+    // strip reads as one continuous foam/water spray field that follows the
+    // fractal crest fingers instead of a few pinned puffs.
+    for (int32 I=0; I<9; ++I)
     {
         auto* S=CreateDefaultSubobject<UNiagaraComponent>(*FString::Printf(TEXT("SurfSprayFX%d"),I));
         S->SetupAttachment(RootComponent);
@@ -64,6 +67,12 @@ ABorn2FlapSurf::ABorn2FlapSurf()
         W->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         W->SetCastShadow(false);
         WaterSprayFX.Add(W);
+        auto* F=CreateDefaultSubobject<UNiagaraComponent>(*FString::Printf(TEXT("SurfFoamFX%d"),I));
+        F->SetupAttachment(RootComponent);
+        F->SetAutoActivate(false);
+        F->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        F->SetCastShadow(false);
+        FoamFX.Add(F);
     }
     MistFX=CreateDefaultSubobject<UNiagaraComponent>(TEXT("SurfMistFX"));
     MistFX->SetupAttachment(RootComponent);
@@ -90,7 +99,11 @@ void ABorn2FlapSurf::BeginPlay()
     // NiagaraBuilder commandlet. Missing asset → no spray, never a null renderer.
     if (auto* System = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SurfSpray")))
     {
-        for (auto FX : SprayFX) { FX->SetAsset(System); FX->Activate(true); }
+        // Set the asset but DO NOT activate here: Tick activates each anchor only
+        // when a wave is actually breaking at it. Activating everything in BeginPlay
+        // spawned orphan spray clouds at the actor origin (camera column, Y=0, Z=0)
+        // that read as fixed "tornado" plumes far from any wave until the first break.
+        for (auto FX : SprayFX) { FX->SetAsset(System); }
     }
     else
     {
@@ -100,7 +113,7 @@ void ABorn2FlapSurf::BeginPlay()
     // of the lip — the still-liquid part of the breaking wave.
     if (auto* System = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SurfSprayWater")))
     {
-        for (auto FX : WaterSprayFX) { FX->SetAsset(System); FX->Activate(true); }
+        for (auto FX : WaterSprayFX) { FX->SetAsset(System); }
     }
     else
     {
@@ -110,11 +123,20 @@ void ABorn2FlapSurf::BeginPlay()
     if (auto* Mist = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SurfMist")))
     {
         MistFX->SetAsset(Mist);
-        MistFX->Activate(true);
     }
     else
     {
         MistFX->SetVisibility(false);
+    }
+    // Surf foam: NS_SurfFoam is the secondary aerated-foam layer — a flat white
+    // wash ON the water surface that lingers after each breaking lip collapses.
+    if (auto* Foam = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SurfFoam")))
+    {
+        for (auto FX : FoamFX) { FX->SetAsset(Foam); }
+    }
+    else
+    {
+        for (auto FX : FoamFX) FX->SetVisibility(false);
     }
 
     BuildRockTexture();
@@ -228,6 +250,21 @@ void ABorn2FlapSurf::BuildRockTexture()
 void ABorn2FlapSurf::Tick(float Dt)
 {
     Super::Tick(Dt);
+    // Master WaveSim checkbox: when off, silence the whole breaking-surf layer
+    // (WPO mesh + spray/foam/mist emitters) so the scene has neither the strip
+    // nor orphan particles. Cheap + idempotent; the sim resumes cleanly on the
+    // next tick once the toggle is back on.
+    if (!Born2FlapGraphics::GetWaveSim())
+    {
+        if (Mesh) Mesh->SetVisibility(false);
+        for (auto FX : SprayFX)   if (FX) FX->Deactivate();
+        for (auto FX : WaterSprayFX) if (FX) FX->Deactivate();
+        for (auto FX : FoamFX)    if (FX) FX->Deactivate();
+        if (MistFX) MistFX->Deactivate();
+        if (FxOn.Num() == 28) FxOn.Init(false, 28);
+        return;
+    }
+    if (Mesh) Mesh->SetVisibility(true);
     const auto* Camera=UGameplayStatics::GetPlayerCameraManager(this,0);
     if(!Camera) return;
     const FVector Cam=Camera->GetCameraLocation();
@@ -248,17 +285,30 @@ void ABorn2FlapSurf::Tick(float Dt)
     int32 NX, NY, Waves;
     if (Detail<=0)      { NX=220; NY=20; Waves=2; }
     else if (Detail==1) { NX=330; NY=26; Waves=3; }
-    else                { NX=440; NY=38; Waves=3; }
+    else                { NX=880; NY=38; Waves=3; }
     if (BuiltNX!=NX || BuiltNY!=NY || BuiltWaves!=Waves)
         BuildSurfMesh(NX,NY,Waves);
+
+    // Keep the Gerstner-connected curling mesh. Desktop fluid provides the
+    // secondary foam and spray instead of the old fixed shoreline anchors.
+    const bool bFluidFoam=ABorn2FlapFluidWater::HasActiveSurface(GetWorld());
+    if(SurfMID) SurfMID->SetScalarParameterValue(TEXT("FluidFoamEnabled"),bFluidFoam?1.f:0.f);
+    if(bFluidFoam)
+    {
+        for(auto FX:SprayFX) if(FX) FX->Deactivate();
+        for(auto FX:WaterSprayFX) if(FX) FX->Deactivate();
+        for(auto FX:FoamFX) if(FX) FX->Deactivate();
+        if(MistFX) MistFX->Deactivate();
+        return;
+    }
 
     // Spray anchors: camera column + flanks at ±45/90 m, positioned ON the
     // visibly ragged lip (jag + claw offset) at the crest tip, and gated so
     // spray only runs where a wave is actually breaking.
-    const double AnchorDx[5]={-9000.,-4500.,0.,4500.,9000.};
-    const int32 NAnchors=SprayAmount<=0.001f?0:(SprayAmount<0.34f?1:(SprayAmount<0.67f?3:5));
-    if (FxOn.Num()!=11) FxOn.Init(false,11);
-    for (int32 A=0;A<5;++A)
+    const double AnchorDx[9]={0.,-2200.,2200.,-4400.,4400.,-6600.,6600.,-8800.,8800.};
+    const int32 NAnchors=SprayAmount<=0.001f?0:(SprayAmount<0.34f?2:(SprayAmount<0.67f?5:9));
+    if (FxOn.Num()!=28) FxOn.Init(false,28);
+    for (int32 A=0;A<9;++A)
     {
         const bool bWantOn=A<NAnchors;
         const double AX=CX+AnchorDx[A];
@@ -289,14 +339,25 @@ void ABorn2FlapSurf::Tick(float Dt)
         const double BGate=Growth*FMath::SmoothStep(900.,200.,Front);
         const double LipOff=240.*Jag+120.*BuildUp*Curl*Claw;
         const double LipY=Shore+Front+LipOff;
-        const bool bBreaking=bWantOn && BGate>0.12 && BuildUp>0.15;
+        // Spray only where a wave is genuinely breaking: inside the shore zone
+        // (BGate), already built up (BuildUp) AND tall enough to throw a visible
+        // crest (H). Small ripples wash ashore without a spray plume.
+        // Relaxed gate: fire foam/spray across the WHOLE breaking zone (not just
+        // the rare fingers where the fractal noise peaks above 18 cm). Small
+        // ripples still skip the plume; breaking crests always throw one.
+        const bool bBreaking=bWantOn && BGate>0.04 && BuildUp>0.05 && H>6.0;
+        // Per-anchor spray size: bigger, harder-breaking crest fingers throw
+        // visibly more spray (the fractal Kanagawa claw scaling). Floor raised so
+        // even a modest break throws a clearly-visible foam patch.
+        const float SprayScale=FMath::Clamp(1.0f+float(FMath::Max(0.0,H))*0.012f, 1.0f, 3.4f);
         if (A<SprayFX.Num() && SprayFX[A] && SprayFX[A]->GetAsset())
         {
             if (bBreaking)
             {
-                if (!FxOn[A]) { SprayFX[A]->Activate(true); FxOn[A]=true; }
-                const double SprayZ=(Director ? Director->GetWaterHeightAt(AX,LipY) : -50.)+FMath::Max(20.,H*0.85);
+                const double SprayZ=(Director ? FMath::Max(Director->GetWaterHeightAt(AX,LipY), Director->GetOceanLevel()) : -50.)+FMath::Max(45.,H*0.9);
                 SprayFX[A]->SetWorldLocation(FVector(AX,LipY,SprayZ));
+                SprayFX[A]->SetWorldScale3D(FVector(SprayScale));
+                if (!FxOn[A]) { SprayFX[A]->Activate(true); FxOn[A]=true; }
             }
             else if (FxOn[A]) { SprayFX[A]->Deactivate(); FxOn[A]=false; }
         }
@@ -304,12 +365,30 @@ void ABorn2FlapSurf::Tick(float Dt)
         {
             if (bBreaking)
             {
-                if (!FxOn[5+A]) { WaterSprayFX[A]->Activate(true); FxOn[5+A]=true; }
                 const double FaceY=LipY+300.;
-                const double FaceZ=(Director ? Director->GetWaterHeightAt(AX,FaceY) : -50.)+FMath::Max(10.,H*0.3);
+                const double FaceZ=(Director ? FMath::Max(Director->GetWaterHeightAt(AX,FaceY), Director->GetOceanLevel()) : -50.)+FMath::Max(35.,H*0.35);
                 WaterSprayFX[A]->SetWorldLocation(FVector(AX,FaceY,FaceZ));
+                WaterSprayFX[A]->SetWorldScale3D(FVector(SprayScale));
+                if (!FxOn[9+A]) { WaterSprayFX[A]->Activate(true); FxOn[9+A]=true; }
             }
-            else if (FxOn[5+A]) { WaterSprayFX[A]->Deactivate(); FxOn[5+A]=false; }
+            else if (FxOn[9+A]) { WaterSprayFX[A]->Deactivate(); FxOn[9+A]=false; }
+        }
+        if (A<FoamFX.Num() && FoamFX[A] && FoamFX[A]->GetAsset())
+        {
+            if (bBreaking)
+            {
+                // Foam is the white wash ON the water at the crest. It spawns a
+                // short distance ABOVE the analytic water level so the desktop
+                // fluid-sim surface (its own heightfield) never buries it — the
+                // additive patch reads as foam riding the surface, not a detached
+                // cloud. Scale with crest height: bigger breaks foam wider.
+                const double FoamY=LipY+40.;
+                const double FoamZ=(Director ? Director->GetWaterHeightAt(AX,FoamY) : -50.)+3.;
+                FoamFX[A]->SetWorldLocation(FVector(AX,FoamY,FoamZ));
+                FoamFX[A]->SetWorldScale3D(FVector(SprayScale));
+                if (!FxOn[19+A]) { FoamFX[A]->Activate(true); FxOn[19+A]=true; }
+            }
+            else if (FxOn[19+A]) { FoamFX[A]->Deactivate(); FxOn[19+A]=false; }
         }
     }
     if (MistFX && MistFX->GetAsset())
@@ -317,12 +396,12 @@ void ABorn2FlapSurf::Tick(float Dt)
         const bool bMistOn=SprayAmount>0.4f;
         if (bMistOn)
         {
-            if (!FxOn[10]) { MistFX->Activate(true); FxOn[10]=true; }
+            if (!FxOn[18]) { MistFX->Activate(true); FxOn[18]=true; }
             const double MistY=Born2FlapSurf::Shore(CX)+150.;
-            const double MistZ=(Director ? Director->GetWaterHeightAt(CX,MistY) : -50.)+40.;
+            const double MistZ=(Director ? Director->GetOceanLevel() : -50.)+40.;
             MistFX->SetWorldLocation(FVector(CX,MistY,MistZ));
         }
-        else if (FxOn[10]) { MistFX->Deactivate(); FxOn[10]=false; }
+        else if (FxOn[18]) { MistFX->Deactivate(); FxOn[18]=false; }
     }
 
     // Rock spray: exactly one burst per crest passage per rock (rising-edge

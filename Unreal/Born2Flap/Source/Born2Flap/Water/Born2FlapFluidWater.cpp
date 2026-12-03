@@ -1,5 +1,7 @@
 // BORN 2 FLAP — desktop-only Niagara Fluids water (real Shallow-Water sim).
 #include "Water/Born2FlapFluidWater.h"
+#include "Water/Born2FlapWaterDirector.h"
+#include "Rendering/Born2FlapGraphics.h"
 
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
@@ -7,6 +9,21 @@
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "Water/Born2FlapSurf.h"
+#include "EngineUtils.h"
+#include "Camera/CameraActor.h"
+#include "GameFramework/PlayerController.h"
+#include "HighResScreenshot.h"
+#include "Misc/Paths.h"
+#include "NiagaraSystemInstanceController.h"
+#include "NiagaraSystemInstance.h"
+#include "NiagaraEmitterInstance.h"
+#include "NiagaraDataInterfaceRenderTarget2D.h"
+#include "UObject/UObjectIterator.h"
+#include "Misc/FileHelper.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/Material.h"
+#include "Components/MeshComponent.h"
 
 // Console toggle so a desktop build can A/B the fluid sim against the legacy
 // WPO surf strip without a rebuild. Default on for desktop, off elsewhere.
@@ -39,11 +56,25 @@ ABorn2FlapFluidWater::ABorn2FlapFluidWater()
 
 bool ABorn2FlapFluidWater::IsFluidWaterEnabled()
 {
+    // The master WaveSim checkbox gates the whole wave simulation; when it is
+    // off we disable the Niagara Fluids shallow-water sim as well as the WPO
+    // surf strip (see Born2FlapGraphics::GetWaveSim).
+    if (!Born2FlapGraphics::GetWaveSim())
+        return false;
 #if PLATFORM_DESKTOP
     return CVarB2FNiagaraFluidWater.GetValueOnAnyThread() != 0;
 #else
     return false;
 #endif
+}
+
+bool ABorn2FlapFluidWater::HasActiveSurface(UWorld* World)
+{
+    if (!World || !IsFluidWaterEnabled()) return false;
+    for (TActorIterator<ABorn2FlapFluidWater> It(World); It; ++It)
+        if (It->bPositioned && It->FluidComponent && It->FluidComponent->IsActive()
+            && It->FluidComponent->GetAsset() && It->FluidComponent->GetAsset()->IsReadyToRun()) return true;
+    return false;
 }
 
 ABorn2FlapFluidWater* ABorn2FlapFluidWater::SpawnIfSupported(UWorld* World, FVector Location)
@@ -82,8 +113,27 @@ void ABorn2FlapFluidWater::SpawnFluidSim()
     }
 
     FluidComponent->SetAsset(System);
-    FluidComponent->SetWorldLocation(GetActorLocation());
-    FluidComponent->Activate(true);
+    SurfRenderTarget=NewObject<UTextureRenderTarget2D>(this);
+    SurfRenderTarget->RenderTargetFormat=RTF_RGBA16f;
+    SurfRenderTarget->bCanCreateUAV=true;
+    SurfRenderTarget->InitAutoFormat(384,192);
+    SurfRenderTarget->UpdateResourceImmediate(true);
+    FluidComponent->SetVariableTextureRenderTarget(TEXT("User.SurfRenderTarget"),SurfRenderTarget);
+    FluidComponent->SetVariableVec2(TEXT("User.WorldGridSize"), FVector2D(24000,12000));
+    FluidComponent->SetVariableInt(TEXT("User.ResolutionMaxAxis"), 384);
+    FluidComponent->SetVariableFloat(TEXT("User.BottomDepth"), -420.f);
+    // The fluid sim surface must sit at the SAME world height as the analytic
+    // ocean (OceanLevel = -50) and the breaking-surf strip (M_BreakingSurf WPO
+    // LiquidZ = OceanLevel + ...). The old "ocean at Z=0" hardcode left the
+    // heightfield 50 cm above the Gerstner crests, burying the surf mesh, foam
+    // and spray INSIDE the transparent fluid — which read as "no foam/spray".
+    float OceanZ = -50.0f;
+    if (const AShiomoriWaterDirector* Dir = AShiomoriWaterDirector::Get(GetWorld()))
+        OceanZ = Dir->GetOceanLevel();
+    FVector Origin = GetActorLocation();
+    Origin.Z = OceanZ;
+    FluidComponent->SetWorldLocation(Origin);
+    // Tick places the patch at the shoreline before any particles are spawned.
 
     LogExposedParameters();
     UE_LOG(LogTemp, Display, TEXT("[FluidWater] Niagara Fluids Shallow-Water sim active (%s)."), *System->GetName());
@@ -107,21 +157,126 @@ void ABorn2FlapFluidWater::LogExposedParameters() const
 #endif
 }
 
+void ABorn2FlapFluidWater::BindFoamSurface()
+{
+    const auto Origin=FluidComponent->GetComponentLocation();
+    for(TActorIterator<AActor> It(GetWorld());It;++It)
+    {
+        TInlineComponentArray<UMeshComponent*> Components(*It);
+        for(auto* Component:Components)
+            for(int Slot=0;Slot<Component->GetNumMaterials();++Slot)
+                if(auto* Material=Component->GetMaterial(Slot))
+                {
+                    const FString Path=Material->GetMaterial()->GetPathName();
+                    if(Path!=TEXT("/Game/Shiomori/Materials/M_Water.M_Water") && Path!=TEXT("/Game/Weather/M_BreakingSurf.M_BreakingSurf")) continue;
+                    auto* MID=Cast<UMaterialInstanceDynamic>(Material);
+                    if(!MID) MID=Component->CreateDynamicMaterialInstance(Slot);
+                    if(!MID) continue;
+                    MID->SetTextureParameterValue(TEXT("SurfFoamGrid"),SurfRenderTarget);
+                    MID->SetVectorParameterValue(TEXT("SurfFoamOrigin"),FLinearColor(Origin.X,Origin.Y,Origin.Z,0));
+                    MID->SetVectorParameterValue(TEXT("SurfFoamSize"),FLinearColor(24000,12000,0,0));
+                    MID->SetScalarParameterValue(TEXT("SurfFoamEnabled"),IsFluidWaterEnabled() && bPositioned?1.f:0.f);
+                }
+    }
+}
+
 void ABorn2FlapFluidWater::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
 
-    if (!FluidComponent || !bFollowCamera)
+    if (!FluidComponent)
         return;
+
+    FluidComponent->SetVariableFloat(TEXT("User.SurfTime"),GetWorld()->GetTimeSeconds());
+    FluidComponent->SetVariableFloat(TEXT("User.SurfDelta"),FMath::Clamp(DeltaSeconds,0.001f,0.5f));
+    FoamBindTimer-=DeltaSeconds;
+    if(FoamBindTimer<=0) { BindFoamSurface(); FoamBindTimer=.25f; }
+
+    // Master WaveSim checkbox: deactivate the fluid sim while off so the sea
+    // flattens entirely (the WPO surf strip is silenced the same way in
+    // ABorn2FlapSurf::Tick), then resume when the toggle comes back on.
+    if (!IsFluidWaterEnabled() || !FluidComponent->GetAsset())
+    {
+        if (FluidComponent->IsActive())
+            FluidComponent->Deactivate();
+        return;
+    }
+    if (!bFollowCamera)
+        return;
+
+    if (FParse::Param(FCommandLine::Get(),TEXT("B2FFluidReview")))
+    {
+        ReviewTime += DeltaSeconds;
+        if (!ReviewCamera)
+        {
+            const FVector Location(0,12500,1400), Target(0,10500,0);
+            ReviewCamera=GetWorld()->SpawnActor<ACameraActor>(Location,(Target-Location).Rotation());
+            if(auto* PC=UGameplayStatics::GetPlayerController(this,0)) { PC->SetViewTarget(ReviewCamera); PC->ConsoleCommand(TEXT("showhud")); PC->ConsoleCommand(TEXT("r.MotionBlurQuality 0")); }
+        }
+        if(ReviewTime>(ReviewShot<3?15.f+ReviewShot*10.f:37.f) && ReviewShot<4)
+        {
+            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("FluidReview_%d.png"),ReviewShot),false,false);
+            if(auto Controller=FluidComponent->GetSystemInstanceController())
+                if(auto* Instance=Controller->GetSystemInstance_Unsafe())
+                {
+                    for(const auto& E:Instance->GetEmitters())
+                        UE_LOG(LogTemp,Display,TEXT("FLUID_REVIEW particles=%d"),E->GetNumParticles());
+                    for(TObjectIterator<UNiagaraDataInterfaceRenderTarget2D> It;It;++It)
+                        if(auto* Data=static_cast<FRenderTarget2DRWInstanceData_GameThread*>(Instance->FindDataInterfaceInstanceData(*It));Data && Data->TargetTexture)
+                        {
+                            TArray<FFloat16Color> Pixels;
+                            if(Data->TargetTexture->GameThread_GetRenderTargetResource()->ReadFloat16Pixels(Pixels))
+                            {
+                                FVector4f Lo(FLT_MAX),Hi(-FLT_MAX);
+                                for(const auto& P:Pixels) for(int C=0;C<4;++C)
+                                {const float V=P.GetFloats().Component(C); Lo[C]=FMath::Min(Lo[C],V);Hi[C]=FMath::Max(Hi[C],V);}
+                                UE_LOG(LogTemp,Display,TEXT("FLUID_GRID %s %dx%d min=%s max=%s"),*It->GetName(),Data->TargetTexture->SizeX,Data->TargetTexture->SizeY,*Lo.ToString(),*Hi.ToString());
+                                FString Csv=TEXT("y,r,g,b,a\n");
+                                const int W=Data->TargetTexture->SizeX;
+                                for(int Y=0;Y<Data->TargetTexture->SizeY;++Y)
+                                {const auto P=Pixels[Y*W+W/2].GetFloats();Csv+=FString::Printf(TEXT("%d,%g,%g,%g,%g\n"),Y,P.R,P.G,P.B,P.A);}
+                                FFileHelper::SaveStringToFile(Csv,*(FPaths::ProjectSavedDir()/FString::Printf(TEXT("FluidGrid_%s_%d.csv"),*It->GetName(),ReviewShot)));
+                            }
+                        }
+                }
+            ++ReviewShot;
+            if(ReviewShot==1)
+            {
+                const FVector Location(0,18000,5500),Target(0,13000,-50);
+                ReviewCamera->SetActorLocationAndRotation(Location,(Target-Location).Rotation());
+            }
+            if(ReviewShot==2)
+            {
+                const FVector Location(1000,13000,1000),Target(0,11200,-50);
+                ReviewCamera->SetActorLocationAndRotation(Location,(Target-Location).Rotation());
+            }
+        }
+        if(ReviewTime>58) { UE_LOG(LogTemp,Display,TEXT("FLUID_REVIEW_DONE")); FGenericPlatformMisc::RequestExit(false); }
+    }
 
     if (APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0))
     {
         const FVector CamLoc = Cam->GetCameraLocation();
-        if (!LastCameraLocation.Equals(CamLoc, 1.0f))
+        // Move only between overlapping fixed patches. Moving a live grid each
+        // frame teleports its fluid and particles; a patch change resets both.
+        if (!bPositioned || FMath::Abs(CamLoc.X-LastCameraLocation.X)>7000.f)
         {
-            LastCameraLocation = CamLoc;
-            // Keep the sim grid centred on the camera's ground column (ocean at Z=0).
-            FluidComponent->SetWorldLocation(FVector(CamLoc.X, CamLoc.Y, 0.0f));
+            LastCameraLocation = FVector(FMath::GridSnap(CamLoc.X,4000.0),0,0);
+            // Keep the sim grid centred on the camera's ground column, pinned to
+            // the analytic ocean level so the fluid surface lines up with the
+            // breaking-surf strip and the foam/spray anchors.
+            float OceanZ = -50.0f;
+            if (const AShiomoriWaterDirector* Dir = AShiomoriWaterDirector::Get(GetWorld()))
+                OceanZ = Dir->GetOceanLevel();
+            const FVector Origin(LastCameraLocation.X,Born2FlapSurf::Shore(LastCameraLocation.X)+3000,OceanZ);
+            FluidComponent->SetWorldLocation(Origin);
+            FluidComponent->SetVariableVec3(TEXT("User.SurfOrigin"),Origin);
+            FluidComponent->ReinitializeSystem();
+            bPositioned=true;
+            UE_LOG(LogTemp,Display,TEXT("[FluidWater] coast patch origin=%s size=24000x12000 resolution=384"),*Origin.ToString());
         }
+        if(const auto* Dir=AShiomoriWaterDirector::Get(GetWorld()))
+            FluidComponent->SetVariableFloat(TEXT("User.BreakStrength"),Dir->GetParameters().ShoreBreakIntensity);
+        if(!FluidComponent->IsActive()) FluidComponent->Activate(true);
     }
 }

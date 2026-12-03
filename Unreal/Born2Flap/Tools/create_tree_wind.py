@@ -1,4 +1,4 @@
-"""Wind-driven tree/foliage sway (World Position Offset), v4 lean-physics model.
+"""Wind-driven tree/foliage sway (World Position Offset), v5 lean-physics model.
 
 Run after create_nature_assets.py / create_ravenstonefield_assets.py /
 finish_weather_assets.py via UnrealEditor-Cmd -ExecutePythonScript (see
@@ -46,6 +46,12 @@ The amplitude constants below are in centimetres (UE world units) at s = 1
 (full 8 m/s+ wind, peak gust envelope); flutter/speed constants are in Hz.
 Tweak them here and re-run to re-tune the look.
 
+v5 scales the previous horizontal deformation by 1.5, retaining quadratic
+wind loading and recomputing bow shortening from the stronger bend. Palm
+leaf cards additionally bend and flutter in a smooth, spatially varying
+gust field. Their edges move out of phase to give a small rolling twist;
+this deforms the existing cards, not separately rigged texture leaflets.
+
 Idempotence: any existing node carrying a 'B2F TreeWind WPO v*' desc is
 deleted first, so re-running always rebuilds the latest model.
 """
@@ -56,17 +62,20 @@ ela = u.EditorAssetLibrary
 assets = u.AssetToolsHelpers.get_asset_tools()
 
 MPC_PATH = '/Game/Weather/MPC_Weather'
-MARKER = 'B2F TreeWind WPO v4'
+MARKER = 'B2F TreeWind WPO v5'
 STRIP = 'B2F TreeWind WPO v'
 
 # Saturation: full sway at ~5.5 m/s (quadratic below — drag ~ v^2). The lower
 # threshold means the typical 2.5-4 m/s field already bends foliage hard, so
 # the wind is readable on the plants instead of only at storm force.
 SAT = 0.18
+# Scale deformation, not MPC wind speed (which also drives water and weather).
+BEND_GAIN = 1.5
 
 
 def node(m, kind, **kw):
     n = lib.create_material_expression(m, getattr(u, 'MaterialExpression' + kind))
+    n.set_editor_property('desc', MARKER + ' input')
     for k, v in kw.items():
         n.set_editor_property(k, v)
     return n
@@ -152,6 +161,14 @@ def world_pos(material):
 
 
 def strip_old(material):
+    # Older weather rebuilds invalidated the Wind binding, including orphaned
+    # input nodes left by v4. Repair those before compiling the new graph.
+    for e in lib.get_material_expressions(material):
+        if isinstance(e, u.MaterialExpressionCollectionParameter):
+            collection = e.get_editor_property('collection')
+            if collection and collection.get_path_name().split('.')[0] == MPC_PATH:
+                if str(e.get_editor_property('parameter_name')) == 'None':
+                    e.set_editor_property('parameter_name', 'Wind')
     stale = [e for e in lib.get_material_expressions(material)
              if (e.get_editor_property('desc') or '').startswith(STRIP)]
     for e in stale:
@@ -178,6 +195,7 @@ def add_weed_wpo(mpc, material, lean, surge, flutter_amp, flutter_hz):
     gust-modulated flutter keeps the heads alive. A gust front lays the
     meadow over in a wave, same frozen-turbulence field as the trees.
     """
+    lean, surge, flutter_amp = (v * BEND_GAIN for v in (lean, surge, flutter_amp))
     strip_old(material)
     wind = node(material, 'CollectionParameter', collection=mpc, parameter_name='Wind')
     wp = world_pos(material)
@@ -210,6 +228,7 @@ def add_weed_wpo(mpc, material, lean, surge, flutter_amp, flutter_hz):
 
 
 def add_wind_wpo(mpc, material, lean, surge, sway, flutter_amp, flutter_hz, wave, sway_hz, taper, gk):
+    lean, surge, sway, flutter_amp = (v * BEND_GAIN for v in (lean, surge, sway, flutter_amp))
     strip_old(material)
     wind = node(material, 'CollectionParameter', collection=mpc, parameter_name='Wind')
     wp = world_pos(material)
@@ -281,6 +300,7 @@ def add_palm_wpo(mpc, material, lean, surge, sway, frond, twist, taper):
     trunk and crown never separate at the seam; frond/twist are crown-only
     (zero for the trunk slot).
     """
+    lean, surge, sway, frond, twist = (v * BEND_GAIN for v in (lean, surge, sway, frond, twist))
     strip_old(material)
     wind = node(material, 'CollectionParameter', collection=mpc, parameter_name='Wind')
     wp = world_pos(material)
@@ -318,8 +338,21 @@ def add_palm_wpo(mpc, material, lean, surge, sway, frond, twist, taper):
         'off.x += -d.y * twistb;\n'
         'off.y += d.x * twistb;\n'
         'off.z -= min(0.5 * amp * amp / H * hn, H * hn) * 0.6;\n'
+        # Smooth spatial phases: no per-vertex random hashes or atan2 seams.
+        # The imported fronds are leaf cards, so use a continuous field across
+        # each card, including matching vertices on its reverse face.
+        'float2 radial = rel.xy / max(r, 1.0);\n'
+        'float2 across = float2(-radial.y, radial.x);\n'
+        'float localMask = smoothstep(0.10, 0.75, r / max(R, 1.0));\n'
+        'float leafPhase = ph + dot(rel.xy / max(R, 1.0), float2(9.7, 13.1)) + rel.z / H * 17.0;\n'
+        'float flutterWave = 0.62*sin(T*6.28318*(1.7+0.12*len)+leafPhase) + 0.38*sin(T*6.28318*2.83-leafPhase*1.37);\n'
+        'float rollWave = sin(T*6.28318*1.13 + leafPhase*0.73);\n'
+        'float leafLoad = s * localMask * %f * (0.35+0.65*env);\n'
+        'off += d * leafLoad * (0.45 + 0.18*flutterWave);\n'
+        'off.xy += across * leafLoad * 0.22 * rollWave;\n'
+        'off.z += leafLoad * (0.28*flutterWave - 0.22*localMask);\n'
         'return off;'
-    ) % (taper, lean, surge, sway, frond, twist)
+    ) % (taper, lean, surge, sway, frond, twist, frond * 0.22)
     wpo = custom(material, code, {'Wind': wind, 'WP': wp, 'OP': op, 'OB': ob, 'T': t}, 3)
     wpo.set_editor_property('desc', MARKER)
     output(wpo, 'WORLD_POSITION_OFFSET')
@@ -401,6 +434,7 @@ PALM = [
 def main():
     mpc = ensure_wind_mpc()
     added = skipped = missing = 0
+    failures = []
     for tier in (FOLIAGE, GRASS, BARK):
         for path, lean, surge, sway, flut, hz, wave, sway_hz, taper, gk in tier:
             if not ela.does_asset_exist(path):
@@ -416,7 +450,7 @@ def main():
                 if changed:
                     rc = lib.recompile_material(m)
                     if len(rc) != 0:
-                        u.log_warning('B2F_TREEWIND compile errors in %s: %s' % (path, ' | '.join(rc)))
+                        raise RuntimeError('compile errors: ' + ' | '.join(rc))
                     if not ela.save_loaded_asset(m):
                         raise RuntimeError('could not save ' + path)
                     added += 1
@@ -424,6 +458,7 @@ def main():
                 else:
                     skipped += 1
             except Exception as exc:
+                failures.append((path, str(exc)))
                 u.log_warning('B2F_TREEWIND failed %s: %s' % (path, exc))
     for path, lean, surge, flut, hz in WEEDS:
         if not ela.does_asset_exist(path):
@@ -439,7 +474,7 @@ def main():
             if changed:
                 rc = lib.recompile_material(m)
                 if len(rc) != 0:
-                    u.log_warning('B2F_TREEWIND compile errors in %s: %s' % (path, ' | '.join(rc)))
+                    raise RuntimeError('compile errors: ' + ' | '.join(rc))
                 if not ela.save_loaded_asset(m):
                     raise RuntimeError('could not save ' + path)
                 added += 1
@@ -447,6 +482,7 @@ def main():
             else:
                 skipped += 1
         except Exception as exc:
+            failures.append((path, str(exc)))
             u.log_warning('B2F_TREEWIND failed %s: %s' % (path, exc))
     for path, lean, surge, sway, frond, twist, taper in PALM:
         if not ela.does_asset_exist(path):
@@ -462,7 +498,7 @@ def main():
             if changed:
                 rc = lib.recompile_material(m)
                 if len(rc) != 0:
-                    u.log_warning('B2F_TREEWIND compile errors in %s: %s' % (path, ' | '.join(rc)))
+                    raise RuntimeError('compile errors: ' + ' | '.join(rc))
                 if not ela.save_loaded_asset(m):
                     raise RuntimeError('could not save ' + path)
                 added += 1
@@ -470,7 +506,10 @@ def main():
             else:
                 skipped += 1
         except Exception as exc:
+            failures.append((path, str(exc)))
             u.log_warning('B2F_TREEWIND failed %s: %s' % (path, exc))
+    if failures:
+        raise RuntimeError('B2F_TREEWIND_FAILED ' + repr(failures))
     u.log('B2F_TREEWIND_READY added=%d skipped=%d missing=%d' % (added, skipped, missing))
 
 

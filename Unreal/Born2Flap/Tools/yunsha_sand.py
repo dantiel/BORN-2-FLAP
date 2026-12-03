@@ -71,7 +71,8 @@ float2 uv0=q/Widths.x,uv1=q/Widths.y,uv2=q/Widths.z;
 float2 g0=(Texture2DSample(R0,R0Sampler,uv0).rg*2.0-1.0)*5.0;
 float2 g1=(Texture2DSample(R1,R1Sampler,uv1).rg*2.0-1.0)*5.0;
 float2 g2=(Texture2DSample(R2,R2Sampler,uv2).rg*2.0-1.0)*5.0;
-float region=saturate(0.5+1.4*relief.gnoise(P.xy/1300.0));
+// Broad 180m wind provinces, with overlapping blends over tens of metres.
+float region=saturate(0.5+0.85*relief.gnoise(P.xy/18000.0));
 float2 grad=lerp(lerp(g0,g1,smoothstep(0.0,0.5,region)),g2,smoothstep(0.5,1.0,region));
 // Texture mips filter the simulated slopes at distance, without an abrupt
 // arbitrary fade that erased visible ripples in open ground.

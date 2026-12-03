@@ -99,6 +99,21 @@ void ABorn2FlapFlightPawn::LoadFlightPreferences()
         Config.GetFloat(TEXT("Controls"),born2flap::tuning::Key(Field),Value);
         SetTuning(Field,Value);
     }
+    // Simulation (solver accuracy vs. cost) — shared with the app settings and
+    // mirrored by MenuSettingsLoad; keep the two loaders in lockstep.
+    {
+        double SolverTol = SolverTolerance;
+        Config.GetDouble(TEXT("Simulation"),TEXT("SolverTolerance"),SolverTol);
+        SolverTolerance = FMath::IsFinite(SolverTol) ? FMath::Clamp(SolverTol,1e-7,1e-3) : 1e-5;
+        int32 SolverIter = SolverMaxIterations;
+        Config.GetInt(TEXT("Simulation"),TEXT("SolverMaxIterations"),SolverIter);
+        SolverMaxIterations = FMath::Clamp(SolverIter,2,40);
+        int32 SolverHz = SolverRateHz;
+        Config.GetInt(TEXT("Simulation"),TEXT("SolverRateHz"),SolverHz);
+        // Snap legacy/free values into the discrete 60/120/240 Hz ladder so the
+        // selector and the running solver can never disagree.
+        SolverRateHz = (SolverHz >= 180) ? 240 : (SolverHz >= 90 ? 120 : 60);
+    }
     // Bird silhouette: only an explicit menu choice persists; -1 means "use the
     // level's default silhouette" (BeginPlay falls back on DefaultBirdModel()).
     int32 SavedModel = -1;
@@ -142,6 +157,9 @@ void ABorn2FlapFlightPawn::SaveFlightPreferences()
     Config.SetFloat(TEXT("Audio"),TEXT("WingbeatVolume"),WingbeatVolume);
     Config.SetFloat(TEXT("Audio"),TEXT("FootstepVolume"),FootstepVolume);
     Config.SetDouble(TEXT("Controls"),TEXT("SpeedModifier"),Desktop.speedModifier);
+    Config.SetDouble(TEXT("Simulation"),TEXT("SolverTolerance"),SolverTolerance);
+    Config.SetInt64(TEXT("Simulation"),TEXT("SolverMaxIterations"),SolverMaxIterations);
+    Config.SetInt64(TEXT("Simulation"),TEXT("SolverRateHz"),SolverRateHz);
     for(int32 Axis=0;Axis<3;++Axis)
         Config.SetDouble(TEXT("Mouse"),*FString::Printf(TEXT("Gain%d"),Axis),MouseGains[Axis]);
     for(uint8 I=0;I<uint8(ETuningField::Count);++I)

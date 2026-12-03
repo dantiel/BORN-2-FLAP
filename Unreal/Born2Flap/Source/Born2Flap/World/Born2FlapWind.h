@@ -39,4 +39,22 @@ namespace Born2FlapWind
     // Zero when calm, unsampled, or on the windward side. Returns a downward
     // value (<=0) so callers can `Result.Z += ...` directly.
     double LeeDraft(const FVector& P, const FVector& Wind, FHeightSampler Height);
+
+    // Building-edge vortex street [m/s]: alternating Kármán vortices shed from
+    // sharp obstacle edges (warehouse roofs, canopy rims, cliff lips). A bird
+    // crossing the wake feels a coherent transverse push that flips sign each
+    // half period. Zero when calm, unsampled, or far from any sharp edge.
+    FVector EdgeVortices(const FVector& P, const FVector& Wind, FHeightSampler Height, double Time);
+
+    // Gusty-weather downburst / fallwind [m/s]: a deterministic, intermittent
+    // microburst column that sinks aloft and spreads radially near the ground.
+    // GustLevel 0..1 gates it — calm weather has no fallwinds. Returns signed
+    // velocity (downward core + near-ground outflow) to add straight onto Wind.
+    FVector Downburst(const FVector& P, double Time, double GustLevel);
+
+    // Surface-reflected wind [m/s]: near any solid surface the impenetrable
+    // boundary redirects the flow into ground-parallel motion. The vertical
+    // component is suppressed and the horizontal wind follows the local slope,
+    // decaying through a thin shear layer. Zero far from the surface.
+    FVector GroundReflection(const FVector& P, const FVector& Wind, FHeightSampler Height);
 }

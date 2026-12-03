@@ -20,6 +20,7 @@
 #include "Rendering/SlateRenderer.h"
 #include "UI/Born2FlapUiTheme.h"
 #include "UI/Born2FlapLoading.h"
+#include "ShaderCore.h"
 
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
@@ -217,6 +218,10 @@ public:
     virtual void StartupModule() override
     {
         FDefaultGameModuleImpl::StartupModule();
+        // Map /Project → <project root> so the global wind-field shader
+        // (/Project/Shaders/Private/Born2FlapWindField.usf) resolves to the
+        // checked-in source file and cooks into the shader cache.
+        AddShaderSourceDirectoryMapping(TEXT("/Born2Flap"), FPaths::ProjectDir()/TEXT("Shaders"));
 #if PLATFORM_WINDOWS
         PinSplashWindowTopmost();
 #endif

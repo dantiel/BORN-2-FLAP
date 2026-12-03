@@ -1,20 +1,48 @@
 // Born2FlapMrubyHost.cpp — in-process mruby embed for the Ruby Brain UI.
 //
-// Only compiled into a functional VM on iOS, where the static libmruby.a is
-// linked (see Born2Flap.Build.cs). On other platforms the class is a stub so
-// the UIBridge keeps a single member type; desktop keeps the child-process
-// Brain (real Ruby interpreter) for the dev workflow.
+// Only compiled into a functional VM on iOS/Android, where the static
+// libmruby.a is linked (see Born2Flap.Build.cs). On other platforms the class
+// is a stub so the UIBridge keeps a single member type; desktop keeps the
+// child-process Brain (real Ruby interpreter) for the dev workflow.
 
 #include "UI/Born2FlapMrubyHost.h"
 
-#if PLATFORM_IOS
+#if PLATFORM_IOS || PLATFORM_ANDROID
 
 #include <stdio.h>
+
+#include "Misc/FileHelper.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
 
 #include <mruby.h>
 #include <mruby/compile.h>
 #include <mruby/string.h>
 #include <mruby/error.h>
+
+#if PLATFORM_ANDROID
+// Android: the Brain tree is embedded in the binary (see
+// Tools/gen-brain-assets.rb -> born2flap_brain_assets.inc); extract it to a
+// real filesystem so mruby's require/fopen can read it (APK assets live inside
+// a zip, invisible to the C standard library). Runs once per Initialize.
+#include "born2flap_brain_assets.inc"
+
+static void ExtractEmbeddedBrain(const FString& BrainRoot)
+{
+    UE_LOG(LogTemp, Log, TEXT("Born2FlapMrubyHost: extracting embedded Brain to '%s'"), *BrainRoot);
+    IFileManager& FM = IFileManager::Get();
+    for (int32 I = 0; I < B2F_BRAIN_ASSET_COUNT; ++I)
+    {
+        const FBorn2FlapBrainAsset& A = B2F_BRAIN_ASSETS[I];
+        const FString Dest = BrainRoot / A.RelPath;
+        FM.MakeDirectory(*FPaths::GetPath(Dest), true);
+        TArray<uint8> Bytes;
+        Bytes.SetNumUninitialized(A.Size);
+        FMemory::Memcpy(Bytes.GetData(), A.Bytes, A.Size);
+        FFileHelper::SaveArrayToFile(Bytes, *Dest);
+    }
+}
+#endif // PLATFORM_ANDROID
 
 // Opaque implementation (defined here only, so the header never includes mruby).
 struct FBorn2FlapMrubyImpl
@@ -105,6 +133,10 @@ bool FBorn2FlapMrubyHost::Initialize(const FString& BrainRoot)
     Shutdown();
     LastError.Empty();
 
+#if PLATFORM_ANDROID
+    ExtractEmbeddedBrain(BrainRoot);
+#endif
+
     Impl = new FBorn2FlapMrubyImpl();
     Impl->Mrb = mrb_open();
     if (!Impl->Mrb)
@@ -148,6 +180,15 @@ bool FBorn2FlapMrubyHost::LoadScript(const FString& AbsolutePath)
     mrb_protect_error(Impl->Mrb, LoadFileBody, const_cast<char*>(PathUtf8.Get()), &bState);
     if (bState)
     {
+        // Surface the actual Ruby exception via UE_LOG — stderr (which
+        // mrb_print_error writes to) is not captured to logcat on Android.
+        mrb_value Exc = mrb_obj_value(Impl->Mrb->exc);
+        if (!mrb_nil_p(Exc))
+        {
+            mrb_value Insp = mrb_inspect(Impl->Mrb, Exc);
+            UE_LOG(LogTemp, Error, TEXT("[mruby] exception loading '%s': %s"),
+                *AbsolutePath, UTF8_TO_TCHAR(RSTRING_PTR(Insp)));
+        }
         mrb_print_error(Impl->Mrb);
         LastError = FString::Printf(TEXT("Ruby error loading '%s'"), *AbsolutePath);
     }
@@ -182,13 +223,13 @@ bool FBorn2FlapMrubyHost::Tick(const FString& TelemetryJson, TArray<uint8>& OutF
     return OutFrames.Num() > 0;
 }
 
-#else // !PLATFORM_IOS — stub (libmruby is linked on iOS only)
+#else // !(PLATFORM_IOS || PLATFORM_ANDROID) — stub (libmruby linked on mobile only)
 
 FBorn2FlapMrubyHost::FBorn2FlapMrubyHost() = default;
 FBorn2FlapMrubyHost::~FBorn2FlapMrubyHost() = default;
 void FBorn2FlapMrubyHost::Shutdown() {}
 bool FBorn2FlapMrubyHost::IsActive() const { return false; }
-bool FBorn2FlapMrubyHost::Initialize(const FString&) { LastError = TEXT("mruby host is iOS-only"); return false; }
+bool FBorn2FlapMrubyHost::Initialize(const FString&) { LastError = TEXT("mruby host is iOS/Android-only"); return false; }
 bool FBorn2FlapMrubyHost::Tick(const FString&, TArray<uint8>&) { return false; }
 
-#endif // PLATFORM_IOS
+#endif // PLATFORM_IOS || PLATFORM_ANDROID

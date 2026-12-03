@@ -29,6 +29,7 @@
 #include "World/Born2FlapNeonVoid.h"
 #include "World/Born2FlapYunsha.h"
 #include "UI/Born2FlapUIBridge.h"
+#include "UI/Born2FlapTouchControls.h"
 #include "UI/Born2FlapRadio.h"
 #include "UI/Born2FlapI18n.h"
 #include "UI/Born2FlapSplash.h"
@@ -535,6 +536,17 @@ void ABorn2FlapGameMode::BeginPlay()
         BrainParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
         BrainBridge = GetWorld()->SpawnActor<ABorn2FlapUIBridge>(FVector::ZeroVector, FRotator::ZeroRotator, BrainParams);
     }
+
+#if PLATFORM_IOS || PLATFORM_ANDROID
+    // Mobile action bar (THROW/POI/CAM/MENU/HIDE) + latched throttle lever.
+    // The Brain authors the cockpit/radio/rc/poi panels; these two touch
+    // affordances were never ported to UMGHAML, so they stay a native overlay.
+    {
+        FActorSpawnParameters TouchParams;
+        TouchParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        GetWorld()->SpawnActor<ABorn2FlapTouchControls>(FVector::ZeroVector, FRotator::ZeroRotator, TouchParams);
+    }
+#endif
     const bool bBrain = IsBrainActive();
     if (!bBrain)
     {
@@ -1503,6 +1515,34 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         Born2FlapGraphics::ApplySurfSpray(V);
         return;
     }
+    // WAVE SIMULATION — master on/off checkbox. Gates BOTH wave systems (the
+    // Niagara Fluids shallow-water sim and the WPO breaking-surf strip + its
+    // foam/spray emitters) so the sea can be flattened entirely for perf or
+    // debugging. 0 = off, 1 = on.
+    if (Action == TEXT("visual.wave_sim"))
+    {
+        const bool bOn = Value > .5f;
+        Born2FlapGraphics::SaveWaveSim(bOn);
+        Born2FlapGraphics::ApplyWaveSim(bOn);
+        return;
+    }
+    // INPUT VISUALIZER — the F9 overlay's two behaviours (MOUSE INDICATOR:
+    // AUTO/OFF, RC STICKS: AUTO/ALWAYS ON). Stored in [Graphics] and applied
+    // live through the cached getters so the HUD re-reads them every frame.
+    if (Action == TEXT("visual.mouse_indicator"))
+    {
+        const bool bAuto = Value > .5f;
+        Born2FlapGraphics::SaveMouseVisualizerAuto(bAuto);
+        Born2FlapGraphics::ApplyMouseVisualizerAuto(bAuto);
+        return;
+    }
+    if (Action == TEXT("visual.rc_sticks"))
+    {
+        const bool bAlways = Value > .5f;
+        Born2FlapGraphics::SaveRcVisualizerAlwaysOn(bAlways);
+        Born2FlapGraphics::ApplyRcVisualizerAlwaysOn(bAlways);
+        return;
+    }
     auto* ActiveBird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this,0));
     auto* ActiveRc = ActiveBird ? ActiveBird->GetRcControllerMutable() : BrainRc.Get();
     if (Action.StartsWith(TEXT("rc.axis.")) || Action.StartsWith(TEXT("rc.invert.")) || Action.StartsWith(TEXT("rc.learn.axis."))) {
@@ -1546,6 +1586,9 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         else if(Action==TEXT("camera.freelook.invert")) S.bFreeLookInvert=Value>.5f;
         else if(Action==TEXT("control.expo")) S.ControlExpo=FMath::Clamp(Value/100.f,0.f,1.f);
         else if(Action==TEXT("mouse.speed")) S.SpeedModifier=Value;
+        else if(Action==TEXT("simulation.tolerance")) S.SolverTolerance=FMath::Pow(10.0,FMath::Lerp(-7.0,-3.0,FMath::Clamp(Value/100.f,0.f,1.f)));
+        else if(Action==TEXT("simulation.iterations")) S.SolverMaxIterations=FMath::Clamp(FMath::RoundToInt(Value),2,40);
+        else if(Action==TEXT("simulation.rate")) { static const int32 HzTable[3]={60,120,240}; S.SolverRateHz=HzTable[FMath::Clamp(FMath::RoundToInt(Value),0,2)]; }
         else if(Action.StartsWith(TEXT("mouse.gain."))) S.MouseGains[FMath::Clamp(FCString::Atoi(*Action.Mid(11)),0,2)]=Value;
         else if(Action==TEXT("mouse.reset")) S.MouseGains=FVector(1,-1,1);
         else if(Action==TEXT("flight.safety")) S.FlightSafety=Value;
@@ -1751,7 +1794,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if (Action == TEXT("bird.select"))
     {
         if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
-            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 8));
+            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 9));
         return;
     }
     if (Action == TEXT("radio.play") || Action == TEXT("radio.volume") || Action == TEXT("radio.mute"))
@@ -1897,6 +1940,37 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if (Action == TEXT("audio.footsteps"))
     {
         if(auto* Bird=Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this,0))) Bird->SetFootstepVolume(Value);
+        return;
+    }
+    // SIMULATION (solver accuracy vs. cost) — live in-flight path. The menu-only
+    // handler above only fires when there is no active bird; these mirror the
+    // mapping and apply straight onto the flying pawn.
+    if (Action == TEXT("simulation.rate"))
+    {
+        static const int32 HzTable[3] = { 60, 120, 240 };
+        const int32 Hz = HzTable[FMath::Clamp(FMath::RoundToInt(Value), 0, 2)];
+        BrainPreferences.SolverRateHz = Hz;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetSolverRateHz(Hz);
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
+    if (Action == TEXT("simulation.tolerance"))
+    {
+        const double Tol = FMath::Pow(10.0, FMath::Lerp(-7.0, -3.0, FMath::Clamp(Value / 100.0, 0.0, 1.0)));
+        BrainPreferences.SolverTolerance = Tol;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetSolverTolerance(Tol);
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
+    if (Action == TEXT("simulation.iterations"))
+    {
+        const int32 Iters = FMath::Clamp(FMath::RoundToInt(Value), 2, 40);
+        BrainPreferences.SolverMaxIterations = Iters;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetSolverMaxIterations(Iters);
+        born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
     // Flight profile (CRAFT tab): re-apply the character defaults on top of the
@@ -2362,6 +2436,16 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         Root->SetNumberField(TEXT("wingbeat_volume"),Settings.WingbeatVolume);
         Root->SetNumberField(TEXT("footstep_volume"),Settings.FootstepVolume);
         Root->SetBoolField(TEXT("freelook_invert"),Settings.bFreeLookInvert);
+        // Simulation (solver accuracy vs. cost) — mirrored back to the Brain
+        // settings view so the selectors reflect the persisted values.
+        {
+            const float Tol = (float)Settings.SolverTolerance;
+            const float TolPct = FMath::Clamp((FMath::Loge(Tol) - FMath::Loge(1e-7f)) / (FMath::Loge(1e-3f) - FMath::Loge(1e-7f)) * 100.0f, 0.0f, 100.0f);
+            Root->SetNumberField(TEXT("solver_tolerance"), (double)TolPct);
+            Root->SetNumberField(TEXT("solver_iterations"), (double)Settings.SolverMaxIterations);
+            const int32 RateIdx = Settings.SolverRateHz >= 240 ? 2 : (Settings.SolverRateHz >= 120 ? 1 : 0);
+            Root->SetNumberField(TEXT("solver_rate"), (double)RateIdx);
+        }
         // Display + pilot avatar (Brain "General Settings" page).
         Root->SetNumberField(TEXT("display_mode"), Settings.WindowMode);
         Root->SetBoolField(TEXT("display_follow_system"), Settings.bFollowSystemResolution);
@@ -2429,10 +2513,13 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
     Root->SetNumberField(TEXT("view_distance"), Born2FlapGraphics::LoadViewDistance());
     Root->SetNumberField(TEXT("motion_blur"), Born2FlapGraphics::LoadMotionBlur());
     Root->SetBoolField(TEXT("show_fps"), Born2FlapGraphics::LoadShowFps());
+    Root->SetBoolField(TEXT("mouse_indicator_auto"), Born2FlapGraphics::LoadMouseVisualizerAuto());
+    Root->SetBoolField(TEXT("rc_sticks_always"), Born2FlapGraphics::LoadRcVisualizerAlwaysOn());
     Root->SetNumberField(TEXT("wetness_intensity"), Born2FlapGraphics::LoadWetnessIntensity());
     Root->SetNumberField(TEXT("wind_intensity"), Born2FlapGraphics::LoadWindSwayIntensity());
     Root->SetNumberField(TEXT("surf_detail"), Born2FlapGraphics::LoadSurfDetail());
     Root->SetNumberField(TEXT("surf_spray"), Born2FlapGraphics::LoadSurfSpray());
+    Root->SetBoolField(TEXT("wave_sim"), Born2FlapGraphics::LoadWaveSim());
     Root->SetStringField(TEXT("lang"),Born2Flap::I18n::GetLocale());
     TArray<TSharedPtr<FJsonValue>> Keys;
     for(const auto& A:born2flap::keybinds::Catalog()) {

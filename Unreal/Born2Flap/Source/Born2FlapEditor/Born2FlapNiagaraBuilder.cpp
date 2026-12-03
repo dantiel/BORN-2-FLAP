@@ -595,12 +595,17 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         // soft DefaultSpriteMaterial is what made it read as heat shimmer).
         FBuildSpec S;
         S.AssetName = TEXT("NS_SurfSpray");
-        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfDroplet");
+        // White foam droplet: the breaking crest lip throws WHITE aerated water,
+        // not teal (M_SurfDroplet is the still-liquid face spray).
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfSpray");
         S.SpriteSize = 6.0f;
         S.Lifetime = 1.3f;
         S.SpawnRate = 2800.0f;
-        S.bBox = false;
-        S.SphereRadius = 110.0f;
+        // Spread along the crest (wide flat box), not a point jet: a single
+        // concentrated sphere was what read as a stationary "tornado" plume.
+        S.bBox = true;
+        S.BoxSize = FVector3f(900, 160, 60);
+        S.BoxOffset = FVector3f(0, 0, 25);
         S.bConeVelocity = true;
         // Up + shoreward: water flung FORWARD over the falling lip, arcing back
         // down under strong gravity — projectile spray, not a rising column.
@@ -612,7 +617,7 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.bDrag = true;
         S.Drag = 0.10f;
         S.bCurlNoise = true;
-        S.NoiseStrength = 90.0f;
+        S.NoiseStrength = 55.0f;
         // Foam-coloured: the breaking crest lip throws WHITE droplets.
         S.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
         S.bSetColor = true;
@@ -625,23 +630,81 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         // High drag + weak gravity keeps it hanging in the air like sea mist.
         FBuildSpec S;
         S.AssetName = TEXT("NS_SurfMist");
+        // Dedicated soft white haze material (radial^1.4), not the generic dot.
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfMist");
         S.SpriteSize = 24.0f;
         S.Lifetime = 3.2f;
         S.SpawnRate = 900.0f;
-        S.Velocity = FVector3f(0, 0, 140.0f);
+        // Drift shoreward + gently rise, then dissipate — a soft haze, NOT a
+        // hovering swirl column (high drag + balanced gravity made it read as a
+        // stationary tornado cloud).
+        S.Velocity = FVector3f(0, 60.0f, 70.0f);
         S.bBox = false;
         S.SphereRadius = 800.0f;
         S.bGravity = true;
-        S.Gravity = FVector3f(0, 0, -140.0f);
+        S.Gravity = FVector3f(0, 0, -60.0f);
         S.bDrag = true;
-        S.Drag = 2.0f;
+        S.Drag = 0.6f;
         S.bCurlNoise = true;
-        S.NoiseStrength = 110.0f;
+        S.NoiseStrength = 50.0f;
         // Explicit white: the Color module default renders dark on some tiers,
         // which read as floating ash. Pin it to soft white sea mist.
         S.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
         S.bSetColor = true;
         BuildSystem(TEXT("/Game/Weather/NS_SurfMist"), S);
+    }
+
+    {
+        // Surf foam: the SECONDARY aerated-foam layer. Unlike the projectile
+        // spray (arcs up, falls), foam is a flat white wash that sits ON the
+        // water surface: it spawns in a thin slab at the breaking crest, drifts
+        // slowly, churns gently and fades over ~3 s — the fractal Kanagawa
+        // "white water" trail that lingers after the lip collapses.
+        FBuildSpec S;
+        S.AssetName = TEXT("NS_SurfFoam");
+        // Additive white foam (M_SurfFoam): the SECONDARY aerated-foam layer —
+        // a flat white wash ON the water surface at each breaking crest. Big
+        // overlapping additive patches merge into one bright aerated band.
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfFoam");
+        S.SpriteSize = 165.0f;
+        S.Lifetime = 4.5f;
+        S.SpawnRate = 1400.0f;
+        S.bBox = true;
+        S.BoxSize = FVector3f(2600, 420, 60);
+        S.BoxOffset = FVector3f(0, 0, 20);
+        S.bGravity = false;
+        S.bDrag = true;
+        S.Drag = 2.2f;
+        S.bCurlNoise = true;
+        S.NoiseStrength = 80.0f;
+        S.bGPU = true;
+        S.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        S.bSetColor = true;
+
+        // Second boiling layer: smaller additive patches in a taller slab above
+        // the surface, churning with strong curl noise — the 3D/fractal-looking
+        // white-water volume that sits on top of the flat wash.
+        FEmitterSpec Churn;
+        Churn.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfFoam");
+        Churn.SpriteSize = 60.0f;
+        Churn.Lifetime = 2.6f;
+        Churn.SpawnRate = 900.0f;
+        Churn.bBox = true;
+        Churn.BoxSize = FVector3f(2600, 340, 200);
+        Churn.BoxOffset = FVector3f(0, 0, 90);
+        Churn.Velocity = FVector3f(0, 0, 80.0f);
+        Churn.bGravity = true;
+        Churn.Gravity = FVector3f(0, 0, -500.0f);
+        Churn.bDrag = true;
+        Churn.Drag = 0.7f;
+        Churn.bCurlNoise = true;
+        Churn.NoiseStrength = 170.0f;
+        Churn.bGPU = true;
+        Churn.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        Churn.bSetColor = true;
+        S.ExtraEmitters.Add(Churn);
+
+        BuildSystem(TEXT("/Game/Weather/NS_SurfFoam"), S);
     }
 
     {
@@ -651,11 +714,14 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         // while NS_SurfSpray reads as white foam off the crest.
         FBuildSpec S;
         S.AssetName = TEXT("NS_SurfSprayWater");
+        // Teal water droplet: the still-liquid wave face throws WATER, not foam.
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfDroplet");
         S.SpriteSize = 7.0f;
         S.Lifetime = 1.4f;
         S.SpawnRate = 2200.0f;
-        S.bBox = false;
-        S.SphereRadius = 100.0f;
+        S.bBox = true;
+        S.BoxSize = FVector3f(900, 140, 50);
+        S.BoxOffset = FVector3f(0, 0, 20);
         S.bConeVelocity = true;
         S.ConeDirection = FVector3f(0, -0.45f, 1).GetSafeNormal();
         S.ConeAngle = 26.0f;
@@ -665,7 +731,7 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.bDrag = true;
         S.Drag = 0.10f;
         S.bCurlNoise = true;
-        S.NoiseStrength = 80.0f;
+        S.NoiseStrength = 50.0f;
         S.ParticleColor = FLinearColor(0.42f, 0.80f, 0.95f, 1.0f);
         S.bSetColor = true;
         BuildSystem(TEXT("/Game/Weather/NS_SurfSprayWater"), S);
@@ -678,6 +744,8 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         // bursts, so a pooled component self-terminates after each impact.
         FBuildSpec S;
         S.AssetName = TEXT("NS_SurfRockSpray");
+        // Teal water column (main) + white foam cloud (extra emitter below).
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfDroplet");
         S.SpriteSize = 11.0f;
         S.Lifetime = 2.0f;
         S.SpawnRate = 600.0f; // burst count
@@ -699,6 +767,8 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
 
         FEmitterSpec Foam;
         Foam.SpawnRate = 1600.0f; // burst count
+        // White aerated cloud rising off the rock impact.
+        Foam.SpriteMaterialPath = TEXT("/Game/Weather/M_SurfSpray");
         Foam.SpriteSize = 30.0f;
         Foam.Lifetime = 2.3f;
         Foam.bBox = false;

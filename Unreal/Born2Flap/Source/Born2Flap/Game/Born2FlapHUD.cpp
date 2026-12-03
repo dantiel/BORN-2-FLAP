@@ -49,21 +49,52 @@ void ABorn2FlapHUD::DrawHUD()
             DrawText(It->Status(),FLinearColor(.93,.85,.60),X,Y,GEngine->GetSmallFont(),1.f);
             DrawText(It->PlotStatus(),FLinearColor(.77,.84,.72),X,Y+28,GEngine->GetSmallFont(),.86f);
         }
-    // F9 cycles the control-input overlay: first press = stick gimbals, second
-    // press = the mouse-movement halo, third = off again — the two readouts
-    // never share the screen. Drawn before the Brain early-return so it also
-    // shows while the Ruby Brain authors the panels — and deliberately NOT
-    // gated on IsUIHidden, so F7 strips every other HUD element but leaves
-    // this control-reference visible. The overlay defaults to OFF: the touch
-    // twin-sticks already paint their own on-screen joysticks, so an extra
-    // mirror would double the clutter until the pilot asks for it.
+    // F9 toggles the whole control-input overlay on/off. Its two elements are
+    // governed by the App Visual Settings rather than a key cycle: RC STICKS
+    // (ALWAYS ON / AUTO) and MOUSE INDICATOR (AUTO / OFF) — both may show at
+    // once. Drawn before the Brain early-return so it also shows while the
+    // Ruby Brain authors the panels, and deliberately NOT gated on IsUIHidden.
     if (auto* PC = GetOwningPlayerController())
         if (PC->WasInputKeyJustPressed(born2flap::keybinds::Get(TEXT("ToggleMouseInd"))))
-            InputOverlay = static_cast<EInputOverlayMode>((static_cast<uint8>(InputOverlay) + 1) % 3);
-    if (InputOverlay == EInputOverlayMode::Sticks)
-        DrawInputSticks(*Bird);
-    else if (InputOverlay == EInputOverlayMode::Mouse)
-        DrawMouseIndicator(*Bird);
+            bShowInputOverlay = !bShowInputOverlay;
+
+    const bool bRcVisualizerAlwaysOn = Born2FlapGraphics::GetRcVisualizerAlwaysOn();
+    const bool bMouseVisualizerAuto = Born2FlapGraphics::GetMouseVisualizerAuto();
+
+    // MOUSE AUTO fade: the halo is lit only while the mouse stick actually
+    // moves, then dissolves to nothing over a short idle window. The stick is
+    // persistent (it never self-centres), so "activity" is a change between
+    // frames rather than a non-zero deflection.
+    const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+    const FVector2D MouseControl = Bird->GetMouseControl();
+    if (!bMouseTrackInit)
+    {
+        bMouseTrackInit = true;
+        LastMouseControl = MouseControl;
+    }
+    else if (!MouseControl.Equals(LastMouseControl, 0.0001f))
+    {
+        LastMouseMoveTime = static_cast<float>(Now);
+        LastMouseControl = MouseControl;
+    }
+    const float MouseFade = FMath::Clamp(1.f - static_cast<float>(Now - LastMouseMoveTime) / 1.2f, 0.f, 1.f);
+
+    const bool bRcOn = [&]()
+    {
+        const FBorn2FlapRcController* Rc = Bird->GetRcController();
+        return Rc && Rc->IsEnabled() && Rc->IsConnected();
+    }();
+
+    if (bShowInputOverlay)
+    {
+        // RC STICKS: ALWAYS ON keeps them up even while steering with the
+        // mouse; AUTO shows them only while a transmitter is connected.
+        if (bRcVisualizerAlwaysOn || bRcOn)
+            DrawInputSticks(*Bird);
+        // MOUSE INDICATOR: AUTO fades the halo after mouse idle; OFF hides it.
+        if (bMouseVisualizerAuto && MouseFade > 0.001f)
+            DrawMouseIndicator(*Bird, MouseFade);
+    }
     // FPS counter (F12): independent of the Brain path and F7 hide-UI, so the
     // frame-rate readout stays available while debugging the flight core.
     // Persisted so the menu/graphics option and the live key stay in sync.
@@ -142,15 +173,19 @@ void ABorn2FlapHUD::DrawHUD()
         DrawRcPanel(*Rc);
     if (bShowChannels) DrawChannels(*Bird);
 }
-void ABorn2FlapHUD::DrawMouseIndicator(const ABorn2FlapFlightPawn& Bird)
+void ABorn2FlapHUD::DrawMouseIndicator(const ABorn2FlapFlightPawn& Bird, float FadeAlpha)
 {
-    // Dropped below the screen centre so it stays clear of the centred bird.
+    // Anchored below the centred bird but above the bottom hint bar / stick
+    // gimbals, so the halo reads as a steering readout floating between the
+    // bird and the on-screen controls instead of overlapping either.
     const float CX = Canvas->SizeX * 0.5f;
-    const float CY = Canvas->SizeY * 0.62f;
+    const float CY = Canvas->SizeY * 0.68f;
     const FVector2D Raw = Bird.GetMouseControl();
     const float Mag = FMath::Clamp(Raw.Size(), 0.f, 1.f);
     const FVector2D Input = Mag > 0.0001f ? Raw * (Mag / Raw.Size()) : FVector2D::ZeroVector;
-    const FLinearColor Line(0.42f, 0.85f, 0.9f, 0.55f);
+    // AUTO fade: every pass below scales its alpha by FadeAlpha, so the whole
+    // halo (dot, line, ring, label) dissolves together after mouse idle.
+    const FLinearColor Line(0.42f, 0.85f, 0.9f, 0.55f * FadeAlpha);
 
     // Centre dot — layered passes read as a soft glow, not a hard 2×2 block.
     DrawRect(FLinearColor(Line.R, Line.G, Line.B, Line.A * 0.22f), CX - 3.f, CY - 3.f, 6.f, 6.f);
@@ -173,7 +208,7 @@ void ABorn2FlapHUD::DrawMouseIndicator(const ABorn2FlapFlightPawn& Bird)
     const float Radius = 90.f;
     const float HalfSpan = FMath::DegreesToRadians(FMath::Lerp(5.f, 160.f, Mag));
     const float Presence = 0.08f + 0.92f * Mag;
-    const FLinearColor Ring(0.42f, 0.85f, 0.9f, 0.34f * Presence);
+    const FLinearColor Ring(0.42f, 0.85f, 0.9f, 0.34f * Presence * FadeAlpha);
     const float TouchAngle = FMath::Atan2(Input.Y, Input.X);
     const int32 Segments = 128;
     for (int32 I = 0; I < Segments; ++I)
@@ -200,8 +235,8 @@ void ABorn2FlapHUD::DrawInputSticks(const ABorn2FlapFlightPawn& Bird)
     // Two translucent transmitter gimbals pinned to the bottom of the screen —
     // a mirror of the pilot channels the flight core actually receives (RC
     // transmitter, keyboard, or the mobile twin-sticks). Left = throttle/yaw,
-    // right = pitch/roll (Mode 2). F9's first stop; the second stop shows the
-    // mouse-movement halo instead, so the two overlays never overlap.
+    // right = pitch/roll (Mode 2). Drawn by the RC ALWAYS / RC AUTO overlay
+    // modes; MOUSE AUTO draws the halo instead, so the two never overlap.
     const FBorn2FlapRcController* Rc = Bird.GetRcController();
     const bool bHardware = Rc && Rc->IsEnabled() && Rc->IsConnected();
     const float Gas   = FMath::Clamp(Bird.GetEffort(), 0.f, 1.f);

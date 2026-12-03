@@ -6,20 +6,10 @@
 class UNiagaraComponent;
 class UNiagaraSystem;
 
-// Desktop-only REAL fluid water: a Niagara Fluids Shallow-Water (heightfield)
-// simulation that replaces the analytic Gerstner/WPO approximation with actual
-// fluid dynamics (height + velocity advection, wave propagation, shore run-up,
-// breaking, foam). The simulation runs in a Niagara Grid2D collection and is
-// driven by the system duplicated from the engine's ShallowWater template into
-// /Game/Shiomori/Fluid/NS_ShiomoriFluidWater.
-//
-// NOT available on mobile: Niagara Fluids needs Grid2D/Grid3D collections and
-// data channels (compute-heavy, SM5), which mobile Niagara does not support.
-// On mobile the legacy ABorn2FlapSurf GPU-WPO strip remains the fallback.
-//
-// Gated at compile time (PLATFORM_DESKTOP) AND at runtime via the console
-// variable r.B2F.NiagaraFluidWater — so a single desktop build can A/B the
-// fluid sim against the WPO fallback.
+// Desktop Niagara shallow-water grid transports secondary foam and spray.
+// The original Gerstner ocean and curling surf mesh provide the visible water;
+// the grid surface renderer stays hidden to avoid overlapping water surfaces.
+// Mobile retains the analytic surf and legacy particle fallback.
 UCLASS()
 class BORN2FLAP_API ABorn2FlapFluidWater : public AActor
 {
@@ -31,6 +21,7 @@ public:
 
     // True when the fluid-sim path is active on this platform/build.
     static bool IsFluidWaterEnabled();
+    static bool HasActiveSurface(UWorld* World);
 
     // Convenience: spawn a fluid-water actor into World if the platform/branch
     // supports it. Returns null on mobile or when the toggle is off.
@@ -39,6 +30,9 @@ public:
 private:
     void SpawnFluidSim();
     void LogExposedParameters() const;
+    void BindFoamSurface();
+    float FoamBindTimer=0;
+    UPROPERTY() TObjectPtr<class UTextureRenderTarget2D> SurfRenderTarget;
 
     // The duplicated ShallowWater system (project-owned, cookable).
     UPROPERTY(EditAnywhere, Category = "FluidWater")
@@ -52,11 +46,15 @@ private:
     // follow; full moving-window shifting needs Grid2D_SW_MovingWindow wiring
     // inside the system and is a follow-up).
     UPROPERTY(EditAnywhere, Category = "FluidWater")
-    bool bFollowCamera = false;
+    bool bFollowCamera = true;
 
     // Half-extent (cm) of the simulated surf zone around the sim origin.
     UPROPERTY(EditAnywhere, Category = "FluidWater", meta = (EditCondition = "!bFollowCamera"))
     FVector2D SimHalfExtent = FVector2D(6000.0f, 6000.0f);
 
     FVector LastCameraLocation = FVector::ZeroVector;
+    bool bPositioned = false;
+    float ReviewTime = 0;
+    int32 ReviewShot = 0;
+    UPROPERTY() TObjectPtr<class ACameraActor> ReviewCamera;
 };

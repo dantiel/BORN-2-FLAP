@@ -34,6 +34,12 @@ for a in u.EditorLevelLibrary.get_all_level_actors():
     if 'YunshaGeologyScan' in [str(t) for t in a.tags]:continue
     sm=a.static_mesh_component.static_mesh
     assert sm and sm.get_num_lods()>0
+    if a.get_actor_label().startswith('Yunsha Summit_'):
+        a.tags=list(a.tags)+(['YunshaSummitPOI'] if 'YunshaSummitPOI' not in tags else [])
+        if a.get_actor_label().endswith('_bronze'):
+            bronze=u.load_asset('/Game/Yunsha/Materials/M_SunGold')
+            sm.set_material(0,bronze)
+            a.static_mesh_component.set_material(0,bronze)
     bs=editor.get_lod_build_settings(sm,0)
     bs.recompute_normals=True
     bs.recompute_tangents=True
@@ -45,7 +51,7 @@ for a in u.EditorLevelLibrary.get_all_level_actors():
     if 'YunshaGeology' in tags:meshes.add(sm.get_path_name())
 from yunsha_sculpture import SITES, EDGES
 forms={'shoulder':0,'anchor':0,'arch':2,'window':2,'double':3,'fin':3,'tafoni':2,'mesa':2}
-expected=len(EDGES)+len(SITES)+2+sum(forms[kind] for x,y,kind in SITES)+25
+expected=len(EDGES)+len(SITES)+2+sum(forms[kind] for x,y,kind in SITES)+25+6
 expected+=sum(1 for a in u.EditorLevelLibrary.get_all_level_actors() if isinstance(a,u.StaticMeshActor) and ((a.get_actor_label().startswith('Yunsha Mist spire') and not a.get_actor_label().endswith('talus')) or a.get_actor_label().startswith('Yunsha Narrows buttress')))
 assert len(meshes)==expected,(len(meshes),expected)
 report={'meshes':len(meshes),'collision_mode':'complex-as-simple','normals_rebuilt':True}
@@ -71,12 +77,18 @@ from yunsha_escarpment import noise
 x,y=-155000,42000
 a=.4+.9*noise(x/60000,y/60000)
 nx,ny=-math.sin(a),math.cos(a)
-z=u.Born2FlapYunsha.ground_height(x,y)+6000
-hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(x-nx*6000,y-ny*6000,z),u.Vector(x+nx*6000,y+ny*6000,z),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
-if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
-assert hit is None or not hit.to_tuple()[0],'Arch opening obstructed'
+clear=[]
+# The first arch joins the tall grotto shoulder. Check a vertical band above
+# that shoulder, not a ray inside its rock; require a ten-metre flight opening.
+for height in range(4000,7001,250):
+    z=u.Born2FlapYunsha.ground_height(x,y)+height
+    hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(x-nx*6000,y-ny*6000,z),u.Vector(x+nx*6000,y+ny*6000,z),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
+    if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
+    if hit is None or not hit.to_tuple()[0]:clear.append(height)
+u.log('YUNSHA_ARCH_CLEAR_HEIGHTS '+str(clear))
+assert any(all(h+250*k in clear for k in range(5)) for h in clear),'No ten-metre arch flight opening'
 report['arch_opening_clear']=True
-report['arch_opening_z']=z
+report['arch_opening_heights_above_ground']=clear
 report_path=Path(u.Paths.project_saved_dir())/'YunshaMetrics/geology-validation.json'
 report_path.write_text(json.dumps(report,indent=2))
 assert u.EditorLoadingAndSavingUtils.save_map(world,'/Game/Yunsha/Maps/YUNSHA')

@@ -148,10 +148,16 @@ void ABorn2FlapWindLeaves::BeginPlay()
     bNiagaraSand = Born2FlapGraphics::SupportsNiagara();
     if (bNiagaraSand)
     {
-        if (auto* Ambient = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_Sand")))
+        // Ambient sand haze is a desert phenomenon; a coastal bay has surf
+        // spray/foam, not a standing sandstorm (the "random sand particles"
+        // reported at the Shiomori spawn). One-shot landing bursts still fire.
+        if (bDesert)
         {
-            DustFX->SetAsset(Ambient);
-            DustFX->Activate(true);
+            if (auto* Ambient = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_Sand")))
+            {
+                DustFX->SetAsset(Ambient);
+                DustFX->Activate(true);
+            }
         }
         if (auto* Burst = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SandBurst")))
         {
@@ -252,7 +258,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
     const FVector Cam = CameraLocation();
     const bool CamMoved = FVector::Dist(Cam, LastCam) > 2500.0;
 
-    if (bNiagaraSand && DustFX && DustFX->GetAsset())
+    if (bDesert && bNiagaraSand && DustFX && DustFX->GetAsset())
     {
         // Pin the ambient sand slab to the ground under the camera — not the
         // camera altitude: sand lives on the beach, the bird soars above it.
@@ -359,7 +365,9 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
         const float WindMS = FMath::Sqrt(WindC.X * WindC.X + WindC.Y * WindC.Y);
         const float Gust = FMath::Clamp((WindMS - 4.0f) / 12.0f, 0.0f, 1.0f);
 
-        const float Activity = FMath::Max(BirdLow, Gust);
+        // Ambient grains only stir in the desert; elsewhere they stay parked
+        // (one-shot landing bursts, handled below, are unaffected by Activity).
+        const float Activity = bDesert ? FMath::Max(BirdLow, Gust) : 0.0f;
         const int32 Active = FMath::RoundToInt(Activity * MaxDust);
 
         FRandomStream R(0xD157 + int32(Time * 0.5));

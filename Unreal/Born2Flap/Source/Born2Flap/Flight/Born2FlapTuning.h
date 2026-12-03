@@ -53,6 +53,8 @@ FORCEINLINE const TCHAR* Key(ETuningField Field)
     case ETuningField::GearboxFlapAmplitude: return TEXT("GearboxFlapAmplitude");
     case ETuningField::GearboxFlapDihedral:  return TEXT("GearboxFlapDihedral");
     case ETuningField::GearboxElevonAngle:   return TEXT("GearboxElevonAngle");
+    case ETuningField::GearboxMotor:         return TEXT("GearboxMotor");
+    case ETuningField::GearboxGearRatio:     return TEXT("GearboxGearRatio");
     default:                               return TEXT("");
     }
 }
@@ -159,12 +161,14 @@ static const FRow Rows[] =
     { ETuningField::ThrottleSkewRateMix, TEXT("THROTTLE SKEW RATE"), TEXT("%"),           0.f,  100.f, 0, TEXT("How strongly a throttle slew (fast stick movement) skews both strokes. Rate feedback: braking the throttle shifts the stroke peak; zero disables it.") },
     { ETuningField::AileronSkewRateMix, TEXT("AILERON SKEW RATE"),  TEXT("%"),             0.f,  100.f, 0, TEXT("How strongly an aileron-rate slew skews the strokes — roll damping through rate feedback on the L/R timing shift.") },
     { ETuningField::ElevatorFerocityMix, TEXT("ELEVATOR FEROCITY MIX"), TEXT("%"),         0.f,  100.f, 0, TEXT("How much elevator input mixes into stroke/return ferocity asymmetry: pitch via stroke aggression, not just travel. Up = crisper stroke; down = crisper return.") },
-    { ETuningField::ShoulderLeverArm,    TEXT("SHOULDER LEVER ARM"),   TEXT("mm"),        -20.f,   20.f, 1, TEXT("Articulated kestrel: the shoulder lever-arm length (pushrod throw). 0 mm = the wrist engages exactly at the horizontal; + longer = engages ABOVE horizontal and folds the hand wing deeper; - shorter = engages below horizontal. 0 mm is the reference 35° fold.") },
+    { ETuningField::ShoulderLeverArm,    TEXT("SHOULDER LEVER ARM"),   TEXT("mm"),        -20.f,   50.f, 1, TEXT("Articulated kestrel: the shoulder lever-arm length (pushrod throw). 0 mm = the wrist engages exactly at the horizontal; + longer = engages ABOVE horizontal and folds the hand wing deeper; - shorter = engages below horizontal. 0 mm is the reference 35° fold.") },
     { ETuningField::HandWingLeverArm,    TEXT("HAND-WING LEVER ARM"),  TEXT("mm"),          5.f,   50.f, 1, TEXT("Articulated kestrel: the hand-wing lever-arm length (wrist crank radius). Shorter = amplifies the outer wing's articulation amplitude more (inverse lever). 17.5 mm = the reference 35° fold.") },
     { ETuningField::WristSpringSoftness, TEXT("WRIST SPRING SOFTNESS"),TEXT("%"),           0.f,  100.f, 0, TEXT("Articulated kestrel: how soft the wrist return spring is. Soft = the aero load easily pushes the hand wing back straight; stiff = the fold holds against the airflow. Also scales the push/pull bias — softer pushing (deeper fold) and harder pulling (snappier return).") },
     { ETuningField::GearboxFlapAmplitude, TEXT("GEARBOX FLAP AMPLITUDE"), TEXT("deg"),       5.f,   70.f, 1, TEXT("Gearbox kestrel: the fixed flap-stroke amplitude set by the gearbox crank. This cannot change in flight — only in the flight desk.") },
     { ETuningField::GearboxFlapDihedral,  TEXT("GEARBOX FLAP DIHEDRAL"),  TEXT("deg"),      -20.f,  20.f, 1, TEXT("Gearbox kestrel: the fixed flap-stroke centre (dihedral/anhedral) set by the gearbox. This cannot change in flight — only in the flight desk.") },
     { ETuningField::GearboxElevonAngle,   TEXT("SPLIT-ELEVON V-ANGLE"),   TEXT("deg"),      -45.f,  45.f, 0, TEXT("Gearbox kestrel split tail: the V-angle of the two long elevons. +45° = dihedral tail (roll opposes yaw); -45° = anhedral tail (proverse roll-yaw coupling, better pitch authority).") },
+    { ETuningField::GearboxMotor,         TEXT("GEARBOX MOTOR"),          TEXT(""),          0.f,    3.f, 0, TEXT("Gearbox kestrel outrunner preset. 0 = 1806 micro (fast, light), 1 = 2204, 2 = 2206, 3 = 2306 heavy (torque, high flywheel inertia). Determines rotor speed, torque and the flywheel spring that resonates with the flap cadence.") },
+    { ETuningField::GearboxGearRatio,     TEXT("GEARBOX RATIO"),          TEXT(":1"),        2.f,   20.f, 1, TEXT("Reduction ratio (crank = rotor / ratio). Taller ratio = more crank torque and a heavier reflected flywheel (smoother, more resonant stroke), at the cost of cadence.") },
 };
 
 FORCEINLINE const FRow& Row(ETuningField Field)

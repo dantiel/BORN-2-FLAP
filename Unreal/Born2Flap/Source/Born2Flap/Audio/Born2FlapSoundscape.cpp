@@ -77,6 +77,14 @@ void ABorn2FlapSoundscape::Tick(float Dt)
     Query.AddIgnoredActor(UGameplayStatics::GetPlayerPawn(this,0));
     const bool Covered=GetWorld()->LineTraceSingleByChannel(Hit,P,P+FVector(0,0,20000),ECC_Visibility,Query);
     Shelter=FMath::FInterpTo(Shelter,Covered ? 1.f : 0.f,Dt,3.f);
+    // Spectator exposure: height above the surface (terrain, or the water plane
+    // over open sea) makes the wind audibly louder and brighter — a listener high
+    // on a ridge or far out over the water hears the open air; one low in a
+    // valley hears it buffered. This is the positional term on top of the wind
+    // field already being sampled at the camera.
+    const double Surface=GM->IsWater(P.X,P.Y) ? GM->WaterHeight() : GM->GroundHeight(P.X,P.Y);
+    const double Agl=(P.Z-Surface)/100.0;   // metres above the surface
+    Exposure=FMath::FInterpTo(Exposure,FMath::Clamp(float(Agl)/90.f,0.f,1.f),Dt,2.f);
     const double Time=GetWorld()->GetTimeSeconds();
     const FVector WindVec=GM->WindAt(P,Time);
     const float Wind=WindVec.Size2D();                     // horizontal base wind
@@ -95,7 +103,7 @@ void ABorn2FlapSoundscape::Tick(float Dt)
     // The sampled wind bed now breathes with the field: gust/veer onset raises
     // its pitch, uplift deepens its body, both swell its level — so the wind is
     // heard directly, not only through the wing's aero hiss.
-    Bed->SetVolumeMultiplier(Duck*(.35f+Wind*.035f+.16f*WindSlew+.10f*Uplift01)*(1-Shelter*.7f)*(W.Snow ? .7f : 1.f));
+    Bed->SetVolumeMultiplier(Duck*(.5f+Wind*.06f+.22f*WindSlew+.14f*Uplift01)*(.8f+.8f*Exposure)*(1-Shelter*.7f)*(W.Snow ? .7f : 1.f));
     Bed->SetPitchMultiplier(1.f+.05f*WindSlew+.03f*Uplift01);
     Rain->SetVolumeMultiplier(Duck*(W.Rain ? .34f*(1-Shelter*.82f) : 0.f));
     Rain->SetLowPassFilterEnabled(Covered);Rain->SetLowPassFilterFrequency(1800);
@@ -129,13 +137,29 @@ void ABorn2FlapSoundscape::DriveAmbient(const FVector& Wind, float WindSpeed, fl
     // Ambient air reaches a sheltered listener less; the synth voices (unlike
     // the wildlife call) are global 2D so they share the bed's shelter model.
     const float Open=(1.f-InShelter*.6f)*InDuck;
+    // Altitude exposure swells the open-air voices: the same wind sounds louder
+    // and brighter the higher the spectator sits, because more free air is
+    // moving around the listener.
+    const float Exposed=.8f+.8f*Exposure;
 
+    // amb_wind — the continuous body of the wind: a steady hiss whose level and
+    // brightness track the horizontal wind speed, breathing with the field's
+    // turbulence. This is the wind heard DIRECTLY, decoupled from the bird's
+    // own aero hiss (which stays pure airspeed).
+    {
+        born2flap::ui::FProps P;
+        const float W=FMath::Clamp(WindSpeed/8.f,0.f,1.f);
+        P["gain"]=Num((.22f+.85f*W)*Open*Exposed);
+        P["brightness"]=Num(.12f+.45f*W+.25f*Exposure);
+        P["gust_depth"]=Num(.25f+.45f*WindSlew);
+        AmbientSynth->SetVoiceParams("amb_wind",P);
+    }
     // amb_gust — sudden veers and gust onsets: a bright, swelling hiss that
     // tracks |dWind/dt| so a change of direction is heard, not just felt.
     {
         born2flap::ui::FProps P;
-        P["gain"]=Num(WindSlew*Open);
-        P["brightness"]=Num(.55f+.35f*WindSlew);
+        P["gain"]=Num(WindSlew*Open*Exposed);
+        P["brightness"]=Num(.55f+.35f*WindSlew+.20f*Exposure);
         P["gust_depth"]=Num(.5f+.5f*WindSlew);
         AmbientSynth->SetVoiceParams("amb_gust",P);
     }
@@ -144,8 +168,8 @@ void ABorn2FlapSoundscape::DriveAmbient(const FVector& Wind, float WindSpeed, fl
     {
         born2flap::ui::FProps P;
         const float U=FMath::Clamp(Uplift/8.f,0.f,1.f);
-        P["gain"]=Num(U*Open);
-        P["brightness"]=Num(.30f+.45f*U);
+        P["gain"]=Num(U*Open*Exposed);
+        P["brightness"]=Num(.30f+.45f*U+.20f*Exposure);
         P["gust_depth"]=Num(.35f+.45f*U);
         AmbientSynth->SetVoiceParams("amb_uplift",P);
     }

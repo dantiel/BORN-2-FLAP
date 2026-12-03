@@ -1,0 +1,87 @@
+// Born2FlapWindField.usf — GPU curl-noise wind field (visual/consumer layer).
+//
+// A divergence-free turbulence field baked into a 3D volume each frame. This is
+// the GPU half of the wind: materials, foliage, leaves, insects and particles
+// sample it per-instance/per-pixel WITHOUT a CPU round-trip. The FLIGHT physics
+// deliberately does NOT read this back — it keeps its own deterministic CPU
+// field (Born2FlapWind, which owns the obstacle-aware effects: edge vortices,
+// downbursts, ground reflection) for the bit-exact replay contract.
+//
+// Curl of a scalar potential is exactly divergence-free (∇·v = 0), which is the
+// mathematical definition of incompressible turbulence — physically correct
+// gusts, not the scalar Perlin wobble of the legacy field.
+
+#include "/Engine/Private/Common.ush"
+
+float3 WindFieldOrigin;      // world origin of the volume (metres)
+float3 WindFieldCellSize;    // voxel size (metres)
+float  WindFieldTime;        // seconds
+float  WindFieldSpeed;       // base wind speed (m/s)
+float  WindFieldGust;        // gust/turbulence magnitude (m/s)
+float3 WindFieldBaseDir;     // prevailing wind direction (unit length)
+RWTexture3D<float4> WindFieldOutput;   // RGB = velocity (m/s), A = turbulence magnitude
+
+// Deterministic hash → [0,1).
+float Hash13(float3 p)
+{
+    p = frac(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+// Trilinear value noise.
+float Noise3(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = Hash13(i + float3(0,0,0));
+    float n100 = Hash13(i + float3(1,0,0));
+    float n010 = Hash13(i + float3(0,1,0));
+    float n110 = Hash13(i + float3(1,1,0));
+    float n001 = Hash13(i + float3(0,0,1));
+    float n101 = Hash13(i + float3(1,0,1));
+    float n011 = Hash13(i + float3(0,1,1));
+    float n111 = Hash13(i + float3(1,1,1));
+    return lerp(
+        lerp(lerp(n000, n100, f.x), lerp(n010, n110, f.x), f.y),
+        lerp(lerp(n001, n101, f.x), lerp(n011, n111, f.x), f.y),
+        f.z);
+}
+
+// Three decorrelated scalar fields form a vector potential.
+float3 Noise3Vec(float3 p)
+{
+    return float3(Noise3(p),
+                  Noise3(p + float3(11.0, 7.0, 3.0)),
+                  Noise3(p + float3(5.0, 13.0, 9.0)));
+}
+
+// Curl of the potential → divergence-free vector field.
+float3 CurlNoise(float3 p)
+{
+    const float e = 0.5;
+    float3 px0 = Noise3Vec(p - float3(e,0,0));
+    float3 px1 = Noise3Vec(p + float3(e,0,0));
+    float3 py0 = Noise3Vec(p - float3(0,e,0));
+    float3 py1 = Noise3Vec(p + float3(0,e,0));
+    float3 pz0 = Noise3Vec(p - float3(0,0,e));
+    float3 pz1 = Noise3Vec(p + float3(0,0,e));
+    float x = py1.z - py0.z - pz1.y + pz0.y;
+    float y = pz1.x - pz0.x - px1.z + px0.z;
+    float z = px1.y - px0.y - py1.x + py0.x;
+    return float3(x, y, z) / (2.0 * e);
+}
+
+[numthreads(4,4,4)]
+void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
+{
+    float3 world = WindFieldOrigin + (float3(DTid) + 0.5) * WindFieldCellSize;
+    // Two octaves of time-advected turbulence: a large eddy scale + fine detail.
+    float3 p = world * 0.03;
+    float3 turb = CurlNoise(p + float3(0.0, 0.0, WindFieldTime * 0.35));
+    float3 turb2 = CurlNoise(p * 2.7 + float3(WindFieldTime * 0.6, 0.0, 0.0));
+    float3 turbulence = turb + 0.5 * turb2;
+    float3 wind = WindFieldBaseDir * WindFieldSpeed + turbulence * WindFieldGust;
+    WindFieldOutput[DTid] = float4(wind, length(turbulence));
+}

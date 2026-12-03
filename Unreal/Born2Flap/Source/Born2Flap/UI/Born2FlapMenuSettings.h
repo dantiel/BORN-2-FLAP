@@ -96,6 +96,12 @@ struct FMenuSettings
     FVector MouseGains = FVector(1.f, -1.f, 1.f);
     float ControlExpo = 0.65f;
     float SpeedModifier = 0.5f;
+    // Solver accuracy/effort (see ABorn2FlapFlightPawn setters). Tolerance is
+    // the Newton residual max-abs norm in physical units; rate is the implicit
+    // step frequency. These are global app settings, not bird-specific tuning.
+    double SolverTolerance = 1e-5;
+    int32 SolverMaxIterations = 15;
+    int32 SolverRateHz = 120;
     bool bReplaySpirits = true;
     // Aerobatic reward toasts ("Handcatch!", "Looping!", ...) on the HUD hint
     // banner. One master toggle gates every trick call-out (default on).

@@ -41,10 +41,10 @@ void ABorn2FlapUIBridge::BeginPlay()
     Renderer = NewObject<UBorn2FlapUIRenderer>(this);
     Renderer->OnComponentAction.AddDynamic(this, &ABorn2FlapUIBridge::HandleAction);
 
-#if PLATFORM_IOS
-    // iOS: the Ruby Brain runs IN-PROCESS via mruby (no subprocess, no files —
-    // see Born2FlapMrubyHost). The Brain is the single UI host; the native C++
-    // fallback is DEPRECATED and must never be the primary path.
+#if PLATFORM_IOS || PLATFORM_ANDROID
+    // iOS/Android: the Ruby Brain runs IN-PROCESS via mruby (no subprocess, no
+    // files — see Born2FlapMrubyHost). The Brain is the single UI host; the
+    // native C++ fallback is DEPRECATED and must never be the primary path.
     const FString BrainRoot = ResolveBrainRoot();
     if (MrubyHost.Initialize(BrainRoot))
     {
@@ -135,7 +135,7 @@ void ABorn2FlapUIBridge::Tick(float DeltaSeconds)
     // 20 Hz. A settled menu also skips the tick entirely via byte dedup below.
     const double Now = FPlatformTime::Seconds();
     if (Now >= NextTelemetryTime) {
-#if PLATFORM_IOS
+#if PLATFORM_IOS || PLATFORM_ANDROID
         NextTelemetryTime = Now + .1;
         // In-process Brain: build one telemetry snapshot, run a mruby tick, and
         // apply whatever NDJSON op frames it flushed into the in-memory sink.
@@ -390,6 +390,13 @@ FString ABorn2FlapUIBridge::ResolveBrainRoot() const
     // lowercase); FPlatformProcess::ExecutablePath() is <bundle>/<GameName>.
     const FString BundleRoot = FPaths::GetPath(FPlatformProcess::ExecutablePath());
     return BundleRoot / TEXT("cookeddata") / FString(FApp::GetProjectName()).ToLower() / TEXT("brain");
+#elif PLATFORM_ANDROID
+    // Android: the Brain tree is embedded in the binary and extracted to an
+    // ABSOLUTE, fopen-readable location. ProjectSavedDir() is RELATIVE
+    // ("../../../Born2Flap/Saved/"), which mruby's fopen (C stdlib, resolves
+    // against the process CWD) cannot read; ProjectPersistentDownloadDir() is
+    // the app's absolute external-files root.
+    return FPaths::ProjectPersistentDownloadDir() / TEXT("Brain");
 #else
     return FString();
 #endif

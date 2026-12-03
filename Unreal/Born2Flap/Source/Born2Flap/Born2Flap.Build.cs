@@ -24,7 +24,8 @@ public class Born2Flap : ModuleRules
         {
             "Slate", "SlateCore", "UMG", "ProceduralMeshComponent", "ApplicationCore",
             "AudioMixer", "Json", "MoviePlayer", "Niagara", "HTTP", "PakFile",
-            "MeshPartition", "Chaos", "Water"
+            "MeshPartition", "Chaos", "Water",
+            "RenderCore", "RHI", "Renderer"
         });
 
         if (Target.Platform == UnrealTargetPlatform.Win64)
@@ -73,13 +74,41 @@ public class Born2Flap : ModuleRules
         if (Target.Platform == UnrealTargetPlatform.Android)
         {
             // Android has no native GHC cross-compiler yet, so the math core is
-            // embedded as WASM: wasm3 (no-JIT interpreter) + the static
-            // b2f_math_* adapter in one static lib by Tools/build-wasm3-android.sh.
+            // embedded as WASM: wasmtime (Cranelift JIT) + the static
+            // b2f_math_* adapter in one static lib by Tools/build-wasmtime-android.sh.
             string WasmBackendLib = Path.GetFullPath(Path.Combine(ModuleDirectory,
                 "../../../../Native/lib/libborn2flap_math_wasm.a"));
             if (File.Exists(WasmBackendLib))
             {
                 PublicAdditionalLibraries.Add(WasmBackendLib);
+            }
+
+            // In-process Ruby Brain runtime: mruby 3.2.0 (Tools/build-mruby-
+            // android.bat) + onigmo regex engine (Tools/build-onig-android.sh),
+            // both static arm64 archives. The Ruby Brain tree itself is embedded
+            // into the binary (Tools/gen-brain-assets.rb -> born2flap_brain_assets.inc)
+            // and extracted to ProjectSavedDir()/Brain at startup, so no Brain
+            // sources are shipped as NonUFS runtime deps.
+            string MrubyLib = Path.GetFullPath(Path.Combine(ModuleDirectory,
+                "../../../../ThirdParty/mruby/build-android/android-arm64/lib/libmruby.a"));
+            string OnigLib = Path.GetFullPath(Path.Combine(ModuleDirectory,
+                "../../../../ThirdParty/oniguruma-android/dist/lib/libonig.a"));
+            if (File.Exists(MrubyLib) && File.Exists(OnigLib))
+            {
+                PublicAdditionalLibraries.Add(MrubyLib);
+                PublicAdditionalLibraries.Add(OnigLib);
+                // mruby-math needs libm (bionic keeps math in libm.so, unlike
+                // glibc where it merged into libc); mruby-require's .so-gem
+                // loader references dlopen/dlsym (libdl).
+                PublicSystemLibraries.Add("m");
+                PublicSystemLibraries.Add("dl");
+                PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory,
+                    "../../../../ThirdParty/mruby/include")));
+                PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory,
+                    "../../../../ThirdParty/oniguruma-android/dist/include")));
+                // born2flap_brain_assets.inc (embedded Brain tree).
+                PrivateIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory,
+                    "../../../../Native/src")));
             }
         }
 

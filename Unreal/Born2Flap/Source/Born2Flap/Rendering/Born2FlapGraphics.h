@@ -94,8 +94,32 @@ namespace Born2FlapGraphics
     BORN2FLAP_API void  ApplySurfSpray(float V);
     BORN2FLAP_API float GetSurfSpray();
 
+    // Master wave-simulation toggle: gates BOTH the Niagara Fluids shallow-water
+    // sim AND the GPU-WPO breaking-surf strip + foam/spray emitters. Persisted
+    // in [Graphics] WaveSim (0/1), default ON. This is the "checkbox" that turns
+    // the whole wave simulation on/off; r.B2F.NiagaraFluidWater separately A/B's
+    // the sim type (Niagara fluids vs the mobile-compatible WPO fallback).
+    BORN2FLAP_API bool LoadWaveSim();
+    BORN2FLAP_API void SaveWaveSim(bool bOn);
+    BORN2FLAP_API void ApplyWaveSim(bool bOn);
+    BORN2FLAP_API bool GetWaveSim();     // cached read, honours the console var
+
     // FPS counter: a HUD overlay toggle, persisted in [Graphics] ShowFps.
     // Defaults to ON so the frame-rate readout is visible out of the box.
     BORN2FLAP_API bool LoadShowFps();
     BORN2FLAP_API void SaveShowFps(bool bOn);
+
+    // Input-visualizer overlay (F9 show/hide) behaviour, persisted in
+    // [Graphics]. MouseVisualizerAuto (default ON/AUTO) fades the mouse halo
+    // after a short idle; OFF hides it. RcVisualizerAlwaysOn (default
+    // ON/ALWAYS) keeps the stick gimbals up even while steering with the
+    // mouse; AUTO shows them only while a transmitter is connected.
+    BORN2FLAP_API bool LoadMouseVisualizerAuto();
+    BORN2FLAP_API void SaveMouseVisualizerAuto(bool bOn);
+    BORN2FLAP_API void ApplyMouseVisualizerAuto(bool bOn);
+    BORN2FLAP_API bool GetMouseVisualizerAuto();
+    BORN2FLAP_API bool LoadRcVisualizerAlwaysOn();
+    BORN2FLAP_API void SaveRcVisualizerAlwaysOn(bool bOn);
+    BORN2FLAP_API void ApplyRcVisualizerAlwaysOn(bool bOn);
+    BORN2FLAP_API bool GetRcVisualizerAlwaysOn();
 }

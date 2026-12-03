@@ -305,6 +305,13 @@ def mesh(name,verts,tris,mat,collision=True,recompute_normals=None):
     if collision:sm.get_editor_property('body_setup').set_editor_property('collision_trace_flag',u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
     if name.startswith('Dunes_') or name in ('BoneArchiveTerrain','DistantSandSea'):
         u.Born2FlapTerrainBuilder.smooth_yunsha_terrain(sm,u.Vector2D(100000 if name=='BoneArchiveTerrain' else 0,0),name=='DistantSandSea')
+    if name.startswith('ErgCrescent_'):
+        # Share the terrain's solved wind coordinates, but retain dune geometry normals.
+        u.Born2FlapTerrainBuilder.smooth_yunsha_terrain(sm,u.Vector2D(),False)
+        editor=u.get_editor_subsystem(u.StaticMeshEditorSubsystem)
+        bs=editor.get_lod_build_settings(sm,0)
+        bs.recompute_normals=True
+        editor.set_lod_build_settings(sm,0,bs)
     sm.set_material(0,mat);assert E.save_loaded_asset(sm)
     return sm
 
@@ -650,7 +657,7 @@ def pillar(name,x,y,height,radius,seed,forest=False,base=None):
     rim=len(verts);verts.extend(verts[-segments:])
     k=len(verts);verts.append((x,y,height))
     for i in range(segments):tris.append((k,rim+i,rim+(i+1)%segments))
-    actor(name,mesh(name,verts,tris,rock))
+    actor(name,mesh(name,verts,tris,rock),tags=['YunshaSpireScaleV2'] if name.startswith('Mist spire') else [])
     return height
 
 
@@ -687,7 +694,9 @@ for ci,(cx,cy) in enumerate(clusters):
         x=cx+rng.uniform(0,26000)*math.cos(ang);y=cy+rng.uniform(0,18000)*math.sin(ang)
         if any(math.hypot(x-px,y-py)<pr+4000 for px,py,pz,pr in peaks):continue
         h=rng.uniform(12000,38000);rad=rng.uniform(1000,2400)
-        talus('Mist spire %d %d talus'%(ci,i),x,y,h*.30,rad*3.6,2100+ci*10+i)
+        apron_height=h*.30
+        h=ground(x,y)-300+(h-ground(x,y)+300)*.65
+        talus('Mist spire %d %d talus'%(ci,i),x,y,apron_height,rad*3.6,2100+ci*10+i)
         pillar('Mist spire %d %d'%(ci,i),x,y,h,rad,800+ci*7+i)
         spires.append((x,y,h,rad))
 # Two eroded buttresses form a real slot with no invisible boundary.
@@ -748,6 +757,9 @@ for name in ('Tree0','Tree1','Fir0'):
                 locations.append((x+rr*math.cos(a0),y+rr*math.sin(a0),z,rng.uniform(500,950)))
     for x,y,z,h in locations:
         s=h/(2*b.box_extent.z);c.add_instance(u.Transform(location=u.Vector(x,y,z-s*(b.origin.z-b.box_extent.z)),rotation=u.Rotator(yaw=rng.uniform(0,360)),scale=u.Vector(s,s,s)),False)
+
+from yunsha_summits import clear_landings
+clear_landings()
 
 # Standing clouds use volumetric fog, so flying into them has depth and no
 # translucent sphere surface or disc silhouette. Uniform scales are required.

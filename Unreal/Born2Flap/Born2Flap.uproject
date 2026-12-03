@@ -1,6 +1,6 @@
 {
   "FileVersion": 3,
-  "EngineAssociation": "18b3b415bc434c5b974f50488360ca31",
+  "EngineAssociation": "V:/UE_5.8/UE_5.8",
   "Category": "Games",
   "Description": "BORN-2-FLAP ornithopter flight simulator prototype",
   "Plugins": [
@@ -17,7 +17,7 @@
     {
       "Name": "Born2Flap",
       "Type": "Runtime",
-      "LoadingPhase": "Default"
+      "LoadingPhase": "PostConfigInit"
     },
     {
       "Name": "Born2FlapEditor",

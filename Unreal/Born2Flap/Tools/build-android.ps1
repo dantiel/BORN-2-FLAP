@@ -39,6 +39,15 @@ if (!(Test-Path -LiteralPath $physicsLib)) {
     Write-Host "  Run Tools/build-math-wasm.sh then Tools/build-wasm3-android.sh first." -ForegroundColor Yellow
 }
 
+# Regenerate the embedded Ruby Brain tree (Native/src/born2flap_brain_assets.inc)
+# so the Android build always ships the current Brain/lib + Brain/mruby.
+$brainGen = Join-Path $repo 'Tools/gen-brain-assets.rb'
+if (Test-Path -LiteralPath $brainGen) {
+    Write-Host "Regenerating embedded Ruby Brain assets..." -ForegroundColor Cyan
+    & ruby $brainGen
+    if ($LASTEXITCODE -ne 0) { throw "gen-brain-assets.rb failed" }
+}
+
 $uat = Join-Path $EngineRoot 'Engine/Build/BatchFiles/RunUAT.bat'
 if (!(Test-Path -LiteralPath $uat)) {
     throw "RunUAT.bat not found at $uat"

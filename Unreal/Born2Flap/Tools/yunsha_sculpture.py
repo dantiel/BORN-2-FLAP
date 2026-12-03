@@ -185,21 +185,23 @@ def build(emit,ground,materials):
         if kind in ('anchor','shoulder'):continue
         if kind in ('arch','double','window'):
             span=8800+2100*noise(i*2,3.1)
-            rise=9500+2800*noise(i*3,7.3)
+            rise=(9500+2800*noise(i*3,7.3))*.72
+            if i==1:rise+=1200  # Keep a generous flight aperture above the grotto shoulder.
+            span*=.82
             if kind=='window':span*=.57;rise*=1.35
             emit('SculptedArch_%02d'%i,arch(x,y,span,rise,1700,yaw,seed,ground),materials[0])
             if kind=='double':
                 # A second lower aperture shares one buttress with the first.
                 offset=span+4400
-                emit('TwinWindow_%02d'%i,arch(x+math.cos(yaw)*offset,y+math.sin(yaw)*offset,4700,6800,1900,yaw+.12,seed+19,ground),materials[1])
+                emit('TwinWindow_%02d'%i,arch(x+math.cos(yaw)*offset,y+math.sin(yaw)*offset,3854,4896,1558,yaw+.12,seed+19,ground),materials[1])
             # Collapsed bedding beside the arch; the structure grows from a fin.
             emit('ArchAbutment_%02d'%i,butte(x-math.cos(yaw)*span,y-math.sin(yaw)*span,3200,2600,rise*.55,yaw,seed,'tafoni',ground),materials[0])
         elif kind=='fin':
             for k in range(3):
-                emit('WindFin_%02d_%d'%(i,k),butte(x+k*4100,y+k*2700,7500-k*1100,1600,12500-k*2300,yaw,seed+k,'fin',ground),materials[k%2])
+                emit('WindFin_%02d_%d'%(i,k),butte(x+k*4100,y+k*2700,7500-k*1100,1600,(12500-k*2300)*.68,yaw,seed+k,'fin',ground),materials[k%2])
         elif kind=='tafoni':
-            emit('HoneycombRock_%02d'%i,butte(x,y,7200,5100,7400,yaw,seed,'tafoni',ground),materials[1])
-            emit('UndercutHoodoo_%02d'%i,butte(x+6200,y-3800,2500,2100,8700,yaw,seed+3,'hoodoo',ground),materials[0])
+            emit('HoneycombRock_%02d'%i,butte(x,y,7200,5100,5476,yaw,seed,'tafoni',ground),materials[1])
+            emit('UndercutHoodoo_%02d'%i,butte(x+6200,y-3800,2500,2100,6438,yaw,seed+3,'hoodoo',ground),materials[0])
         else:
             emit('LowCaprock_%02d'%i,butte(x,y,11500,6800,1600,yaw,seed,'mesa',ground),materials[0])
             emit('BrokenCaprock_%02d'%i,butte(x-8800,y+4200,3900,2800,1050,yaw+.4,seed+7,'mesa',ground),materials[1])

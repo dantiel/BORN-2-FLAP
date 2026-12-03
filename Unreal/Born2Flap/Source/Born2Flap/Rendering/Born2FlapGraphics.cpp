@@ -19,6 +19,13 @@ float GWindSwayIntensity = 1.0f;
 // and spray amount 0..1. Read every rebuild by the breaking-surf actor.
 int32 GSurfDetail = 2;
 float GSurfSpray = 1.0f;
+// Master wave-simulation toggle (seeded in ApplySavedOrDefault): gates both the
+// Niagara Fluids shallow-water sim AND the WPO breaking-surf strip + foam/spray.
+bool GWaveSim = true;
+// Input-visualizer overlay behaviour (seeded in ApplySavedOrDefault): mouse
+// halo AUTO-fade toggle and RC gimbal always-on toggle.
+bool GMouseVisualizerAuto = true;
+bool GRcVisualizerAlwaysOn = true;
 
 FString PreferencesPath()
 {
@@ -336,6 +343,43 @@ float GetSurfSpray()
     return GSurfSpray;
 }
 
+static TAutoConsoleVariable<int32> CVarB2FWaveSim(
+    TEXT("r.B2F.WaveSim"),
+    1,
+    TEXT("1 = run the wave simulation (Niagara Fluids shallow-water sim + WPO breaking-surf strip/foam/spray); 0 = disable both."),
+    ECVF_Default);
+
+bool LoadWaveSim()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    bool V = true;
+    Config.GetBool(TEXT("Graphics"), TEXT("WaveSim"), V);
+    return V;
+}
+
+void SaveWaveSim(bool bOn)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetBool(TEXT("Graphics"), TEXT("WaveSim"), bOn);
+    Config.Write(Path);
+}
+
+void ApplyWaveSim(bool bOn)
+{
+    GWaveSim = bOn;
+}
+
+bool GetWaveSim()
+{
+    return GWaveSim && CVarB2FWaveSim.GetValueOnAnyThread() != 0;
+}
+
 bool LoadShowFps()
 {
     const FString Path = PreferencesPath();
@@ -357,6 +401,68 @@ void SaveShowFps(bool bOn)
     Config.Write(Path);
 }
 
+bool LoadMouseVisualizerAuto()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    bool bOn = true;
+    Config.GetBool(TEXT("Graphics"), TEXT("MouseVisualizerAuto"), bOn);
+    return bOn;
+}
+
+void SaveMouseVisualizerAuto(bool bOn)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetBool(TEXT("Graphics"), TEXT("MouseVisualizerAuto"), bOn);
+    Config.Write(Path);
+}
+
+void ApplyMouseVisualizerAuto(bool bOn)
+{
+    GMouseVisualizerAuto = bOn;
+}
+
+bool GetMouseVisualizerAuto()
+{
+    return GMouseVisualizerAuto;
+}
+
+bool LoadRcVisualizerAlwaysOn()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    bool bOn = true;
+    Config.GetBool(TEXT("Graphics"), TEXT("RcVisualizerAlwaysOn"), bOn);
+    return bOn;
+}
+
+void SaveRcVisualizerAlwaysOn(bool bOn)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetBool(TEXT("Graphics"), TEXT("RcVisualizerAlwaysOn"), bOn);
+    Config.Write(Path);
+}
+
+void ApplyRcVisualizerAlwaysOn(bool bOn)
+{
+    GRcVisualizerAlwaysOn = bOn;
+}
+
+bool GetRcVisualizerAlwaysOn()
+{
+    return GRcVisualizerAlwaysOn;
+}
+
 void ApplySavedOrDefault()
 {
     Apply(ForQuality(static_cast<EQuality>(LoadQuality())));
@@ -367,6 +473,10 @@ void ApplySavedOrDefault()
     // Seed the surf performance levers so the first break already honours them.
     GSurfDetail = LoadSurfDetail();
     GSurfSpray = LoadSurfSpray();
+    GWaveSim = LoadWaveSim();
+    // Seed the input-visualizer behaviour so the F9 overlay honours the menu.
+    GMouseVisualizerAuto = LoadMouseVisualizerAuto();
+    GRcVisualizerAlwaysOn = LoadRcVisualizerAlwaysOn();
 }
 
 const TCHAR* QualityName(EQuality Q)
