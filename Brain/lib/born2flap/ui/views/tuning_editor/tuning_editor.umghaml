@@ -24,15 +24,22 @@
           %TextBlock{ text: #{name.inspect}, tone: "accent", size: "m" }
           - rows.each do |r|
             %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
-      %Section{ title: "#{t('hangar.servo')}", open: true, visible: #{page == 2} }
-        %Dropdown{ label: "#{t('tuning.servo_preset')}", options: #{servo_names}, value: #{servo_preset}, action: "servo.preset", tooltip: "#{t('tuning.servo_preset_help')}" }
-        %TextBlock{ text: #{servo_status.inspect}, tone: "#{has_preset ? 'good' : 'dim'}", size: "s" }
-        - if has_preset
-          %TextBlock{ text: #{servo_range.inspect}, tone: "dim", size: "xs", wrap: true }
-          %TextBlock{ text: "#{t('servo.power_curve')}", tone: "dim", size: "xs" }
-          %Sparkline{ values: #{servo_curve.inspect}, size: 300, tone: "accent" }
-        - servo_rows.each do |r|
-          %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
+      %Section{ title: "#{is_gearbox ? t('hangar.motor') : t('hangar.servo')}", open: true, visible: #{page == 2} }
+        - if is_gearbox
+          %TextBlock{ text: "#{t('motor.note')}", tone: "dim", size: "s", wrap: true }
+          - gearbox_groups.each do |name, rows|
+            %TextBlock{ text: #{name.inspect}, tone: "accent", size: "m" }
+            - rows.each do |r|
+              %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
+        - else
+          %Dropdown{ label: "#{t('tuning.servo_preset')}", options: #{servo_names}, value: #{servo_preset}, action: "servo.preset", tooltip: "#{t('tuning.servo_preset_help')}" }
+          %TextBlock{ text: #{servo_status.inspect}, tone: "#{has_preset ? 'good' : 'dim'}", size: "s" }
+          - if has_preset
+            %TextBlock{ text: #{servo_range.inspect}, tone: "dim", size: "xs", wrap: true }
+            %TextBlock{ text: "#{t('servo.power_curve')}", tone: "dim", size: "xs" }
+            %Sparkline{ values: #{servo_curve.inspect}, size: 300, tone: "accent" }
+          - servo_rows.each do |r|
+            %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
       %Section{ title: "#{t('hangar.battery')}", open: true, visible: #{page == 3} }
         %TextBlock{ text: #{battery_note.inspect}, tone: "#{overvolt ? 'warn' : 'dim'}", size: "xs", wrap: true }
         - battery_rows.each do |r|

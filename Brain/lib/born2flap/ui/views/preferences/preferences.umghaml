@@ -13,6 +13,10 @@
         %Toggle{ label: "TRICK TOASTS", value: #{trick_toasts}, on: "ON", off: "OFF", action: "trick.toasts", tooltip: "Pop-up call-outs for handcatches and aerobatics (looping, barrel roll, inverted, skim)." }
         %Toggle{ label: "#{t('tuning.replay_shadows')}", value: #{replay_spirits}, action: "replay.spirits" }
         %Button{ label: "#{t('tuning.delete_replay')}", action: "replay.delete", disabled: #{frontend}, tooltip: "Deletes replay shadows in the loaded world." }
+        %TextBlock{ text: "SIMULATION", tone: "accent", size: "s" }
+        %Dropdown{ label: "SOLVER RATE", options: ["60 Hz", "120 Hz", "240 Hz"], value: #{solver_rate}, action: "simulation.rate", tooltip: "Physics step frequency. Lower values reduce CPU load; higher values refine fast transients." }
+        %Slider{ label: "SOLVER TOLERANCE", value: #{solver_tolerance}, min: 0, max: 100, step: 1, unit: "%", action: "simulation.tolerance", tooltip: "Newton residual tolerance — lower is more accurate but slower." }
+        %Slider{ label: "SOLVER ITERATIONS", value: #{solver_iterations}, min: 2, max: 40, step: 1, action: "simulation.iterations", tooltip: "Max Newton iterations per step." }
         %TextBlock{ text: "CAMERA", tone: "accent", size: "s" }
         %Toggle{ label: "#{t('settings.airborne_camera')}", value: #{camera_fpv}, on: "FPV", off: "CHASE", action: "camera.fpv" }
         %Slider{ label: "#{t('settings.fpv_camera_angle')}", value: #{fpv_angle}, min: -45, max: 45, step: 1, unit: "°", action: "camera.angle" }
@@ -49,6 +53,9 @@
         %Slider{ label: "#{t('settings.view_distance')}", value: #{view_distance}, min: 0.5, max: 2.0, step: 0.05, unit: "×", action: "view.distance", tooltip: "#{t('settings.view_distance_hint')}" }
         %Slider{ label: "#{t('settings.motion_blur')}", value: #{motion_blur}, min: 0, max: 1, step: 0.05, action: "graphics.motionblur", tooltip: "Blurs fast motion for a smoother look." }
         %Toggle{ label: "#{t('settings.show_fps')}", value: #{show_fps}, on: "ON", off: "OFF", action: "graphics.fps" }
+        %TextBlock{ text: "INPUT VISUALIZER", tone: "accent", size: "s" }
+        %Toggle{ label: "MOUSE INDICATOR", value: #{mouse_indicator_auto}, on: "AUTO", off: "OFF", action: "visual.mouse_indicator", tooltip: "AUTO shows the mouse halo only while the mouse moves, then fades it after a short idle. OFF hides it entirely." }
+        %Toggle{ label: "RC STICKS", value: #{rc_sticks_always}, on: "ALWAYS ON", off: "AUTO", action: "visual.rc_sticks", tooltip: "ALWAYS ON keeps the stick gimbals visible even while steering with the mouse. AUTO shows them only when an RC transmitter is connected." }
         %Slider{ label: "#{t('settings.wetness_intensity')}", value: #{wetness_intensity}, min: 0.0, max: 1.0, step: 0.05, unit: "×", action: "visual.wetness", tooltip: "#{t('settings.wetness_intensity_hint')}" }
         %Slider{ label: "#{t('settings.wind_intensity')}", value: #{wind_intensity}, min: 0.0, max: 2.0, step: 0.05, unit: "×", action: "visual.wind", tooltip: "#{t('settings.wind_intensity_hint')}" }
         %Dropdown{ label: "#{t('settings.surf_detail')}", options: ["LOW", "MEDIUM", "HIGH"], value: #{surf_detail}, action: "visual.surf_detail", tooltip: "#{t('settings.surf_detail_hint')}" }

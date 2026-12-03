@@ -35,7 +35,7 @@ module Born2Flap
 
         FLIGHT_PROFILES = %w[CRUISE THERMAL AEROBATIC CALM].freeze
 
-        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel].freeze
+        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated].freeze
 
         # Dossier for the selected craft, in BIRD_KEYS order. Mirrors the native
         # C++ flight-desk dossier (name, role, full wingspan, dry mass).
@@ -47,7 +47,9 @@ module Born2Flap
           { name: "KESTREL LIGHT",  role: "light membrane",      span: "1.10 m", mass: "25 g" },
           { name: "PTEROSAUR",      role: "desert glider",       span: "1.10 m", mass: "50 g" },
           { name: "AETHER MANTA",   role: "broad-fin flyer",     span: "0.95 m", mass: "29 g" },
-          { name: "ARTICULATED KESTREL", role: "articulated falcon", span: "1.10 m", mass: "50 g" }
+          { name: "ARTICULATED KESTREL", role: "articulated falcon", span: "1.10 m", mass: "50 g" },
+          { name: "GEARBOX KESTREL",     role: "one-motor crank",  span: "1.10 m", mass: "50 g" },
+          { name: "GEARBOX ARTICULATED", role: "crank + wrist fold", span: "1.10 m", mass: "50 g" }
         ].freeze
 
         def self.craft_info_text(index)
@@ -81,13 +83,28 @@ module Born2Flap
         BIRD_GROUPS = [
           ['tuning.group_geometry', %w[FlapBaseFreq TailElevatorAngle GlideAngle FlapCentre VerticalMountAngle]]
         ].freeze
+        # Gearbox geometry: glide angle and servo stroke-centre are servo
+        # flapping knobs and vanish for the crank drive; the cadence cap,
+        # tail mount and wing incidence survive.
+        GEARBOX_BIRD_GROUPS = [
+          ['tuning.group_geometry', %w[FlapBaseFreq TailElevatorAngle VerticalMountAngle]]
+        ].freeze
         # Articulation mechanism knobs — only meaningful for the articulated
         # common kestrel (model 7), so the group is gated on bird_model == 7.
         ARTICULATION_KEYS = %w[ShoulderLeverArm HandWingLeverArm WristSpringSoftness].freeze
+        # Gearbox drive + split-elevon tail knobs — only for the gearbox kestrel
+        # (model 8): amplitude/dihedral are fixed (set here, not in flight).
+        GEARBOX_KEYS = %w[GearboxFlapAmplitude GearboxFlapDihedral GearboxElevonAngle GearboxMotor GearboxGearRatio].freeze
         FIRMWARE_GROUPS = [
           ['tuning.group_ferocity',  %w[StrokeFerocity ReturnFerocity]],
           ['tuning.group_waveform',  %w[StrokeSkew ReturnSkew ShapeMix ThrottleThrustShapeMix ThrottleThrustExpo ThrottleSkewRateMix]],
           ['tuning.group_authority', %w[AileronScale ElevatorScale YawScale AileronSkewMix AileronSkewRateMix ElevatorFerocityMix]]
+        ].freeze
+        # Gearbox firmware: the crank replaces the servo flapping/waveform knobs,
+        # so only the V-tail elevon mixing survives — yaw/roll via aileron
+        # differential, pitch via the common elevator incidence.
+        GEARBOX_FIRMWARE_GROUPS = [
+          ['tuning.group_authority', %w[AileronScale ElevatorScale YawScale]]
         ].freeze
 
         view :editor, template: "tuning_editor.umghaml", theme: "tuning_editor.umgss"
@@ -155,20 +172,31 @@ module Born2Flap
           fetch_row = ->(key) { rows.find { |r| (r[:key] || r[:action]).to_s == key } }
           servo_rows = SERVO_KEYS.map { |k| fetch_row.call(k) }.compact
           battery_rows = BATTERY_KEYS.map { |k| fetch_row.call(k) }.compact
-          groups = FIRMWARE_GROUPS.map do |group_key, field_keys|
+          # Gearbox drive + split-elevon tail knobs — only for the gearbox
+          # kestrel (model 8). Amplitude/dihedral are fixed (set in the flight
+          # desk), the elevon V-angle picks the roll-yaw coupling sense.
+          is_gearbox = [8, 9].include?(locals.fetch(:bird_model, 0).to_i)
+          firmware_groups = is_gearbox ? GEARBOX_FIRMWARE_GROUPS : FIRMWARE_GROUPS
+          groups = firmware_groups.map do |group_key, field_keys|
             members = field_keys.map { |fk| fetch_row.call(fk) }.compact
             [I18n.t(group_key, lang: lang), members]
           end.reject { |_title, members| members.empty? }
-          bird_groups = BIRD_GROUPS.map do |group_key, field_keys|
+          bird_groups = (is_gearbox ? GEARBOX_BIRD_GROUPS : BIRD_GROUPS).map do |group_key, field_keys|
             members = field_keys.map { |fk| fetch_row.call(fk) }.compact
             [I18n.t(group_key, lang: lang), members]
           end.reject { |_title, members| members.empty? }
-          articulation_groups = if locals.fetch(:bird_model, 0).to_i == 7
+          articulation_groups = if [7, 9].include?(locals.fetch(:bird_model, 0).to_i)
                                   members = ARTICULATION_KEYS.map { |fk| fetch_row.call(fk) }.compact
                                   members.empty? ? [] : [[I18n.t('tuning.group_articulation', lang: lang), members]]
                                 else
                                   []
                                 end
+          gearbox_groups = if is_gearbox
+                             members = GEARBOX_KEYS.map { |fk| fetch_row.call(fk) }.compact
+                             members.empty? ? [] : [[I18n.t('tuning.group_gearbox', lang: lang), members]]
+                           else
+                             []
+                           end
 
           # ---- Servo desk (SERVO tab) — data from the C++ backend ----
           servo_presets = locals[:servo_presets] || []
@@ -222,7 +250,10 @@ module Born2Flap
             page: locals.fetch(:settings_page, 0).to_i.clamp(0, 4),
             bird_groups: bird_groups,
             articulation_groups: articulation_groups,
-            tabs: TABS.map { |k| I18n.t(TAB_KEYS[k], lang: lang) },
+            gearbox_groups: gearbox_groups,
+            is_gearbox: is_gearbox,
+            # A gearbox bird has no servos: swap the SERVO tab for a MOTOR tab.
+            tabs: TABS.map { |k| (is_gearbox && k == 'SERVO') ? I18n.t('tab.motor', lang: lang) : I18n.t(TAB_KEYS[k], lang: lang) },
             birds: BIRD_KEYS.map { |k| I18n.t(k, lang: lang) },
             profiles: FLIGHT_PROFILES.map { |k| I18n.t(PROFILE_KEYS[k], lang: lang) },
             profile_index: profile_index,

@@ -13,11 +13,15 @@ module Born2Flap
             # CONTROL tab (input shaping + flight helpers, moved from the desk).
             mouse_gains: [1, -1, 1], control_expo: 65, speed_modifier: 0.5,
             flight_safety: 1, replay_spirits: true, frontend: false,
+            # SIMULATION (solver accuracy vs. cost) — persisted in C++ [Simulation].
+            solver_tolerance: 50, solver_iterations: 15, solver_rate: 1,
             # AUDIO tab: on-foot pilot footsteps (0..1).
             footstep_volume: 1,
             # MOBILE twin-stick layout + VISUAL extras (ported from native menu).
             mobile_invert_pitch: false, mobile_throttle_stick: 0, mobile_roll_stick: 1,
-            motion_blur: 0.0, show_fps: false
+            motion_blur: 0.0, show_fps: false,
+            # INPUT VISUALIZER (F9 overlay) — VISUAL tab behaviour toggles.
+            mouse_indicator_auto: true, rc_sticks_always: true
           }.merge(locals).merge(page: locals.fetch(:preferences_page,0))
           # Telemetry publishes expo as 0..1; the slider speaks 0..100 %.
           base[:control_expo] = base[:control_expo].to_f * 100
