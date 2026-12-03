@@ -63,9 +63,13 @@ EXPORTS=(
     b2f_math_get_wing_shape b2f_math_get_wing_forces b2f_math_get_wing_fields
     b2f_math_set_strip_wind b2f_math_transport_airfields
     b2f_math_get_tail_incidence b2f_math_get_tail_fields
+    b2f_math_get_body_fields b2f_math_get_tail_bend b2f_math_get_tail_bend_shape
+    b2f_math_set_propulsion b2f_math_get_gearbox_elevons
+    b2f_math_set_articulation b2f_math_get_articulation b2f_math_get_model_solvers
     b2f_math_get_external_force b2f_math_set_mass_frame
-    b2f_math_set_wing_camber_bias
+    b2f_math_set_wing_camber_bias b2f_math_set_solver_quality
     b2f_math_get_wing_loads b2f_math_get_mass_properties
+    b2f_math_get_wake_loops b2f_math_get_wake_field
 )
 EXPORT_FLAGS=()
 for name in "${EXPORTS[@]}"; do
