@@ -95,3 +95,39 @@ checks listed above still fail. Selected new images are in
 `.setup/yunsha-sculpture-review/` at the repository root. Visual acceptance
 remains a design review; these checks do not establish that the user likes
 the revised landscape.
+
+## December 1 refinement
+
+Sand ripple families now blend over a 180-metre regional field instead of a
+13-metre field. Raised erg meshes use the same photographic sand colour,
+solved wind coordinates and ripple normal graph as the underlying terrain.
+Their wind UVs are baked with the native sampler, then their own geometry
+normals are recomputed so the dune shapes retain their shading.
+The dune toes also flatten smoothly through their lowest 3.5 metres of
+relief, ending just 1 cm below the base terrain instead of cutting through
+it at a 90 cm offset.
+
+Ordinary Mist spires are 35% shorter above their bases. Existing summit trees
+move down with them; a version tag prevents repeated scaling. The five
+temple-bearing Gilded Peaks retain their exceptional height. New arches are
+28% lower and 18% narrower; fins are 32% lower and weathered hoodoos 26% lower.
+The first grotto arch retains an extra 12 metres of rise to leave room above
+its shoulder; its tested flight opening spans at least 17.5 vertical metres.
+The low connecting beds, grotto mountain and Lunya basin remain in place.
+
+Three broad spire crowns now carry small destinations: Wind Harp, Sun Dial
+and Stone Refuge. Each has interrupted circular paving and an open approach.
+Trees are kept out of an 8.5-metre landing radius. These are visible landscape
+POIs; the harp is sculptural and does not add a new audio/gameplay system.
+
+`yunsha_summits.py` owns summit selection, structures, vegetation clearance
+and the idempotent saved-map height migration. The full map generator authors
+the lower heights directly. Run `refresh_yunsha_geology.py`, then
+`repair_yunsha_sand.py`, then `verify_yunsha_geology.py` in the full editor.
+The revised layer contains 159 meshes, including six summit structure meshes.
+`capture_yunsha_summits.py` renders the three destinations and three landscape
+views and checks collision beneath each landing area. Its report and images
+are written to `.setup/yunsha-summit-review/`.
+The legacy spire migration also rebuilds their collision data.
+`finalize_yunsha_summits.py` can repair that data and rebuild just the first
+arch and dune toes without regenerating the rest of the map.
