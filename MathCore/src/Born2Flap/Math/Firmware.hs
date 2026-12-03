@@ -28,6 +28,8 @@ module Born2Flap.Math.Firmware
   , crsfToFloat
   , normToRaw
     , computeServoMixer
+    , GearboxMix(..)
+    , computeGearboxMixer
     , strokeAmpMaxDeg
     , glideAileronMaxDeg
     ) where
@@ -117,18 +119,17 @@ steerMaxDeg = 60
 angularMultiplier = 2
 neutralAngleDeg = 100
 
-rollAuthorityGain :: Double
-rollAuthorityGain = 2.5
-
 -- | Differential-dihedral roll authority (flapping branch only). This is kept
 -- SMALL on purpose: a static flap-centre tilt lifts one wing's lift inward and
 -- the other's outward, so the LEFT/RIGHT LATERAL FORCES ADD (a sideslip), not
 -- cancel into a roll couple. The roll couple that remains is only the weak
--- cos(dihedral) vertical lift difference. A large gain here makes the roll
--- stick mostly sideslip and yaw the bird instead of banking it (measured:
+-- cos(dihedral) vertical lift difference. A large centre tilt here makes the
+-- roll stick mostly sideslip and yaw the bird instead of banking it (measured:
 -- full aileron gave Fy=-3 N, Mz=+0.7 N·m against a roll Mx of only +0.09 N·m).
--- (Roll authority is physical: a differential stroke bounded by the servo's
---  own travel — see `rollBudgetDeg` in flappingBranch below. No arbitrary gain.)
+-- The aileron commands the REAL physical shoulder travel (aileronNorm ×
+-- AileronScale% × steerMaxDeg), bounded by the servo's own differential travel
+-- (`differentialLimit`) — there is NO hand-tuned roll gain: the roll authority
+-- is the differential stroke the linkage can physically trace, full stop.
 
 -- | Full-stick glide differential at AileronScale=100: the actual shoulder
 -- travel, not an overtravel gain compensating for weak body coupling. Common
@@ -523,8 +524,7 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
       yawAmpDiff = clamp (-1.0) 1.0 rudderAmpDiff
       -- Aileron commands the real flap hinge position in glide and powered
       -- flight. Reserve travel for its centre shift; there is no incidence servo.
-      aileronCmd = aileronNorm
-                   * profAileronScale prof * 0.01 * steerMaxDeg * rollAuthorityGain
+      aileronCmd = aileronNorm * profAileronScale prof * 0.01 * steerMaxDeg
       -- Positive yaw (right rudder) gives the LEFT wing the larger stroke and
       -- the RIGHT wing the near-stopped stroke: the outside wing drives and the
       -- inside wing slows, the intuitive thrust-asymmetry turn. This is the
@@ -616,6 +616,45 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
         , mixPhase = phase
         }
   in (output, nextState)
+
+-- ── Gearbox mixer ────────────────────────────────────────────────────
+--
+-- The gearbox drive has NO position servos and NO wing differential: the two
+-- wings ride one crank at a FIXED amplitude and dihedral (set in the flight
+-- desk), and control reaches the aircraft through the tail surfaces only. The
+-- mixer's only job is therefore to turn throttle into a commanded cadence and
+-- report the flap state; the motor's torque-speed curve (Born2Flap.Math.Motor)
+-- realises that cadence against the summed wing resistance. There is no
+-- servo-speed ceiling here — the motor sags under load instead.
+
+-- | Gearbox mixer output: cadence command + flap state, no wing positions.
+data GearboxMix = GearboxMix
+  { gbIsFlapping  :: !Bool
+  , gbFlapHz      :: !Double   -- ^ commanded crank cadence [Hz] (motor-limited later)
+  , gbThrottlePct :: !Double   -- ^ 0..1
+  , gbSpeedFactor :: !Double   -- ^ 0.5..1.5 speed-modifier multiplier
+  } deriving stock (Eq, Show)
+
+computeGearboxMixer :: Bool -> RcChannels -> FirmwareParams -> FirmwareState -> Double
+                    -> (GearboxMix, FirmwareState)
+computeGearboxMixer coupled rc params state _dt =
+  let throttleUsF = rcThrottle rc
+      armed = rcArm rc > 992
+      wasFlapping = fwWasFlapping state
+      threshold = if wasFlapping then flapThresholdUs - flapHysteresisUs
+                                 else flapThresholdUs
+      isFlapping = armed && throttleUsF > threshold
+      speedMod01 = clamp 0 1 (crsfToNorm (rcFreq rc) * 0.5 + 0.5)
+      throttlePct = clamp 0 1 ((throttleUsF - flapThresholdUs) / (crsfRawMax - flapThresholdUs))
+      coupling = if coupled then 100 else 0
+      freqThrottle = let u = 1 - throttlePct in 1 - u*u*u*u
+      freq01 = orniThrottleFrequencyCommand speedMod01 freqThrottle coupling
+      speedFactor = 0.5 + speedMod01
+      freqMax = fwFlapBaseFreqDh params * 0.1 * speedFactor
+      requestedHz = freqMinHz + freq01 * (freqMax - freqMinHz)
+      freqHz = if isFlapping then requestedHz else 0
+      nextState = state { fwWasFlapping = isFlapping }
+  in (GearboxMix isFlapping freqHz throttlePct speedFactor, nextState)
 
 -- | Shared low-pass slew for throttle-rate and aileron-rate transients.
 -- Returns @(newPrev, newLPF)@. The sentinel seeds without a kick.

@@ -17,6 +17,10 @@ import Data.Array.Unboxed ((!))
 
 type Matrix = [[Double]]
 type Pose = (Double,Double,Double)
+
+radians :: Double -> Double
+radians degrees = degrees * pi / 180
+
 addM, subM :: Matrix -> Matrix -> Matrix
 addM=zipWith(zipWith (+))
 subM=zipWith(zipWith (-))
@@ -29,26 +33,71 @@ vec [x,y,z]=Vec3 x y z
 vec _=error "spatial vector dimension"
 
 -- Chord quadrature integrates both the uniform dry sheet and the plate's
--- normal added mass exactly (including c^2/32 pitching variance).
+-- normal added mass exactly (including c^2/32 pitching variance). The section
+-- geometry mirrors stepStripPreparedMotion (Vehicle.hs): the flap hinge is the
+-- body X axis yawed/pitched by the mount angles, dihedral+bend-slope rotate the
+-- rest frame about X, and the leading edge follows one rigid rotation plus the
+-- elastic bend offset. This keeps the fluid-inertia quadrature on the SAME
+-- deformed sections as the live aerodynamic solver.
 wingPoints :: WingModel -> Double -> Double -> Double -> Pose
            -> [(Double,Double,Vec3,[Vec3])]
 wingPoints model cg incidence side (stroke,bend,twist) =
   let wp=wmWing model; tab=wmElastic model; stations=wmStations model
       area=sum(map spanChord stations); dr=etDr tab
-      columns frame pos b s t =
+      spanM=wsSpanM wp
+      rootHeight=wsRootHeightM wp
+      mountRad=radians(wsMountAngleDeg wp)
+      servoPitchRad=radians(wsServoPitchDeg wp)
+      armRad=radians(wsArmAngleDeg wp)
+      wingPitchRad=radians(wsWingPitchDeg wp)
+      hingeAxis=Vec3 (cos mountRad*cos servoPitchRad) (side*sin mountRad*cos servoPitchRad) (sin servoPitchRad)
+      u=side*stroke
+      sweep0=mountRad+armRad
+      mountPitchRad=servoPitchRad+wingPitchRad
+      geometry station b s t =
+        let fraction=spanFraction station
+            chord=spanChord station
+            bendSlope=s*bend
+            sweepTotal=sweep0+spanSweep station
+            dihedralBase=spanDihed station+atan bendSlope
+            dihedralApprox=stroke*cos mountRad*cos servoPitchRad+spanDihed station
+            chordS=Vec3 (cos sweepTotal) (side*sin sweepTotal) 0
+            spanS=G.rotateX (side*dihedralBase) (Vec3 (-sin sweepTotal) (side*cos sweepTotal) 0)
+            normalS=G.rotateX (side*dihedralBase) (Vec3 0 0 1)
+            chordBase=G.rotateAxis u hingeAxis chordS
+            spanBase=G.rotateAxis u hingeAxis spanS
+            normalBase=G.rotateAxis u hingeAxis normalS
+            ci=cos (incidence+spanTwist station+t*twist+mountPitchRad)
+            si=sin (incidence+spanTwist station+t*twist+mountPitchRad)
+            chordAxis=G.add (G.scale ci chordBase) (G.scale si normalBase)
+            normal=G.add (G.scale ci normalBase) (G.scale (-si) chordBase)
+            spanAxis=spanBase
+            spanRest0=G.rotateX (side*spanDihed station) (Vec3 (-sin sweep0) (side*cos sweep0) 0)
+            leadingEdge=G.add (Vec3 0 0 rootHeight)
+              (G.add (G.rotateAxis u hingeAxis
+                        (G.add (G.scale (-spanLeadX station) (Vec3 1 0 0))
+                               (G.scale (wsShoulderM wp+spanM*fraction) spanRest0)))
+                     (G.scale (b*bend) (G.rotateX (side*dihedralApprox) (Vec3 0 0 1))))
+            bendAxisN=G.rotateAxis u hingeAxis (Vec3 side 0 0)
+        in (chord,chordAxis,normal,spanAxis,leadingEdge,bendAxisN,dihedralApprox)
+      columns (_,chordAxis,_,spanAxis,leadingEdge,bendAxisN,dihedralApprox) pos b s t =
         let rel=G.sub pos(Vec3 cg 0 0)
-            (jh,jb,jt)=G.pointJacobian side (wsRootHeightM wp) b s t (s*bend) frame pos
+            jh=G.scale side (G.cross hingeAxis (G.sub pos (Vec3 0 0 rootHeight)))
+            offset=G.sub pos leadingEdge
+            slope=s*bend
+            jb=G.add (G.scale b (G.rotateX (side*dihedralApprox) (Vec3 0 0 1)))
+                     (G.scale (s/(1+slope*slope)) (G.cross bendAxisN offset))
+            jt=G.scale (-side*t) (G.cross spanAxis offset)
             body=[Vec3 1 0 0,Vec3 0 1 0,Vec3 0 0 1]
               ++ map (`G.cross` rel) [Vec3 1 0 0,Vec3 0 1 0,Vec3 0 0 1]
         in body ++ [jh,jb,jt]
-  in [(dry,fluid,G.sfNormal frame,columns frame pos b s t)
+  in [(dry,fluid,normal,columns geo pos b s t)
      | (station,(b,s,t))<-zip stations(zip3(etBendShape tab)(etSlopeShape tab)(etTwistShape tab))
-     , let c=spanChord station
-           frame=G.sectionFrame wp station side stroke incidence (b*bend) (s*bend) (t*twist)
+     , let geo@(chord,chordAxis,normal,_,leadingEdge,_,_)=geometry station b s t
      , isFluid<-[False,True], k<-[-1,1]
-     , let pos=G.sectionPoint c (0.5+k/if isFluid then sqrt 32 else sqrt 12) frame
-           dry=if isFluid then 0 else referenceWingMassKg*c/area/2
-           fluid=if isFluid then pi*c*c*dr/8 else 0]
+     , let pos=G.sub leadingEdge (G.scale ((0.5+k/if isFluid then sqrt 32 else sqrt 12)*chord) chordAxis)
+           dry=if isFluid then 0 else referenceWingMassKg*chord/area/2
+           fluid=if isFluid then pi*chord*chord*dr/8 else 0]
 
 wingMass :: WingModel -> Double -> Double -> Double -> Double -> Pose -> (Matrix,Matrix)
 wingMass model cg incidence density side pose =

@@ -8,6 +8,7 @@ library
       Born2Flap.Math.Types
       Born2Flap.Math.Control
       Born2Flap.Math.Wing
+      Born2Flap.Math.WingGeometry
       Born2Flap.Math.Planform
       Born2Flap.Math.Section
       Born2Flap.Math.Structure
@@ -18,20 +19,24 @@ library
       Born2Flap.Math.ModelCatalog
       Born2Flap.Math.Waveform
       Born2Flap.Math.Vehicle
+      Born2Flap.Math.Wake
       Born2Flap.Math.Firmware
       Born2Flap.Math.Servo
+      Born2Flap.Math.Motor
       Born2Flap.Math.Airframe
       Born2Flap.Math.RollDynamics
       Born2Flap.Math.SpatialDynamics
       Born2Flap.Math.LiftField
       Born2Flap.Math.FirmwareVehicle
       Born2Flap.Math.FerocityPrice
+      Born2Flap.Math.FlexibleSpatial
       Born2Flap.Math.PhaseEnvelope
       Born2Flap.Math.ResponsePhase
       Born2Flap.Math.Simulation
   hs-source-dirs: src
   build-depends:
       base >=4.17 && <5
+    , array
     , directory
     , filepath
   default-language: GHC2021
@@ -60,11 +65,13 @@ foreign-library born2flap_math
       Born2Flap.Math.Waveform
       Born2Flap.Math.Firmware
       Born2Flap.Math.Servo
+      Born2Flap.Math.Motor
       Born2Flap.Math.Airframe
       Born2Flap.Math.RollDynamics
       Born2Flap.Math.SpatialDynamics
       Born2Flap.Math.LiftField
       Born2Flap.Math.FirmwareVehicle
+      Born2Flap.Math.Wake
       Born2Flap.Math.PhaseEnvelope
       Born2Flap.Math.ResponsePhase
   c-sources: cbits/bridge.c
@@ -89,6 +96,14 @@ test-suite math-properties
   hs-source-dirs: test
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021
+
+test-suite wake-reversal
+  type: exitcode-stdio-1.0
+  main-is: WakeReversal.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1
 
 executable born2flap-yaw-probe
   main-is: YawProbe.hs
@@ -139,8 +154,8 @@ executable born2flap-aero-roll-probe
   default-language: GHC2021
   ghc-options: -O1
 
-executable born2flap-wing-air-audit
-  main-is: WingAirAudit.hs
+executable born2flap-flap-force-audit
+  main-is: FlapForceAudit.hs
   hs-source-dirs: test
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021
@@ -198,13 +213,6 @@ executable born2flap-lever-arm-probe
 
 executable born2flap-pitch-loop-probe
   main-is: PitchLoopProbe.hs
-  hs-source-dirs: test
-  build-depends: base >=4.17 && <5, born2flap-math
-  default-language: GHC2021
-  ghc-options: -O1
-
-executable born2flap-flap-force-audit
-  main-is: FlapForceAudit.hs
   hs-source-dirs: test
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021

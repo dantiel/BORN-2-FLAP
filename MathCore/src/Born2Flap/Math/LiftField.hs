@@ -19,13 +19,17 @@ emptyPressureField = PressureField (Vec3 0 0 0) (Vec3 0 0 0) 0
 
 dotVector :: Vec3 -> Vec3 -> Double
 dotVector (Vec3 a b c) (Vec3 d e f) = a*d+b*e+c*f
+{-# INLINE dotVector #-}
 
 add :: Vec3 -> Vec3 -> Vec3
 add (Vec3 a b c) (Vec3 d e f) = Vec3 (a+d) (b+e) (c+f)
+{-# INLINE add #-}
 scale :: Double -> Vec3 -> Vec3
 scale s (Vec3 a b c) = Vec3 (s*a) (s*b) (s*c)
+{-# INLINE scale #-}
 cross :: Vec3 -> Vec3 -> Vec3
 cross (Vec3 a b c) (Vec3 d e f) = Vec3 (b*f-c*e) (c*d-a*f) (a*e-b*d)
+{-# INLINE cross #-}
 
 unitVector :: Vec3 -> Vec3
 unitVector v = scale (1 / max 1e-12 (sqrt (dotVector v v))) v

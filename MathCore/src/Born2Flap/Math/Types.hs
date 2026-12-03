@@ -16,9 +16,9 @@ newtype UnitInterval = UnitInterval { unUnitInterval :: Double }
   deriving stock (Eq, Ord, Show)
 
 data Vec3 = Vec3
-  { x :: !Double
-  , y :: !Double
-  , z :: !Double
+  { x :: {-# UNPACK #-} !Double
+  , y :: {-# UNPACK #-} !Double
+  , z :: {-# UNPACK #-} !Double
   } deriving stock (Eq, Show)
 
 data ElementGeometry = ElementGeometry

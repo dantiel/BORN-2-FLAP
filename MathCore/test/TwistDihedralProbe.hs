@@ -36,7 +36,7 @@ mkModel ts = mkWingModel "kestrel-twist" (wmWing kestrelModel)
 
 wingStepM :: WingModel -> VehicleInput -> Double -> Double -> Double -> Double -> [StripState] -> [StripResult]
 wingStepM model input p side stroke rate states =
-  let system = prepareWingSystem True side stroke rate input model 0 0 states
+  let system = prepareWingSystem True side stroke rate input model 0 0 0 states
       (vb,vt) = wingInitialRates system
       trial (b,t) = wingTrialMotion system (Vec3 p 0 0) zeroVec rate rate (b,t)
       residual [b,t] = let (rb,rt) = wingElasticResidual system (b,t) (trial (b,t)) in [rb,rt]

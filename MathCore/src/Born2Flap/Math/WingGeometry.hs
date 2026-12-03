@@ -16,17 +16,24 @@ data SectionFrame = SectionFrame
 
 add,sub,cross :: Vec3 -> Vec3 -> Vec3
 add (Vec3 a b c) (Vec3 d e f)=Vec3 (a+d) (b+e) (c+f)
+{-# INLINE add #-}
 sub a b=add a(scale (-1) b)
+{-# INLINE sub #-}
 cross (Vec3 a b c) (Vec3 d e f)=Vec3 (b*f-c*e) (c*d-a*f) (a*e-b*d)
+{-# INLINE cross #-}
 scale :: Double -> Vec3 -> Vec3
 scale s (Vec3 a b c)=Vec3 (s*a) (s*b) (s*c)
+{-# INLINE scale #-}
 dot :: Vec3 -> Vec3 -> Double
 dot (Vec3 a b c) (Vec3 d e f)=a*d+b*e+c*f
+{-# INLINE dot #-}
 rotateX :: Double -> Vec3 -> Vec3
 rotateX a (Vec3 x y z)=Vec3 x (cos a*y-sin a*z) (sin a*y+cos a*z)
+{-# INLINE rotateX #-}
 rotateAxis :: Double -> Vec3 -> Vec3 -> Vec3
 rotateAxis a axis v=add (scale (cos a) v)
   (add (scale (sin a) (cross axis v)) (scale ((1-cos a)*dot axis v) axis))
+{-# INLINE rotateAxis #-}
 
 sectionFrame :: WingShape -> SpanStation -> Double -> Double -> Double
              -> Double -> Double -> Double -> SectionFrame

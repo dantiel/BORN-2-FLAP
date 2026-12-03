@@ -14,12 +14,18 @@ import Born2Flap.Math.Firmware
   ( FirmwareParams(..), FlightProfile(..), defaultFirmwareParams, FirmwareState(..)
   , PilotInput(..), defaultPilotInput, pilotToRc )
 import Born2Flap.Math.FirmwareVehicle
+import Born2Flap.Math.RollDynamics (SolverSpec(..))
+import Born2Flap.Math.Wake ( Wake(..), Vortex(..), wakeVelocity )
 import Born2Flap.Math.Servo
   ( ServoSpec(..), BatterySpec(..), ServoState(..)
   , defaultServoSpec, defaultBatterySpec
   , servoFromNominal, servoNominalSpeedDegPerSec, servoNominalTorqueNm )
+import Born2Flap.Math.Motor
+  ( PropulsionType(..), MotorSpec(..), defaultMotorSpec
+  , GearboxConfig(..), defaultGearboxConfig )
 import Control.Exception (SomeException, catch)
 import Data.IORef
+import Data.List (intercalate)
 import Data.Int (Int32)
 import Data.Word (Word32)
 import Foreign.C.String (CString, peekCString)
@@ -50,6 +56,11 @@ foreign export ccall "hs_b2f_math_set_wing_model_by_name" b2f_math_set_wing_mode
 foreign export ccall "hs_b2f_math_get_model_count" b2f_math_get_model_count :: IO Word32
 foreign export ccall "hs_b2f_math_get_model_name" b2f_math_get_model_name :: Word32 -> Ptr CChar -> Word32 -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_shape" b2f_math_get_wing_shape :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_set_propulsion" b2f_math_set_propulsion :: Ptr () -> Word32 -> Ptr () -> Double -> Double -> Double -> IO Int32
+foreign export ccall "hs_b2f_math_get_gearbox_elevons" b2f_math_get_gearbox_elevons :: Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_set_articulation" b2f_math_set_articulation :: Ptr () -> Word32 -> Double -> Double -> Double -> IO Int32
+foreign export ccall "hs_b2f_math_get_articulation" b2f_math_get_articulation :: Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_model_solvers" b2f_math_get_model_solvers :: Word32 -> Ptr CChar -> Word32 -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_forces" b2f_math_get_wing_forces :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_fields" b2f_math_get_wing_fields :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_strip_wind" b2f_math_set_strip_wind :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
@@ -59,11 +70,14 @@ foreign export ccall "hs_b2f_math_get_tail_incidence" b2f_math_get_tail_incidenc
 foreign export ccall "hs_b2f_math_get_hang_state" b2f_math_get_hang_state :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_tail_fields" b2f_math_get_tail_fields :: Ptr () -> Word32 -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_body_fields" b2f_math_get_body_fields :: Ptr () -> Word32 -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_wake_loops" b2f_math_get_wake_loops :: Ptr () -> Word32 -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_wake_field" b2f_math_get_wake_field :: Ptr () -> Word32 -> Word32 -> Word32 -> Ptr () -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_tail_bend" b2f_math_get_tail_bend :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_tail_bend_shape" b2f_math_get_tail_bend_shape :: Ptr () -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_external_force" b2f_math_get_external_force :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_mass_frame" b2f_math_set_mass_frame :: Ptr () -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_set_wing_camber_bias" b2f_math_set_wing_camber_bias :: Ptr () -> Double -> Double -> IO Int32
+foreign export ccall "hs_b2f_math_set_solver_quality" b2f_math_set_solver_quality :: Ptr () -> Double -> Int32 -> IO Int32
 
 -- Additive ABI extension; fractions of chord, not force multipliers.
 b2f_math_set_wing_camber_bias :: Ptr () -> Double -> Double -> IO Int32
@@ -75,6 +89,26 @@ b2f_math_set_wing_camber_bias pointer left right
       ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
       modifyIORef' ref (\context -> context {fwcState=(fwcState context)
         {fvWingCamberBias=(left,right),fvTangent=Nothing}})
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- Tune the coupled Newton solve's accuracy/effort trade-off. `tolerance` is
+-- the residual max-abs norm threshold (physical units, e.g. 1e-7 maximum,
+-- 1e-5 balanced, 1e-4 fast) and `maxIterations` the iteration budget (default
+-- 20). Invalidating the cached tangent forces a fresh Jacobian on the next
+-- step, so the new accuracy applies immediately. Read-only w.r.t. the flight
+-- state: it only changes convergence behaviour, never the physical model.
+b2f_math_set_solver_quality :: Ptr () -> Double -> Int32 -> IO Int32
+b2f_math_set_solver_quality pointer tolerance maxIterations
+  | pointer == nullPtr || isNaN tolerance || isInfinite tolerance
+      || tolerance <= 0 || tolerance > 1e-2 || maxIterations < 1 || maxIterations > 200 = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      modifyIORef' ref (\context -> context {fwcState=(fwcState context)
+        {fvSolverSpec=SolverSpec tolerance (fromIntegral maxIterations),fvTangent=Nothing}})
       pure 1
     failure :: SomeException -> IO Int32
     failure _ = pure 0
@@ -169,6 +203,59 @@ b2f_math_get_body_fields pointer capacity output
   failure :: SomeException -> IO Int32
   failure _ = pure 0
 
+-- ── Free-wake visualization (additive ABI v27) ────────────────────────────
+-- b2f_math_get_wake_loops: the live unsteady near-wake as closed 4-corner
+-- vortex loops, body frame. Each loop is 14 doubles: four corners (x,y,z),
+-- circulation Γ [m²/s], age [s]. Returns the loop count written (0 on fail).
+b2f_math_get_wake_loops :: Ptr () -> Word32 -> Ptr () -> IO Int32
+b2f_math_get_wake_loops pointer capacity output
+  | pointer == nullPtr || output == nullPtr || capacity == 0 = pure 0
+  | otherwise = run `catch` failure
+ where
+  run = do
+    ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+    context <- readIORef ref
+    let loops = wakeVortices (fvWake (fwcState context))
+        xyz (Vec3 a b c) = [a, b, c]
+        values = concatMap (\v -> concatMap xyz (vortexCorners v) ++ [vortexGamma v, vortexAge v]) loops
+        n = length loops
+    if n == 0 || fromIntegral n > capacity || not (all (\x -> not (isNaN x || isInfinite x)) values) then pure 0 else do
+      sequence_ [pokeElemOff (castPtr output :: Ptr CDouble) i (CDouble v) | (i, v) <- zip [0..] values]
+      pure (fromIntegral n)
+  failure :: SomeException -> IO Int32
+  failure _ = pure 0
+
+-- b2f_math_get_wake_field: sample the wake-induced velocity (body frame, m/s)
+-- on an nx×ny×nz grid from `origin` with `spacing`, x-major. Writes 3 doubles
+-- per probe; returns the probe count written (0 on fail).
+b2f_math_get_wake_field :: Ptr () -> Word32 -> Word32 -> Word32 -> Ptr () -> Ptr () -> Ptr () -> IO Int32
+b2f_math_get_wake_field pointer nx ny nz originPointer spacingPointer output
+  | pointer == nullPtr || originPointer == nullPtr || spacingPointer == nullPtr
+      || output == nullPtr || nx == 0 || ny == 0 || nz == 0 = pure 0
+  | otherwise = run `catch` failure
+ where
+  run = do
+    ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+    context <- readIORef ref
+    origin <- mapM (peekElemOff (castPtr originPointer :: Ptr CDouble)) [0..2]
+    spacing <- mapM (peekElemOff (castPtr spacingPointer :: Ptr CDouble)) [0..2]
+    let readVec (CDouble a : CDouble b : CDouble c : _) = Vec3 a b c
+        readVec _ = zeroVec
+        Vec3 ox oy oz = readVec origin
+        Vec3 dx dy dz = readVec spacing
+        ni = fromIntegral nx :: Int
+        nj = fromIntegral ny :: Int
+        nk = fromIntegral nz :: Int
+        points = [ Vec3 (ox + dx * fromIntegral i) (oy + dy * fromIntegral j) (oz + dz * fromIntegral k)
+                 | k <- [0 .. nk - 1], j <- [0 .. nj - 1], i <- [0 .. ni - 1] ]
+        values = concatMap (\(Vec3 a b c) -> [a, b, c]) (map (wakeVelocity (fvWake (fwcState context))) points)
+        n = ni * nj * nk
+    if not (all (\x -> not (isNaN x || isInfinite x)) values) then pure 0 else do
+      sequence_ [pokeElemOff (castPtr output :: Ptr CDouble) i (CDouble v) | (i, v) <- zip [0..] values]
+      pure (fromIntegral n)
+  failure :: SomeException -> IO Int32
+  failure _ = pure 0
+
 -- Read the angle used for the common tail force; the host must not duplicate
 -- the controller's throttle/pitch mix in its animation. The tail is FIXED to
 -- the fuselage and rotates with it: its actual incidence is the mounting trim
@@ -187,6 +274,77 @@ b2f_math_get_tail_incidence pointer output
       pure 1
   failure :: SomeException -> IO Int32
   failure _ = pure 0
+
+-- | Gearbox split-elevon deflection (additive ABI v24). Writes two doubles
+-- [common_incidence_deg, differential_deg] — the tail-only control the solver
+-- derived from pitch/roll/yaw stick. The host renders each elevon as its
+-- static V-angle (b2f_math_set_propulsion elevon V) plus common ± differential.
+b2f_math_get_gearbox_elevons :: Ptr () -> Ptr () -> IO Int32
+b2f_math_get_gearbox_elevons pointer output
+  | pointer==nullPtr || output==nullPtr = pure 0
+  | otherwise = run `catch` failure
+ where
+  run = do
+    ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+    context <- readIORef ref
+    let common = fvTailIncidenceDeg (fwcState context)
+        differential = fvElevonDifferentialDeg (fwcState context)
+    if (isNaN common || isInfinite common || isNaN differential || isInfinite differential)
+      then pure 0
+      else do
+        poke (castPtr output :: Ptr CDouble) (CDouble common)
+        pokeElemOff (castPtr output :: Ptr CDouble) 1 (CDouble differential)
+        pure 1
+  failure :: SomeException -> IO Int32
+  failure _ = pure 0
+
+-- | Configure the articulated wrist fold (additive ABI v26). @enabled@ turns
+-- the fold DOF on/off; @springK@ [N·m/rad] is the wrist torsional stiffness;
+-- @maxFoldDeg@ is the fold clamp (droop positive); @engageDeg@ is the
+-- engagement flap angle [deg] NEGATED — the fold begins at @flapDeg = -engageDeg@
+-- (negative engageDeg => the fold engages ABOVE the horizontal, i.e. during
+-- dihedral/upstroke). Returns 1 on success. The loop state's tangent is reset
+-- so the new geometry starts fresh.
+b2f_math_set_articulation :: Ptr () -> Word32 -> Double -> Double -> Double -> IO Int32
+b2f_math_set_articulation pointer enabled springK maxFoldDeg engageDeg
+  | pointer == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      contextRef <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      modifyIORef' contextRef $ \context ->
+        let st = fwcState context
+            newState = st
+              { fvArticulated = enabled /= 0
+              , fvFoldSpringK = clampRange 0.001 10 springK
+              , fvFoldMaxDeg = clampRange 0 90 maxFoldDeg
+              , fvFoldEngageDeg = clampRange (-90) 90 engageDeg
+              , fvFoldLeftRad = 0
+              , fvFoldRightRad = 0
+              , fvTangent = Nothing
+              }
+        in context { fwcState = newState }
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- | Read the solved wrist fold angles [left_deg, right_deg] (droop positive).
+-- Returns 1 on success. The host renders the wrist hinge from these two values.
+b2f_math_get_articulation :: Ptr () -> Ptr () -> IO Int32
+b2f_math_get_articulation pointer output
+  | pointer == nullPtr || output == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      context <- readIORef ref
+      let st = fwcState context
+          values = [fvFoldLeftRad st * 180 / pi, fvFoldRightRad st * 180 / pi]
+      if any (\x -> isNaN x || isInfinite x) values then pure 0 else do
+        sequence_ [pokeElemOff (castPtr output :: Ptr CDouble) i (CDouble x) | (i,x) <- zip [0..] values]
+        pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
 
 -- Flexible manta tail bend state: [0] = tip deflection q [m] (out-of-plane,
 -- tip-up +), [1] = tip deflection rate v [m/s]. The host bends the tail
@@ -402,7 +560,7 @@ b2f_math_get_wing_forces contextPointer capacity leftPointer rightPointer
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 b2f_math_abi_version :: IO Word32
-b2f_math_abi_version = pure 21
+b2f_math_abi_version = pure 28
 
 b2f_math_runtime_init :: IO Int32
 b2f_math_runtime_init = pure 1
@@ -643,6 +801,63 @@ b2f_math_set_wing_model_by_name contextPointer namePointer
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 
+-- | Select the propulsion drive (additive ABI v23, extended v24). A gearbox is
+-- a DISTINCT drive — one motor crank flaps both wings at a fixed
+-- amplitude/dihedral with tail-only control — not a servo rename.
+-- @propulsionType@ 0 = servo pair, 1 = gearbox. @motorPointer@ is 6 doubles
+-- [no_load_rotor_deg_s, stall_torque_nm, stall_current_a, rotor_inertia,
+-- reference_voltage, gear_ratio] (0 = use default). @ampDeg@/@dihedralDeg@ are
+-- the fixed gearbox stroke geometry; @elevonVDeg@ is the split-elevon V-angle
+-- (dihedral +, anhedral -, the tail cant) used by tail-only control.
+-- Returns 1 on success; the loop state's tangent is reset so the new solver
+-- path starts from a fresh Jacobian.
+b2f_math_set_propulsion :: Ptr () -> Word32 -> Ptr () -> Double -> Double -> Double -> IO Int32
+b2f_math_set_propulsion contextPointer propulsionType motorPointer ampDeg dihedralDeg elevonVDeg
+  | contextPointer == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      motor <- peekMotor motorPointer
+      contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
+      modifyIORef' contextRef $ \context ->
+        let st = fwcState context
+            newType = if propulsionType == 1 then GearboxPropulsion else ServoPropulsion
+            clampedDihedralDeg = clampRange (-45) 45 dihedralDeg
+            newState = st
+              { fvPropulsion = newType
+              , fvMotor = motor
+              , fvGearboxAmpDeg = clampRange 1 90 ampDeg
+              , fvGearboxCentreDeg = clampedDihedralDeg
+              , fvUnisonDihedralRad = radians clampedDihedralDeg
+              , fvElevonCantDeg = clampRange (-60) 60 elevonVDeg
+              , fvCrankPhase = 0
+              , fvCrankRate = 0
+              , fvTangent = Nothing
+              }
+        in context { fwcState = newState }
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- | Marshal the optional motor-config block (6 doubles) into a 'MotorSpec'.
+-- A null pointer or any non-positive field falls back to the default motor.
+peekMotor :: Ptr () -> IO MotorSpec
+peekMotor pointer
+  | pointer == nullPtr = pure defaultMotorSpec
+  | otherwise = do
+      values <- mapM (peekElemOff (castPtr pointer :: Ptr CDouble)) [0 .. 5]
+      case map (\(CDouble value) -> value) values of
+        [speed, stallTorque, stallCurrent, rotorInertia, refVoltage, gearRatio] ->
+          pure (defaultMotorSpec
+            { motorNoLoadRotorDegPerSec = if speed > 0 then speed else motorNoLoadRotorDegPerSec defaultMotorSpec
+            , motorStallTorqueNm = if stallTorque > 0 then stallTorque else motorStallTorqueNm defaultMotorSpec
+            , motorStallCurrentA = if stallCurrent > 0 then stallCurrent else motorStallCurrentA defaultMotorSpec
+            , motorRotorInertia = if rotorInertia > 0 then rotorInertia else motorRotorInertia defaultMotorSpec
+            , motorReferenceVoltage = if refVoltage > 0 then refVoltage else motorReferenceVoltage defaultMotorSpec
+            , motorGearRatio = if gearRatio > 0 then gearRatio else motorGearRatio defaultMotorSpec
+            })
+        _ -> pure defaultMotorSpec
+
 -- | Number of models in the runtime catalog (built-ins + loaded). Additive ABI
 -- v20 extension; pairs with 'b2f_math_get_model_name' for enumeration.
 b2f_math_get_model_count :: IO Word32
@@ -665,6 +880,28 @@ b2f_math_get_model_name index buffer bufferSize
               cs = map (fromIntegral . fromEnum) (take budget name) :: [CChar]
           pokeArray buffer (cs ++ [0])
           pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- | Solver addon list of a model by @id@ (the same id space as
+-- 'b2f_math_set_wing_model' / 'b2f_math_get_model_mass_kg'), joined by commas
+-- and written NUL-terminated into the caller's buffer. This is the
+-- config-driven counterpart of the hard-coded solver dispatch: the host reads
+-- it to decide which flight-desk tabs/features apply (e.g. \"gearbox\" swaps
+-- the servo tab for a motor tab). Returns 1 on success, 0 on failure.
+b2f_math_get_model_solvers :: Word32 -> Ptr CChar -> Word32 -> IO Int32
+b2f_math_get_model_solvers modelId buffer bufferSize
+  | buffer == nullPtr || bufferSize < 2 = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      let name = wmName (modelById modelId)
+      solvers <- lookupModelSolvers name
+      let joined = if null solvers then "servo" else intercalate "," solvers
+          budget = fromIntegral bufferSize - 1
+          cs = map (fromIntegral . fromEnum) (take budget joined) :: [CChar]
+      pokeArray buffer (cs ++ [0])
+      pure 1
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 

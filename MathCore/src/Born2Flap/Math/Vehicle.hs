@@ -12,6 +12,8 @@ module Born2Flap.Math.Vehicle
   , StripState(..)
   , StripResult(..)
   , stripCount
+  , wristFoldFraction
+  , foldBlend
   , wingRootHeight
   , airDensity
   , surfaceSkinCd
@@ -180,6 +182,26 @@ inducedDragCoefficient aspect cl = cl*cl/(pi*1.84*max 0.01 aspect)
 springLoadTau :: Double
 springLoadTau = 0.05
 
+-- | Articulated wrist fold (model 7 + gearbox-articulation): the hand wing
+-- (outboard of the wrist) droops about the body X (forward) axis under spring
+-- and aerodynamic load. The fold is an ADDITIONAL dihedral-like rotation of the
+-- hand wing, ramped in over the outboard span. Unlike planform dihedral (which
+-- rotates the whole wing about the shoulder), the fold PIVOTS the hand wing
+-- about the wrist hinge: `stepStripPreparedMotion` keeps the arm wing fixed and
+-- rotates only the outboard lever (radius - wristRadius) about the wrist.
+-- `foldRad > 0` = droop (hand wing tips down / anhedral).
+wristFoldFraction :: Double
+wristFoldFraction = 0.40
+
+-- Spanwise blend width over which the wrist hinge ramps in (a compliant
+-- membrane transition, not a rigid crease — keeps the F5 arrows and the aero
+-- smooth across the hinge).
+wristFoldBlendWidth :: Double
+wristFoldBlendWidth = 0.08
+
+foldBlend :: Double -> Double
+foldBlend fraction = smoothStep wristFoldFraction (wristFoldFraction + wristFoldBlendWidth) fraction
+
 -- | Rotational (Kramer) lift coefficient: the extra circulation a section gains
 -- when it pitches about its span axis. This is a provisional coefficient in
 -- Cl (q=0.5*rho*V^2) convention, on top of quarter-chord apparent-flow lift.
@@ -274,9 +296,10 @@ data StripState = StripState
   , stripMoment :: !Vec3     -- ^ aerodynamic r cross F plus section couple
   , stripAirVelocity :: !Vec3 -- ^ complete velocity through the sampled local wind
   , stripWindDelta :: !Vec3   -- ^ local wind minus body-origin wind, body frame
+  , stripWakeVelocity :: !Vec3 -- ^ wake-induced air velocity at this strip (body-aligned air frame)
   } deriving stock (Eq, Show)
 emptyStrip :: StripState
-emptyStrip = StripState 0 0 0 0 0 0 0 0 0 0 0 0 0 0 emptyPressureField zeroVec (Vec3 0 0 1) zeroVec zeroVec zeroVec zeroVec zeroVec zeroVec
+emptyStrip = StripState 0 0 0 0 0 0 0 0 0 0 0 0 0 0 emptyPressureField zeroVec (Vec3 0 0 1) zeroVec zeroVec zeroVec zeroVec zeroVec zeroVec zeroVec
 
 data VehicleState = VehicleState
   { vehicleOscillator :: !OscillatorState
@@ -413,7 +436,7 @@ wingLoadsWithStroke :: Bool -> Double -> Double -> Double -> Double -> VehicleIn
 wingLoadsWithStroke flapping side stroke rate phaseRate input model incidenceRad states =
   let aspect = shapeAspectRatio (wmWing model)
       stations = wmStations model
-  in zipWith (\i s -> stepStripPrepared (stations !! i) aspect True phaseRate flapping side stroke input incidenceRad (wmWing model) 0 i s (vx (bodyRatesRadS input)) rate rate)
+  in zipWith (\i s -> stepStripPrepared (stations !! i) aspect True phaseRate flapping side stroke input incidenceRad (wmWing model) 0 0 i s (vx (bodyRatesRadS input)) rate rate)
        [0..] states
 
 -- Geometry and material history are shared by all trial velocities. The host
@@ -426,8 +449,8 @@ data WingSystem = WingSystem
   , wingCommit :: [StripResult] -> ([StripResult],[StripState])
   }
 
-prepareWingSystem :: Bool -> Double -> Double -> Double -> VehicleInput -> WingModel -> Double -> Double -> [StripState] -> WingSystem
-prepareWingSystem flapping side stroke phaseRate input model incidenceRad camberBias states =
+prepareWingSystem :: Bool -> Double -> Double -> Double -> VehicleInput -> WingModel -> Double -> Double -> Double -> [StripState] -> WingSystem
+prepareWingSystem flapping side stroke phaseRate input model incidenceRad camberBias foldRad states =
   let wp = wmWing model
       stations = wmStations model
       aspect = shapeAspectRatio wp
@@ -436,9 +459,15 @@ prepareWingSystem flapping side stroke phaseRate input model incidenceRad camber
       -- from the hot path entirely.
       bias = max (-0.01) (min 0.01 camberBias)
       (initial,deform,residual,finish) = prepareStructure side stroke input (wmElastic model) wp stations states
+      -- Hoist the wing-level + strip-level static geometry out of the residual
+      -- loop: it is recomputed once per step, then shared across every trial
+      -- velocity of the implicit solve (previously each of the ~60 residual
+      -- evaluations re-derived the full mount/hinge/sweep/bend-offset frame).
+      wingGeom = prepareWingGeom side stroke wp
+      stripGeoms = map (prepareStripGeom wingGeom side stroke incidenceRad bias foldRad) stations
       rawMotion rates deltaVelocity rate commonRate elastic = zipWith
-        (\station s -> stepStripPreparedMotion station aspect True phaseRate flapping side stroke input incidenceRad wp bias 0 s rates deltaVelocity rate commonRate)
-        stations (deform elastic)
+        (\g s -> stepStripMotion wingGeom g aspect True side input s rates deltaVelocity rate commonRate)
+        stripGeoms (deform elastic)
       raw rollRate rate commonRate = rawMotion (Vec3 rollRate (vy(bodyRatesRadS input)) (vz(bodyRatesRadS input))) zeroVec rate commonRate
       commit rs = let results=transportCamber side input
                               (transportSeparation side input (wsSpanM wp) (map spanSweep stations) (map finish rs))
@@ -448,7 +477,7 @@ prepareWingSystem flapping side stroke phaseRate input model incidenceRad camber
 prepareWingLoads :: Bool -> Double -> Double -> Double -> VehicleInput -> WingModel -> Double -> [StripState]
                  -> Double -> Double -> Double -> [StripResult]
 prepareWingLoads flapping side stroke phaseRate input model incidenceRad states =
-  let system=prepareWingSystem flapping side stroke phaseRate input model incidenceRad 0 states
+  let system=prepareWingSystem flapping side stroke phaseRate input model incidenceRad 0 0 states
       (vb,vt)=wingInitialRates system
   in \rollRate rate common ->
     let loads b t=wingTrialLoads system rollRate rate common (b,t)
@@ -475,19 +504,250 @@ wingRootHeight = wsRootHeightM (wmWing kestrelModel)
 stepStrip :: Bool -> Double -> Bool -> Double -> Double -> VehicleInput -> Double -> WingShape -> Int -> StripState -> Double -> Double -> Double -> StripResult
 stepStrip implicitLoads phaseRate flapping side stroke input incidenceRad wp index old rollRate rate common =
   stepStripPrepared (shapeStationsAt wp stripCount !! index) (shapeAspectRatio wp)
-    implicitLoads phaseRate flapping side stroke input incidenceRad wp 0 index old rollRate rate common
+    implicitLoads phaseRate flapping side stroke input incidenceRad wp 0 0 index old rollRate rate common
 
 -- Planform interpolation is invariant during the nonlinear solve. Share it
 -- across all trial elastic velocities instead of sorting/resampling the
 -- outline again for each Jacobian column.
-stepStripPrepared :: SpanStation -> Double -> Bool -> Double -> Bool -> Double -> Double -> VehicleInput -> Double -> WingShape -> Double -> Int -> StripState -> Double -> Double -> Double -> StripResult
-stepStripPrepared station aspectRatio implicitLoads phaseRate flapping side stroke input incidenceRad wp camberBias index old rollRate rate common =
-  stepStripPreparedMotion station aspectRatio implicitLoads phaseRate flapping side stroke input incidenceRad wp camberBias index old
+stepStripPrepared :: SpanStation -> Double -> Bool -> Double -> Bool -> Double -> Double -> VehicleInput -> Double -> WingShape -> Double -> Double -> Int -> StripState -> Double -> Double -> Double -> StripResult
+stepStripPrepared station aspectRatio implicitLoads phaseRate flapping side stroke input incidenceRad wp camberBias foldRad index old rollRate rate common =
+  stepStripPreparedMotion station aspectRatio implicitLoads phaseRate flapping side stroke input incidenceRad wp camberBias foldRad index old
     (Vec3 rollRate (vy(bodyRatesRadS input)) (vz(bodyRatesRadS input))) zeroVec rate common
 
-stepStripPreparedMotion :: SpanStation -> Double -> Bool -> Double -> Bool -> Double -> Double -> VehicleInput -> Double -> WingShape -> Double -> Int -> StripState -> Vec3 -> Vec3 -> Double -> Double -> StripResult
+-- Wing-level static geometry: identical for every strip, computed once per
+-- step instead of once per strip per residual evaluation. Everything here is
+-- independent of the elastic coordinates and the trial velocities, so hoisting
+-- it out of the Newton residual loop is EXACT (no physics change).
+data WingGeom = WingGeom
+  { wgSpanM         :: !Double
+  , wgDr            :: !Double
+  , wgShoulderM     :: !Double
+  , wgRootHeight    :: !Double
+  , wgWristRadius   :: !Double
+  , wgHingeAxis     :: !Vec3
+  , wgCosU          :: !Double
+  , wgSinU          :: !Double
+  , wgSweep0        :: !Double
+  , wgCosSweep0     :: !Double
+  , wgSinSweep0     :: !Double
+  , wgMountPitchRad :: !Double
+  , wgCosMountServo :: !Double
+  }
+
+-- Strip-level static geometry: depends on the span station but NOT on the
+-- elastic coordinates or trial velocities. Recomputed once per step per strip
+-- and shared across all residual evaluations of the implicit solve.
+data StripGeom = StripGeom
+  { sgChord          :: !Double
+  , sgTwist          :: !Double
+  , sgRadius         :: !Double
+  , sgFraction       :: !Double
+  , sgSweepTotal     :: !Double
+  , sgCosSweep       :: !Double
+  , sgSinSweep       :: !Double
+  , sgFoldHere       :: !Double
+  , sgSpanDihed      :: !Double
+  , sgDihedralApprox :: !Double
+  , sgChordBase      :: !Vec3
+  , sgSpanArm        :: !Vec3
+  , sgLeadingEdgeBase:: !Vec3
+  , sgBendDir        :: !Vec3
+  , sgStaticAngle    :: !Double
+  , sgProfile        :: !SectionProfile
+  }
+
+prepareWingGeom :: Double -> Double -> WingShape -> WingGeom
+prepareWingGeom side stroke wp =
+  let mountRad = radians (wsMountAngleDeg wp)
+      servoPitchRad = radians (wsServoPitchDeg wp)
+      armRad = radians (wsArmAngleDeg wp)
+      wingPitchRad = radians (wsWingPitchDeg wp)
+      sweep0 = mountRad + armRad
+      hingeAxis = Vec3 (cos mountRad * cos servoPitchRad) (side * sin mountRad * cos servoPitchRad) (sin servoPitchRad)
+      u = side * stroke
+  in WingGeom (wsSpanM wp) (wsSpanM wp / fromIntegral stripCount) (wsShoulderM wp)
+       (wsRootHeightM wp) (wsShoulderM wp + wsSpanM wp * wristFoldFraction)
+       hingeAxis (cos u) (sin u) sweep0 (cos sweep0) (sin sweep0)
+       (servoPitchRad + wingPitchRad) (cos mountRad * cos servoPitchRad)
+
+prepareStripGeom :: WingGeom -> Double -> Double -> Double -> Double -> Double -> SpanStation -> StripGeom
+prepareStripGeom wg side stroke incidenceRad camberBias foldRad station =
+  let fraction = spanFraction station
+      radius = wgShoulderM wg + wgSpanM wg * fraction
+      chord = spanChord station
+      twist = spanTwist station
+      sweepTotal = wgSweep0 wg + spanSweep station
+      foldHere = foldRad * foldBlend fraction
+      dihed = spanDihed station
+      dihedralApprox = stroke * wgCosMountServo wg + dihed - foldHere
+      sectionBase = spanSection station
+      camberBlend = let t = clamp 0 1 (fraction / 0.16) in t * t * (3 - 2 * t)
+      profile = if abs camberBias < 1e-12
+                  then sectionBase
+                  else sectionBase { spRestCamber = spRestCamber sectionBase + camberBlend * camberBias }
+      chordS = Vec3 (cos sweepTotal) (side * sin sweepTotal) 0
+      chordBase = rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg) chordS
+      spanRest0 = rotateX (side * dihed) (Vec3 (negate (wgSinSweep0 wg)) (side * wgCosSweep0 wg) 0)
+      outboard = radius - wgWristRadius wg
+      spanArm = if outboard > 0
+                  then addVec (scaleVec (wgWristRadius wg) spanRest0)
+                         (rotateX (negate (side * foldHere)) (scaleVec outboard spanRest0))
+                  else scaleVec radius spanRest0
+      leadingEdgeBase = addVec (Vec3 0 0 (wgRootHeight wg))
+                         (rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg)
+                            (addVec (scaleVec (negate (spanLeadX station)) (Vec3 1 0 0)) spanArm))
+      bendDir = rotateX (side * dihedralApprox) (Vec3 0 0 1)
+  in StripGeom chord twist radius fraction sweepTotal (cos sweepTotal) (sin sweepTotal)
+       foldHere dihed dihedralApprox chordBase spanArm leadingEdgeBase bendDir
+       (incidenceRad + twist + wgMountPitchRad wg) profile
+
+-- | Strip aerodynamics with the static geometry hoisted out of the residual
+-- loop. Only the elastic coordinates (bend/bendSlope/aeroTwist) and the trial
+-- velocities are recomputed per residual evaluation; everything else comes from
+-- the precomputed @WingGeom@/@StripGeom@. Produces bit-equivalent results to
+-- @stepStripPreparedMotion@ (same expressions, same evaluation, only the static
+-- trig moved out).
+stepStripMotion :: WingGeom -> StripGeom -> Double -> Bool -> Double -> VehicleInput -> StripState -> Vec3 -> Vec3 -> Double -> Double -> StripResult
+stepStripMotion wg sg aspectRatio implicitLoads side input old rates deltaVelocity strokeRate _commonRate =
+  let dt = stepSeconds input
+      bend = stripBendM old
+      bendSlope = stripBendSlope old
+      aeroTwist = stripTwistAero old
+      camberPrev = stripCamber old
+      dihedralBase = sgSpanDihed sg + atan bendSlope - sgFoldHere sg
+      spanS = rotateX (side * dihedralBase) (Vec3 (negate (sgSinSweep sg)) (side * sgCosSweep sg) 0)
+      normalS = rotateX (side * dihedralBase) (Vec3 0 0 1)
+      spanBase = rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg) spanS
+      normalBase = rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg) normalS
+      ci = cos (sgStaticAngle sg + aeroTwist)
+      si = sin (sgStaticAngle sg + aeroTwist)
+      chordAxis = addVec (scaleVec ci (sgChordBase sg)) (scaleVec si normalBase)
+      normal = addVec (scaleVec ci normalBase) (scaleVec (negate si) (sgChordBase sg))
+      spanAxis = spanBase
+      leadingEdge = addVec (sgLeadingEdgeBase sg) (scaleVec bend (sgBendDir sg))
+      position = addVec leadingEdge (scaleVec (-0.25*sgChord sg) chordAxis)
+      stripHeightM = dotVector position (bodyUpB input)
+      ge = groundEffectFactor (groundClearanceM input + stripHeightM) (2*wgSpanM wg)
+      velocity = addVec (bodyVelocityMS input)
+                  (scaleVec (-1) (addVec (stripWindDelta old) (stripWakeVelocity old)))
+      flapVelocity = scaleVec (side*strokeRate)
+                       (crossVec (wgHingeAxis wg) (addVec position (Vec3 0 0 (-wgRootHeight wg))))
+      bendAngleRate = stripBendSlopeRate old / (1+bendSlope*bendSlope)
+      bendAxis = rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg) (Vec3 side 0 0)
+      bendRotationVelocity = scaleVec bendAngleRate
+        (crossVec bendAxis (scaleVec (-0.25*sgChord sg) chordAxis))
+      elasticVelocity = addVec
+        (scaleVec (stripBendRateMS old) (sgBendDir sg))
+        (scaleVec (-0.25*sgChord sg*stripTwistRateRadS old) normal)
+      sectionVelocity = addVec deltaVelocity (addVec bendRotationVelocity (addVec elasticVelocity (addVec velocity (addVec (crossVec rates position) flapVelocity))))
+      flapOmega = scaleVec (side*strokeRate) (wgHingeAxis wg)
+      sectionOmega = addVec rates (addVec flapOmega
+        (addVec (scaleVec bendAngleRate bendAxis)
+                (scaleVec (-side*stripTwistRateRadS old) spanAxis)))
+      dot (Vec3 a b c) (Vec3 d e f) = a*d + b*e + c*f
+      chordVelocity = dot sectionVelocity chordAxis
+      normalVelocity = dot sectionVelocity normal
+      spanVelocity = dot sectionVelocity spanAxis
+      planarSpeed = sqrt (chordVelocity * chordVelocity + normalVelocity * normalVelocity)
+      safeSpeed = max 1.0e-6 planarSpeed
+      alpha = atan2 (-normalVelocity) chordVelocity
+      alphaEff = alpha - zeroLiftAngle camberPrev
+      alphaDelta = alpha - stripPreviousAlpha old
+      alphaRate = atan2 (sin alphaDelta) (cos alphaDelta) / dt
+      reynolds = planarSpeed * sgChord sg / 1.48e-5
+      stallAngle = radians (clamp 10 18 (16 - 1.4 * logBase 10 (max 1 (150000 / reynolds))))
+      target = stallOnset dt chordVelocity normalVelocity planarSpeed (stripPreviousAlpha old) camberPrev (sgChord sg)
+      separating = target > stripSeparation old
+      tau = if separating then 0.045 else 0.060
+      UnitInterval relaxed = relaxSeparation (Seconds dt) (Seconds tau)
+                               (clamp01 (stripSeparation old)) (clamp01 target)
+      levStatic = clamp 0 1 ((abs alphaEff - 0.85 * stallAngle) / (0.15 * stallAngle))
+      levDynamic = clamp 0 1 (abs (sgChord sg * alphaRate) / (1.5 * max 0.5 safeSpeed))
+      levTarget = clamp 0 1 (max levStatic levDynamic)
+      levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.020 else 0.060)
+      lev = clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
+      effectiveAspect = aspectRatio * (1 + groundEffectAspectGain * ge)
+      liftSlope = finiteWingLiftSlope effectiveAspect
+      attachedCl = clamp (-1.9) 1.9 (liftSlope * alphaEff)
+      wagnerFastTau = clamp 0.005 0.12 (sgChord sg / (0.6 * max 0.5 safeSpeed))
+      wagnerSlowTau = clamp 0.005 0.25 (sgChord sg / (0.091 * max 0.5 safeSpeed))
+      circFast = relaxCamber dt wagnerFastTau (stripCircCl old) attachedCl
+      circSlow = relaxCamber dt wagnerSlowTau (stripCircClSlow old) attachedCl
+      circMemory = if implicitLoads
+        then 0.335 * stripCircCl old + 0.165 * stripCircClSlow old
+        else 0.335 * circFast + 0.165 * circSlow
+      circClForce = 0.5 * attachedCl + circMemory
+      sectionPitchRate = -side * dot sectionOmega spanAxis
+      rotationalCl = clamp (-0.65) 0.65 (rotationalLiftCoefficient * sgChord sg * sectionPitchRate / safeSpeed)
+      forceSeparation = if implicitLoads then stripSeparation old else relaxed
+      levStrengthFrozen = if implicitLoads then stripLevStrength old else lev
+      effSeparation = forceSeparation * (1 - levSeparationSuppression * levStrengthFrozen)
+      levGainFactor = 1 + levGainMax * levStrengthFrozen
+      circulatoryCl = (1 - effSeparation) * circClForce * levGainFactor
+      cl = circulatoryCl + rotationalCl
+      camberNext = relaxCamber dt (spMembraneTau (sgProfile sg)) camberPrev
+                    (membraneCamberTarget (sgProfile sg)
+                      (clamp (-12) 12 (dot force normal / max 1e-9 (q * area))))
+      inducedCd = inducedDragCoefficient effectiveAspect cl
+      cd = surfaceSkinCd + inducedCd + separatedDragCd * forceSeparation
+      sideCd = 0.02 + 0.12 * forceSeparation
+      area = sgChord sg * wgDr wg
+      q = 0.5 * airDensity * planarSpeed * planarSpeed
+      lift = q * area * cl
+      drag = q * area * cd
+      flowX = chordVelocity / safeSpeed
+      flowZ = normalVelocity / safeSpeed
+      liftPart = scaleVec (lift / safeSpeed)
+                   (crossVec sectionVelocity (scaleVec side spanAxis))
+      profileDrag = scaleVec (-drag / safeSpeed)
+                      (addVec (scaleVec chordVelocity chordAxis) (scaleVec normalVelocity normal))
+      spanDrag = scaleVec (-0.5 * airDensity * area * sideCd * abs spanVelocity * spanVelocity) spanAxis
+      oldPatch = stripPressureField old
+      pressureAt (s,w) =
+        let offset=scaleVec ((0.25-s)*sgChord sg) chordAxis
+            localVelocity=addVec sectionVelocity (crossVec sectionOmega offset)
+            localForce=scaleVec (w*surfacePressure area (dot localVelocity normal)) normal
+        in (localForce,crossVec offset localForce)
+      pressureGradient=sgChord sg*dot (crossVec sectionOmega chordAxis) normal
+      pressureZero=0.25+normalVelocity/pressureGradient
+      pressureIntervals=if abs pressureGradient>1e-12 && pressureZero>0 && pressureZero<1
+        then [(0,pressureZero),(pressureZero,1)] else [(0,1)]
+      pressurePanels=map pressureAt
+        [((a+b)/2+sign*(b-a)/(2*sqrt 3),(b-a)/2)
+         | (a,b)<-pressureIntervals,sign<-[-1,1]]
+      quadraticPressure=foldr (addVec . fst) zeroVec pressurePanels
+      pressureCouple=foldr (addVec . snd) zeroVec pressurePanels
+      force = addVec quadraticPressure (addVec liftPart (addVec profileDrag spanDrag))
+      nextLoad = fieldLoad oldPatch + (1-exp(-dt/0.15))
+                   * (magnitude liftPart + magnitude quadraticPressure - fieldLoad oldPatch)
+      nextPatch = PressureField zeroVec (transportVector dt rates normal) nextLoad
+      cm0 = sectionPitchMomentCoeff camberPrev (spReflex (sgProfile sg))
+      sectionPitchMoment = cm0 * q * sgChord sg * sgChord sg * wgDr wg
+      leMoment = addVec pressureCouple
+        (crossVec (addVec position (scaleVec (-1) leadingEdge)) force)
+      sectionTwistMoment = -side * dot leMoment spanAxis + sectionPitchMoment
+      sectionCouple = addVec pressureCouple (scaleVec (-side*sectionPitchMoment) spanAxis)
+      sectionBendMoment = dot bendAxis (addVec
+        (crossVec (addVec position (scaleVec (-1) leadingEdge)) force) sectionCouple)
+      moment = addVec (crossVec position force) sectionCouple
+      power = negate (dot force flapVelocity + dot sectionCouple flapOmega)
+      dragDiag = addVec (scaleVec (-drag*flowX) chordAxis)
+                   (addVec (scaleVec (-drag*flowZ) normal) spanDrag)
+      pressureDiag = addVec force (scaleVec (-1) (addVec liftPart dragDiag))
+      next = old { stripSeparation = relaxed, stripPreviousAlpha = alpha
+                 , stripPreviousNormalVelocity = normalVelocity, stripLevStrength = lev
+                 , stripCircCl = circFast, stripCircClSlow = circSlow
+                 , stripCamber = camberNext, stripPressureField = nextPatch
+                 , stripPosition = position, stripNormal = normal
+                 , stripLift = liftPart, stripPressure = pressureDiag
+                 , stripDrag = dragDiag
+                 , stripMoment = moment
+                 , stripAirVelocity = sectionVelocity }
+ in StripResult next force moment liftPart power sectionTwistMoment sectionBendMoment (position,chordAxis,spanAxis,normal,sectionVelocity,flapVelocity)
+
+stepStripPreparedMotion :: SpanStation -> Double -> Bool -> Double -> Bool -> Double -> Double -> VehicleInput -> Double -> WingShape -> Double -> Double -> Int -> StripState -> Vec3 -> Vec3 -> Double -> Double -> StripResult
 {-# NOINLINE stepStripPreparedMotion #-}
-stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping side stroke input incidenceRad wp camberBias _index old =
+stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping side stroke input incidenceRad wp camberBias foldRad _index old =
   let !dt = stepSeconds input
       !fraction = spanFraction station
       !spanM = wsSpanM wp
@@ -531,13 +791,16 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- tilts the normal OUTWARD = anhedral = anti-levelling (weak, sin~0.1).
       !sweepTotal = sweep0 + spanSweep station
       !mountPitchRad = servoPitchRad + wingPitchRad
-      !dihedralBase = spanDihed station + atan bendSlope
+      !foldHere = foldRad * foldBlend fraction
+      !dihedralBase = spanDihed station + atan bendSlope - foldHere
       -- Legacy-compatible dihedral of the POSITION/bend-offset vectors
       -- (stroke scaled by cos mountRad * cos servoPitchRad about the body X axis):
       -- this is exactly the old geometry; for a yawed hinge the position
       -- itself follows the exact rotation while this scalar only orients the
-      -- elastic bend offset and elastic velocity direction.
-      !dihedralApprox = stroke * cos mountRad * cos servoPitchRad + spanDihed station
+      -- elastic bend offset and elastic velocity direction. The articulated
+      -- wrist fold (droop) subtracts from the same dihedral angle, so the
+      -- hand wing's position and bend offset follow the fold too.
+      !dihedralApprox = stroke * cos mountRad * cos servoPitchRad + spanDihed station - foldHere
       -- Camber bias blends into the free membrane over 16% span â€” the exact
       -- withWingCamberBias envelope, applied to the cached station table
       -- instead of rebuilding the model per step.
@@ -565,11 +828,14 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       !chordAxis = addVec (scaleVec ci chordBase) (scaleVec si normalBase)
       !normal    = addVec (scaleVec ci normalBase) (scaleVec (-si) chordBase)
       !spanAxis  = spanBase
-      -- Galilean invariance: ONE apparent wind for the whole bird (the body
-      -- velocity already carries the origin wind subtraction). Per-strip wind
-      -- deltas are dead: different parts of the bird must never fly through
-      -- different air. The stripWindDelta field stays in the ABI but is inert.
-      !velocity = bodyVelocityMS input
+      -- Galilean invariance: the strip flies through the LOCAL air — the
+      -- body-origin wind MINUS the per-strip wind delta MINUS the wake-induced
+      -- velocity. A uniform shift of the body velocity together with every
+      -- strip's local air leaves the relative flow (and hence the forces)
+      -- unchanged; the wake field is a genuine, spatially-varying air motion,
+      -- so it redistributes lift without breaking that invariance.
+      !velocity = addVec (bodyVelocityMS input)
+                    (scaleVec (-1) (addVec (stripWindDelta old) (stripWakeVelocity old)))
       -- Use section velocity through air throughout (not a mixture of air
       -- velocity and body velocity). Drag must do negative work. The normal
       -- rotates with the flap; positive stroke raises BOTH wings.
@@ -582,14 +848,27 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- Leading edge follows the SAME rigid rotation: streamwise planform
       -- offset (spanLeadX encodes the outline sweep) plus the spanwise radius,
       -- rotated about the yawed hinge axis, then the elastic bend offset along
-      -- the stroke-rotated normal.
-      !spanRest = rotateX (side * spanDihed station) (Vec3 (-sin sweep0) (side * cos sweep0) 0)
+      -- the stroke-rotated normal. The articulated wrist fold must pivot the
+      -- HAND wing about the WRIST hinge (outboard of `wristFoldFraction`), not
+      -- about the shoulder: the arm wing up to the wrist stays fixed, and only
+      -- the outboard lever (radius - wristRadius) droops about the wrist pivot.
+      -- Rotating the whole `radius` about the body X axis (the old
+      -- `spanRest = rotateX (dihedral - foldHere)`) pivots the hand wing at the
+      -- shoulder instead, so its force vectors translate downward while staying
+      -- parallel instead of arcing around the wrist hinge.
+      !spanRest0 = rotateX (side * spanDihed station) (Vec3 (-sin sweep0) (side * cos sweep0) 0)
+      !wristRadius = wsShoulderM wp + wsSpanM wp * wristFoldFraction
+      !outboard = radius - wristRadius
+      !spanArm = if outboard > 0
+                   then addVec (scaleVec wristRadius spanRest0)
+                          (rotateX (-side * foldHere) (scaleVec outboard spanRest0))
+                   else scaleVec radius spanRest0
       !rootHeight = wsRootHeightM wp
       !leadingEdge = addVec (Vec3 0 0 rootHeight)
-                     (addVec (rotateAxis u hingeAxis
-                               (addVec (scaleVec (-spanLeadX station) (Vec3 1 0 0))
-                                       (scaleVec radius spanRest)))
-                             (scaleVec bend (rotateX (side * dihedralApprox) (Vec3 0 0 1))))
+                      (addVec (rotateAxis u hingeAxis
+                                (addVec (scaleVec (-spanLeadX station) (Vec3 1 0 0))
+                                        spanArm))
+                              (scaleVec bend (rotateX (side * dihedralApprox) (Vec3 0 0 1))))
       !position = addVec leadingEdge (scaleVec (-0.25 * chord) chordAxis)
       -- Height is along WORLD up, expressed in this body basis. A banked or
       -- inverted wing must not receive the upright strip-height correction.
@@ -939,26 +1218,33 @@ zeroOutput flags = VehicleOutput zeroVec zeroVec 0 0 (-1) flags
 
 zeroVec :: Vec3
 zeroVec = Vec3 0 0 0
+{-# INLINE zeroVec #-}
 
 addVec :: Vec3 -> Vec3 -> Vec3
 addVec (Vec3 ax ay az) (Vec3 bx by bz) = Vec3 (ax + bx) (ay + by) (az + bz)
+{-# INLINE addVec #-}
 
 scaleVec :: Double -> Vec3 -> Vec3
 scaleVec scale (Vec3 ax ay az) = Vec3 (scale * ax) (scale * ay) (scale * az)
+{-# INLINE scaleVec #-}
 
 crossVec :: Vec3 -> Vec3 -> Vec3
 crossVec (Vec3 ax ay az) (Vec3 bx by bz) =
   Vec3 (ay * bz - az * by) (az * bx - ax * bz) (ax * by - ay * bx)
+{-# INLINE crossVec #-}
 
 magnitude :: Vec3 -> Double
 magnitude (Vec3 ax ay az) = sqrt (ax * ax + ay * ay + az * az)
+{-# INLINE magnitude #-}
 
 vecValues :: Vec3 -> [Double]
 vecValues (Vec3 ax ay az) = [ax, ay, az]
+{-# INLINE vecValues #-}
 
 -- | Dot product of two body-frame vectors.
 dotV :: Vec3 -> Vec3 -> Double
 dotV (Vec3 ax ay az) (Vec3 bx by bz) = ax * bx + ay * by + az * bz
+{-# INLINE dotV #-}
 
 -- | Rodrigues rotation of @v@ about the unit axis @axis@ by angle @a@.
 -- This is the single transform every wing vector (leading edge, chord, span,
@@ -969,15 +1255,32 @@ rotateAxis a axis v =
       radial = addVec v (scaleVec (-1) axial)
       tangential = crossVec axis v
   in addVec (scaleVec (cos a) radial) (addVec axial (scaleVec (sin a) tangential))
+{-# INLINE rotateAxis #-}
+
+-- | Rotation about a unit axis with the cosine/sine PRE-COMPUTED. The wing
+-- hinge rotation (@rotateAxis u hingeAxis@) uses the same angle @u@ for every
+-- strip and every trial velocity, so hoisting its trig out of the per-trial
+-- strip path removes a sin/cos pair per call with no change in result.
+rotateByCosSin :: Double -> Double -> Vec3 -> Vec3 -> Vec3
+rotateByCosSin ca sa axis v =
+  let axial = scaleVec (dotV v axis) axis
+      radial = addVec v (scaleVec (-1) axial)
+      tangential = crossVec axis v
+  in addVec (scaleVec ca radial) (addVec axial (scaleVec sa tangential))
+{-# INLINE rotateByCosSin #-}
 
 -- | Rotation about the body X axis (parallel flapping / planform dihedral).
 rotateX :: Double -> Vec3 -> Vec3
 rotateX a = rotateAxis a (Vec3 1 0 0)
+{-# INLINE rotateX #-}
 
 vx, vy, vz :: Vec3 -> Double
 vx (Vec3 value _ _) = value
 vy (Vec3 _ value _) = value
 vz (Vec3 _ _ value) = value
+{-# INLINE vx #-}
+{-# INLINE vy #-}
+{-# INLINE vz #-}
 
 finite :: Double -> Bool
 finite value = not (isNaN value || isInfinite value)

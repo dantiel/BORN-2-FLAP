@@ -182,12 +182,20 @@ B2F_EXPORT HsInt32 b2f_math_get_wing_shape(HsPtr context, HsWord32 capacity, HsP
 B2F_EXPORT HsInt32 b2f_math_get_wing_forces(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right) {
     return hs_b2f_math_get_wing_forces(context, capacity, left, right);
 }
+extern HsInt32 hs_b2f_math_get_wake_loops(HsPtr context, HsWord32 capacity, HsPtr loops);
+B2F_EXPORT HsInt32 b2f_math_get_wake_loops(HsPtr context, HsWord32 capacity, HsPtr loops) {
+    return hs_b2f_math_get_wake_loops(context, capacity, loops);
+}
+extern HsInt32 hs_b2f_math_get_wake_field(HsPtr context, HsWord32 nx, HsWord32 ny, HsWord32 nz, HsPtr origin, HsPtr spacing, HsPtr field);
+B2F_EXPORT HsInt32 b2f_math_get_wake_field(HsPtr context, HsWord32 nx, HsWord32 ny, HsWord32 nz, HsPtr origin, HsPtr spacing, HsPtr field) {
+    return hs_b2f_math_get_wake_field(context, nx, ny, nz, origin, spacing, field);
+}
 B2F_EXPORT HsWord32 b2f_math_abi_version(void) {
     /* Version probing must be safe before the RTS starts, so this is a plain
      * constant instead of a call into the (uninitialised) Haskell RTS.
       * KEEP IN SYNC with B2F_MATH_ABI_VERSION in Native/include/born2flap_math.h
       * and b2f_math_abi_version in MathCore/src/Born2Flap/Math/FFI.hs. */
-     return 21;
+     return 28;
 }
 
 B2F_EXPORT HsInt32 b2f_math_runtime_init(void) {
@@ -298,11 +306,15 @@ extern HsInt32 hs_b2f_math_get_body_fields(HsPtr context, HsWord32 capacity, HsP
 extern HsInt32 hs_b2f_math_get_external_force(HsPtr context, HsPtr output);
 extern HsInt32 hs_b2f_math_set_mass_frame(HsPtr context, HsDouble cg_x, HsDouble iy, HsDouble iz);
 extern HsInt32 hs_b2f_math_set_wing_camber_bias(HsPtr context, HsDouble left, HsDouble right);
+extern HsInt32 hs_b2f_math_set_solver_quality(HsPtr context, HsDouble tolerance, HsInt32 max_iterations);
 B2F_EXPORT HsInt32 b2f_math_set_wing_camber_bias(HsPtr context, HsDouble left, HsDouble right) {
     return hs_b2f_math_set_wing_camber_bias(context, left, right);
 }
 B2F_EXPORT HsInt32 b2f_math_set_mass_frame(HsPtr context, HsDouble cg_x, HsDouble iy, HsDouble iz) {
     return hs_b2f_math_set_mass_frame(context, cg_x, iy, iz);
+}
+B2F_EXPORT HsInt32 b2f_math_set_solver_quality(HsPtr context, HsDouble tolerance, HsInt32 max_iterations) {
+    return hs_b2f_math_set_solver_quality(context, tolerance, max_iterations);
 }
 B2F_EXPORT HsInt32 b2f_math_get_external_force(HsPtr context, HsPtr output) {
     return hs_b2f_math_get_external_force(context, output);
@@ -316,6 +328,36 @@ B2F_EXPORT HsInt32 b2f_math_get_body_fields(HsPtr context, HsWord32 capacity, Hs
 B2F_EXPORT HsInt32 b2f_math_get_tail_incidence(HsPtr context, HsPtr output) {
     return hs_b2f_math_get_tail_incidence(context, output);
 }
+
+/* Propulsion axis + gearbox elevon telemetry (ABI v23/v24). The FFI layer
+ * (Born2Flap.Math.FFI) exports the hs_-prefixed symbols; these wrappers are the
+ * C names the Unreal bridge loads. Missing wrappers here leave the hooks null
+ * and silently keep a gearbox bird on the servo drive. */
+extern HsInt32 hs_b2f_math_set_propulsion(HsPtr context, HsWord32 propulsion_type, HsPtr motor, HsDouble amp_deg, HsDouble dihedral_deg, HsDouble elevon_v_deg);
+B2F_EXPORT HsInt32 b2f_math_set_propulsion(HsPtr context, HsWord32 propulsion_type, HsPtr motor, HsDouble amp_deg, HsDouble dihedral_deg, HsDouble elevon_v_deg) {
+    return hs_b2f_math_set_propulsion(context, propulsion_type, motor, amp_deg, dihedral_deg, elevon_v_deg);
+}
+
+extern HsInt32 hs_b2f_math_get_gearbox_elevons(HsPtr context, HsPtr output);
+B2F_EXPORT HsInt32 b2f_math_get_gearbox_elevons(HsPtr context, HsPtr output) {
+    return hs_b2f_math_get_gearbox_elevons(context, output);
+}
+
+extern HsInt32 hs_b2f_math_set_articulation(HsPtr context, HsWord32 enabled, HsDouble spring_k, HsDouble max_fold_deg, HsDouble engage_deg);
+B2F_EXPORT HsInt32 b2f_math_set_articulation(HsPtr context, HsWord32 enabled, HsDouble spring_k, HsDouble max_fold_deg, HsDouble engage_deg) {
+    return hs_b2f_math_set_articulation(context, enabled, spring_k, max_fold_deg, engage_deg);
+}
+
+extern HsInt32 hs_b2f_math_get_articulation(HsPtr context, HsPtr output);
+B2F_EXPORT HsInt32 b2f_math_get_articulation(HsPtr context, HsPtr output) {
+    return hs_b2f_math_get_articulation(context, output);
+}
+
+extern HsInt32 hs_b2f_math_get_model_solvers(HsWord32 model_id, HsPtr buffer, HsWord32 buffer_size);
+B2F_EXPORT HsInt32 b2f_math_get_model_solvers(HsWord32 model_id, char* buffer, HsWord32 buffer_size) {
+    return hs_b2f_math_get_model_solvers(model_id, (HsPtr)buffer, buffer_size);
+}
+
 extern HsInt32 hs_b2f_math_get_tail_bend(HsPtr context, HsPtr output);
 extern HsInt32 hs_b2f_math_get_tail_bend_shape(HsPtr context, HsPtr stations, HsPtr shape);
 B2F_EXPORT HsInt32 b2f_math_get_tail_bend(HsPtr context, HsPtr output) {

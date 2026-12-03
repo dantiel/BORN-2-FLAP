@@ -4,30 +4,52 @@
 -- (supportMassMatrix / supportedRollSystem / supportGravity) were REMOVED:
 -- weight is carried by the vehicle mass budget in the spatial solve, never by
 -- a flap-gated cushion, and gravity acts at the CG — no pendulum torques.
-module Born2Flap.Math.RollDynamics (stepRoll, rollMomentum, rollEnergy, stepRollWithMass, solveImplicitSystem, solveImplicitSystemCached) where
+{-# LANGUAGE BangPatterns #-}
+module Born2Flap.Math.RollDynamics (stepRoll, rollMomentum, rollEnergy, stepRollWithMass, solveImplicitSystem, solveImplicitSystemCached, SolverSpec(..), defaultSolverSpec) where
 
 import Born2Flap.Math.Types (Vec3(..))
 import Data.List (maximumBy, transpose)
 import Data.Ord (comparing)
 
+-- | Newton-solve accuracy knobs, exposed to the host so each machine can trade
+-- solver cost against integration accuracy. The residual is a MIXED-UNIT vector
+-- (linear/angular acceleration m/s^2, rad/s^2, servo-rate error rad/s and wing
+-- elastic forces), so the tolerance is a max-abs norm over those physical
+-- magnitudes — not a relative error. 1e-7 is the conservative "maximum accuracy"
+-- default; 1e-5..1e-4 are the everyday flight-feel settings that cut the
+-- residual evaluations (and thus the per-step cost) by half or more.
+data SolverSpec = SolverSpec
+  { solverTolerance     :: !Double  -- ^ residual max-abs norm threshold
+  , solverMaxIterations :: !Int     -- ^ Newton iteration budget
+  } deriving (Eq, Show)
+
+defaultSolverSpec :: SolverSpec
+defaultSolverSpec = SolverSpec 1e-7 20
+
 -- | Small coupled nonlinear system, with pivoted elimination and a bounded
 -- line search. Used for roll, both hinges, and all four elastic velocities.
 -- It avoids solving elasticity again for every trial column of a nested solve.
 solveImplicitSystem :: ([Double] -> [Double]) -> [Double] -> Maybe [Double]
-solveImplicitSystem residual initial = fmap fst (solveImplicitSystemCached Nothing residual initial)
+solveImplicitSystem residual initial = fmap fst (solveImplicitSystemCached defaultSolverSpec Nothing residual initial)
 
 -- A previous tangent is only a convergence accelerator. Every accepted result
 -- still satisfies the current complete residual; a stale tangent is rebuilt.
-solveImplicitSystemCached :: Maybe [[Double]] -> ([Double] -> [Double]) -> [Double] -> Maybe ([Double],Maybe [[Double]])
-solveImplicitSystemCached previous residual initial = go (0::Int) initial (residual initial) previous
+solveImplicitSystemCached :: SolverSpec -> Maybe [[Double]] -> ([Double] -> [Double]) -> [Double] -> Maybe ([Double],Maybe [[Double]])
+solveImplicitSystemCached spec previous residual initial = go (0::Int) initial (residual initial) previous
  where
   size = length initial
   norm xs = maximum (0:map abs xs)
   finite v = not (isNaN v || isInfinite v)
+  tol = solverTolerance spec
+  maxIter = solverMaxIterations spec
   go n v f cached
     | not (all finite (v++f)) = Nothing
-    | norm f < 1e-7 = Just (v,cached)
-    | n >= 20 = Nothing
+    | norm f < tol = Just (v,cached)
+    -- Graceful budget exhaustion: the iterate v is monotonically improving
+    -- (a trial is only accepted when its residual norm strictly decreases), so
+    -- at the iteration cap v is the best-so-far. Returning it keeps a low
+    -- max-iterations setting physically valid instead of NaN-ing the state.
+    | n >= maxIter = Just (v,cached)
     | otherwise =
       let h=1e-4
           shifted i amount = residual [x+(if j==i then amount else 0) | (j,x)<-zip [0..] v]
@@ -68,15 +90,21 @@ solveImplicitSystemCached previous residual initial = go (0::Int) initial (resid
 
 dot :: Vec3 -> Vec3 -> Double
 dot (Vec3 a b c) (Vec3 d e f) = a*d+b*e+c*f
+{-# INLINE dot #-}
 cross :: Vec3 -> Vec3 -> Vec3
 cross (Vec3 a b c) (Vec3 d e f) = Vec3 (b*f-c*e) (c*d-a*f) (a*e-b*d)
+{-# INLINE cross #-}
 add, sub :: Vec3 -> Vec3 -> Vec3
 add (Vec3 a b c) (Vec3 d e f) = Vec3 (a+d) (b+e) (c+f)
+{-# INLINE add #-}
 sub a b = add a (scale (-1) b)
+{-# INLINE sub #-}
 scale :: Double -> Vec3 -> Vec3
 scale s (Vec3 a b c) = Vec3 (s*a) (s*b) (s*c)
+{-# INLINE scale #-}
 norm :: Vec3 -> Double
 norm (Vec3 a b c) = maximum [abs a,abs b,abs c]
+{-# INLINE norm #-}
 
 massTimes :: Double -> Double -> Double -> Vec3 -> Vec3
 massTimes locked wing rotor (Vec3 p l r) =

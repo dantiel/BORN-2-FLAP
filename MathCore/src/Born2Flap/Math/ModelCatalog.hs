@@ -14,6 +14,8 @@ module Born2Flap.Math.ModelCatalog
   , modelCount
   , modelNameAt
   , loadModelFromManifestText
+  , lookupModelSolvers
+  , setModelSolvers
   ) where
 
 import Data.IORef
@@ -40,6 +42,39 @@ builtins =
 {-# NOINLINE globalCatalog #-}
 globalCatalog :: IORef [(String, WingModel)]
 globalCatalog = unsafePerformIO (newIORef [(wmName m, m) | m <- builtins])
+
+-- | The solver addon registry: name → the list of hard-coded solver modules
+-- that apply to this bird. Unlike the wing catalog this is advisory to the
+-- physics core (which branches on the propulsion axis in 'FirmwareVehicleState')
+-- and authoritative to the host (which gates flight-desk tabs on it). The list
+-- is config, not code: a loaded @.b2f-model@ manifest can override it.
+{-# NOINLINE globalSolvers #-}
+globalSolvers :: IORef [(String, [String])]
+globalSolvers = unsafePerformIO (newIORef builtinSolvers)
+
+builtinSolvers :: [(String, [String])]
+builtinSolvers =
+  [ ("raven", ["servo", "tail-ruddervator"])
+  , ("prototype", ["servo", "tail-ruddervator"])
+  , ("kestrel", ["servo", "tail-fixedfan", "articulation"])
+  , ("turtle", ["servo", "tail-ruddervator"])
+  , ("kestrel-light", ["servo", "tail-fixedfan"])
+  , ("aether-manta", ["servo", "tail-flexible"])
+  ]
+
+lookupModelSolvers :: String -> IO [String]
+lookupModelSolvers name = do
+  entries <- readIORef globalSolvers
+  pure (maybe [] id (lookup name entries))
+
+setModelSolvers :: String -> [String] -> IO ()
+setModelSolvers name solvers =
+  atomicModifyIORef' globalSolvers (\entries -> (insertAssoc name solvers entries, ()))
+  where
+    insertAssoc k v [] = [(k, v)]
+    insertAssoc k v ((k', v') : rest)
+      | k == k'   = (k, v) : rest
+      | otherwise = (k', v') : insertAssoc k v rest
 
 lookupModelByName :: String -> IO (Maybe WingModel)
 lookupModelByName name = do
@@ -80,4 +115,9 @@ loadModelFromManifestText text =
     Right manifest -> do
       let model = mmModel manifest
       insertModel model
+      -- The solver addon list is config, not code: register it alongside the
+      -- physics model so the host can gate tabs/features on it.
+      if null (mmSolvers manifest)
+        then pure ()
+        else setModelSolvers (wmName model) (mmSolvers manifest)
       pure (Right model)
