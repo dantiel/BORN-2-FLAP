@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define B2F_MATH_ABI_VERSION 21u
+#define B2F_MATH_ABI_VERSION 28u
 
 typedef struct B2F_MathContext B2F_MathContext;
 
@@ -187,6 +187,45 @@ B2F_API uint32_t b2f_math_get_model_count(void);
  * (capacity `buffer_size` bytes). Returns 1 on success, 0 on out-of-range or
  * an undersized buffer. */
 B2F_API int32_t b2f_math_get_model_name(uint32_t index, char* buffer, uint32_t buffer_size);
+/* ── Propulsion ABI (additive v23) ───────────────────────────────────────
+ * A gearbox is a DISTINCT propulsion drive, not a servo rename: one motor
+ * crank flaps both wings at a fixed amplitude/dihedral with tail-only control.
+ * b2f_math_set_propulsion() swaps the drive type on the running context.
+ *   propulsion_type: 0 = servo pair, 1 = gearbox.
+ *   motor_config: 6 doubles [no_load_rotor_deg_s, stall_torque_nm,
+ *                 stall_current_a, rotor_inertia, reference_voltage,
+ *                 gear_ratio]; 0 = use the default motor. May be NULL for
+ *                 defaults. The gear ratio maps rotor -> crank space
+ *                 (crank = rotor / ratio; torque and inertia reflect through
+ *                 ratio and ratio² respectively).
+ *   gearbox_amplitude_deg / gearbox_dihedral_deg: fixed stroke geometry.
+ *   gearbox_elevon_v_deg: split-elevon V-angle (dihedral +, anhedral -),
+ *     the tail cant used by tail-only control (gearbox only).
+ * Returns 1 on success. */
+B2F_API int32_t b2f_math_set_propulsion(
+    B2F_MathContext* context,
+    uint32_t propulsion_type,
+    const double* motor_config,
+    double gearbox_amplitude_deg,
+    double gearbox_dihedral_deg,
+    double gearbox_elevon_v_deg);
+/* Gearbox split-elevon deflection (additive ABI v24). Writes two doubles
+ * [common_incidence_deg, differential_deg] — the tail-only control the solver
+ * derived from pitch/roll/yaw stick. Returns 1 on success, 0 on failure. */
+B2F_API int32_t b2f_math_get_gearbox_elevons(B2F_MathContext* context, double* out2);
+/* Articulated wrist fold (additive ABI v26). b2f_math_set_articulation enables
+ * the fold DOF and sets its wrist torsional spring stiffness [N·m/rad], max
+ * fold clamp [deg], and engagement flap angle [deg] (negated: fold begins at
+ * flapDeg = -engageDeg). b2f_math_get_articulation reads the solved fold angles
+ * [left_deg, right_deg] (droop positive) for the host to render the wrist. */
+B2F_API int32_t b2f_math_set_articulation(
+    B2F_MathContext* context, uint32_t enabled, double spring_k, double max_fold_deg, double engage_deg);
+B2F_API int32_t b2f_math_get_articulation(B2F_MathContext* context, double* out2);
+/* Solver addon list of catalog model `index` (comma-joined, NUL-terminated),
+ * written into `buffer` (capacity `buffer_size` bytes). The host reads this to
+ * decide which flight-desk tabs/features apply (e.g. "gearbox" swaps the servo
+ * tab for a motor tab). Returns 1 on success, 0 on out-of-range/undersized. */
+B2F_API int32_t b2f_math_get_model_solvers(uint32_t index, char* buffer, uint32_t buffer_size);
 /* Optional, read-only ABI v4 extension. No changes to existing output layouts.
  * Root-to-tip strip midpoints, left then right in separate caller-owned arrays.
  * Returns station count, or 0 for invalid arguments/insufficient capacity or an
@@ -282,6 +321,13 @@ B2F_API int32_t b2f_math_get_external_force(B2F_MathContext* context, double* fo
  * Returns 0 without mutation for nonfinite/invalid values; 1 on success. */
 B2F_API int32_t b2f_math_set_mass_frame(B2F_MathContext* context, double cg_x_m,
     double pitch_inertia_kg_m2, double yaw_inertia_kg_m2);
+/* Tune the coupled Newton solve's accuracy/effort trade-off (ABI v28).
+ * `tolerance` is the residual max-abs norm threshold in physical units
+ * (e.g. 1e-7 maximum accuracy, 1e-5 balanced, 1e-4 fast) and `max_iterations`
+ * the Newton iteration budget (default 20). Invalidates the cached tangent so
+ * the new accuracy applies on the next step. Returns 0 for invalid values. */
+B2F_API int32_t b2f_math_set_solver_quality(B2F_MathContext* context,
+    double tolerance, int32_t max_iterations);
 typedef struct B2F_TailField {
     /* Area reference point and its local surface velocity. Circulation acts
      * at the streamwise quarter chord, pressure/skin at the area point.
@@ -305,6 +351,20 @@ B2F_API int32_t b2f_math_transport_airfields(B2F_MathContext* context, const dou
  * Returns 1, or 0 without mutation. */
 B2F_API int32_t b2f_math_set_strip_wind(B2F_MathContext* context,
     uint32_t count, const double* left_xyz, const double* right_xyz);
+/* ── Free-wake visualization (additive ABI v27) ────────────────────────────
+ * b2f_math_get_wake_loops: writes up to `capacity` vortex loops from the live
+ * unsteady near-wake. Each loop is B2F_WAKE_LOOP_DOUBLES doubles: four corners
+ * (x,y,z) in body frame, circulation Γ [m²/s], age [s]. Returns the loop count
+ * written (0 on failure). Read-only; does not advance the simulation.
+ * b2f_math_get_wake_field: samples the wake-induced velocity (body frame, m/s)
+ * on an nx×ny×nz grid starting at `origin` with `spacing`, x-major. Writes
+ * 3 doubles (vx,vy,vz) per probe. Returns the probe count written (0 on fail). */
+#define B2F_WAKE_LOOP_DOUBLES 14u
+B2F_API int32_t b2f_math_get_wake_loops(B2F_MathContext* context,
+    uint32_t capacity, double* loops);
+B2F_API int32_t b2f_math_get_wake_field(B2F_MathContext* context,
+    uint32_t nx, uint32_t ny, uint32_t nz,
+    const double* origin, const double* spacing, double* field);
 #ifdef __cplusplus
 }
 #endif
