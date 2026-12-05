@@ -68,6 +68,8 @@ bool FBorn2FlapMathBridge::Load()
         SetMassFrameHook = &::b2f_math_set_mass_frame;
         SetWingCamberBiasHook = &::b2f_math_set_wing_camber_bias;
         SetSolverQualityHook = &::b2f_math_set_solver_quality;
+        SetAeroDetailHook = &::b2f_math_set_aero_detail;
+        SetWakeModelHook = &::b2f_math_set_wake_model;
         GetTailFields = &::b2f_math_get_tail_fields;
         GetBodyFields = &::b2f_math_get_body_fields;
         GetTailBend = &::b2f_math_get_tail_bend;
@@ -156,6 +158,9 @@ bool FBorn2FlapMathBridge::Load()
     SetMassFrameHook = LoadExport<SetMassFrameFn>(LibraryHandle, TEXT("b2f_math_set_mass_frame"));
     SetWingCamberBiasHook = LoadExport<SetWingCamberBiasFn>(LibraryHandle, TEXT("b2f_math_set_wing_camber_bias"));
     SetSolverQualityHook = LoadExport<SetSolverQualityFn>(LibraryHandle, TEXT("b2f_math_set_solver_quality"));
+    SetWakeResolutionHook = LoadExport<SetWakeResolutionFn>(LibraryHandle, TEXT("b2f_math_set_wake_resolution"));
+    SetAeroDetailHook = LoadExport<SetAeroDetailFn>(LibraryHandle, TEXT("b2f_math_set_aero_detail"));
+    SetWakeModelHook = LoadExport<SetWakeModelFn>(LibraryHandle, TEXT("b2f_math_set_wake_model"));
     if (!SetWingCamberBiasHook)
         UE_LOG(LogTemp, Warning, TEXT("Airfoil bias unavailable in this physics library; rebuild the Haskell backend."));
     GetTailFields = LoadExport<GetTailFieldsFn>(LibraryHandle, TEXT("b2f_math_get_tail_fields"));
@@ -418,6 +423,21 @@ bool FBorn2FlapMathBridge::SetWingCamberBias(double LeftFraction, double RightFr
 bool FBorn2FlapMathBridge::SetSolverQuality(double Tolerance, int32 MaxIterations) const
 {
     return Context && SetSolverQualityHook && SetSolverQualityHook(Context, Tolerance, MaxIterations) == 1;
+}
+
+bool FBorn2FlapMathBridge::SetWakeResolution(double ShedHz, double LifespanSeconds) const
+{
+    return Context && SetWakeResolutionHook && SetWakeResolutionHook(Context, ShedHz, LifespanSeconds) == 1;
+}
+
+bool FBorn2FlapMathBridge::SetAeroDetail(int32 Detail) const
+{
+    return Context && SetAeroDetailHook && SetAeroDetailHook(Context, Detail) == 1;
+}
+
+bool FBorn2FlapMathBridge::SetWakeModel(int32 Model) const
+{
+    return Context && SetWakeModelHook && SetWakeModelHook(Context, Model) == 1;
 }
 
 bool FBorn2FlapMathBridge::SetStripWind(const double* Left, const double* Right) const

@@ -145,6 +145,17 @@ void CoupleSecondary(UNiagaraNodeFunctionCall* Fn,UNiagaraSystem* System,bool Sp
             {
                 auto* Property=FindFProperty<FStrProperty>(Hlsl->GetClass(),TEXT("CustomHlsl"));
                 FString Code=Property->GetPropertyValue_InContainer(Hlsl);
+                if(Spray && !Code.Contains(TEXT("B2F_LIP_LAUNCH")))
+                {
+                    Code=Code.Replace(TEXT("World.z = Height + LocalToWorldTranslation.z;"),TEXT("float LipHeight; WaterReader.SamplePreviousGridFloatValue<Attribute=\"LipHeight\">(Unit,LipHeight); World.z = LocalToWorldTranslation.z + LipHeight; // B2F_LIP_LAUNCH"));
+                    Property->SetPropertyValue_InContainer(Hlsl,Code);Hlsl->PostEditChange();
+                }
+                if(Spray && !Code.Contains(TEXT("B2F_AIRBORNE_LAUNCH")))
+                {
+                    Code=Code.Replace(TEXT("Velocity += NormalVelocityMagnitude * TmpNormal;"),TEXT("TmpNormal = normalize(float3(TmpNormal.x, min(TmpNormal.y,-0.25), max(abs(TmpNormal.z),0.8))); Velocity += NormalVelocityMagnitude * TmpNormal; // B2F_AIRBORNE_LAUNCH"));
+                    Code=Code.Replace(TEXT("World.z = LocalToWorldTranslation.z + LipHeight;"),TEXT("World.z = LocalToWorldTranslation.z + LipHeight + 20;"));
+                    Property->SetPropertyValue_InContainer(Hlsl,Code);Hlsl->PostEditChange();
+                }
                 if(Code.Contains(TEXT("World = mul")) && !Code.Contains(TEXT("B2F_CELL_JITTER")))
                 {
                     Code+=TEXT("\n// B2F_CELL_JITTER\n#if GPU_SIMULATION\nWorld.xy += RandomVelocity.xy * 31.25;\n#endif\n");
@@ -168,12 +179,36 @@ void CoupleSecondary(UNiagaraNodeFunctionCall* Fn,UNiagaraSystem* System,bool Sp
                         if(!Code.Contains(TEXT("DepthDifference"))) continue;
                         const int Marker=Code.Find(TEXT("// B2F_SECONDARY_SOURCE"));
                         if(Marker!=INDEX_NONE) Code.LeftInline(Marker);
-                        Code+=FString::Printf(TEXT("\n// B2F_SECONDARY_SOURCE\n#if GPU_SIMULATION\nfloat B2FDensity;\nWaterReader.SamplePreviousGridFloatValue<Attribute=\"%s\">(CurrUnit.xy,B2FDensity);\nCurvature=max(0.0,B2FDensity)*0.08; DepthDifference=0; Curl=0;\n#endif\n"),TEXT("Breaking"));
+                        Code+=FString::Printf(TEXT("\n// B2F_SECONDARY_SOURCE\n#if GPU_SIMULATION\nfloat B2FDensity;\nWaterReader.SamplePreviousGridFloatValue<Attribute=\"%s\">(CurrUnit.xy,B2FDensity);\nCurvature=max(0.0,B2FDensity)*0.08; DepthDifference=0; Curl=0;\n#endif\n"),Spray?TEXT("CrestEmission"):TEXT("Breaking"));
                         Property->SetPropertyValue_InContainer(Hlsl,Code);Hlsl->PostEditChange();
                     }
                 Graph->NotifyGraphChanged();
             }
         Root->NotifyGraphChanged();
+    }
+    if(Spray && Name.Contains(TEXT("UpdateParticles")))
+    {
+        auto* Graph=OwnedModule(Fn,System,TEXT("B2F_SprayUpdateParticles"));
+        for(UEdGraphNode* Node:Graph->Nodes)
+            if(auto* Hlsl=Cast<UNiagaraNodeCustomHlsl>(Node))
+            {
+                auto* Property=FindFProperty<FStrProperty>(Hlsl->GetClass(),TEXT("CustomHlsl"));
+                Property->SetPropertyValue_InContainer(Hlsl,TEXT(R"HLSL(
+OutAlive=Alive;
+OutVelocity=Velocity+Gravity*SimDt;
+OutPosition=Position+(Velocity+OutVelocity)*(.5*SimDt);
+OutColor=float4(0,1,0,1);
+#if GPU_SIMULATION
+float lip;
+WaterReader.SamplePreviousGridFloatValue<Attribute="LipHeight">(CurrUnit,lip);
+// Airborne spray stays ballistic. Re-entry feeds the existing surface film;
+// do not turn it into another stationary layer of rendered foam dots.
+if(OutVelocity.z<0 && OutPosition.z<LocalToWorldTranslation.z+max(0,lip)) OutAlive=false;
+#endif
+)HLSL"));
+                Hlsl->PostEditChange();
+            }
+        Graph->NotifyGraphChanged();
     }
     if(!Spray && Name.Contains(TEXT("UpdateParticles")))
     {
@@ -274,7 +309,7 @@ bool Configure(UNiagaraSystem* System)
         // The ocean is rendered once by its Gerstner mesh. The shallow-water
         // grid drives secondary transport; its template surface must not sit
         // over that ocean as a second competing sheet of water.
-        for(auto* Renderer:Data->GetRenderers()) Renderer->SetIsEnabled(Foam);
+        for(auto* Renderer:Data->GetRenderers()) Renderer->SetIsEnabled(Spray);
         if(Foam)
             for(auto* Renderer:Data->GetRenderers())
                 if(auto* Sprite=Cast<UNiagaraSpriteRendererProperties>(Renderer))
@@ -343,6 +378,7 @@ bool Configure(UNiagaraSystem* System)
                 if(!Foam && Name==TEXT("Grid2D_Gas_SetRTValues001"))
                 {
                     if(N==TEXT("Module.Blue")) Link(Fn,V,TEXT("Emitter.WaterGrid.Foam"));
+                    if(N==TEXT("Module.Alpha")) Link(Fn,V,TEXT("Emitter.WaterGrid.FreshFoam"));
                     if(N==TEXT("Module.Red")) Link(Fn,V,TEXT("Emitter.WaterGrid.FoamCoordX"));
                     if(N==TEXT("Module.Green")) Link(Fn,V,TEXT("Emitter.WaterGrid.FoamCoordY"));
                 }
@@ -352,14 +388,14 @@ bool Configure(UNiagaraSystem* System)
                 if(Foam && Name==TEXT("ScratchModule_06") && N==TEXT("Module.Extents")) Link(Fn,V,TEXT("User.WorldGridSize"));
                 if(Foam && N==TEXT("Module.Emitter.MaxSecondaryParticlesPerFrame")) Value(Fn,V,Spray?TEXT("256"):TEXT("768"));
                 if(Foam && N==TEXT("Module.Lifetime") && !Name.Contains(TEXT("ParticleState"))) Expression(Fn,V,Spray?TEXT("1.0+frac(sin(float(Particles.UniqueID)*4.17)*15371.37)"):TEXT("2.8+3.2*frac(sin(float(Particles.UniqueID)*4.17)*15371.37)"),false);
-                if(Foam && N==TEXT("Module.SpriteSize")) Value(Fn,V,Spray?TEXT("(X=12,Y=12)"):TEXT("(X=65,Y=65)"));
+                if(Foam && N==TEXT("Module.SpriteSize")) Value(Fn,V,Spray?TEXT("(X=22,Y=22)"):TEXT("(X=65,Y=65)"));
                 if(Foam && N==TEXT("Module.ParticleCullTolerance")) Value(Fn,V,TEXT("2.0"));
                 if(Foam && N==TEXT("Module.Gravity") && V.GetType()==FNiagaraTypeDefinition::GetVec3Def()) Value(Fn,V,TEXT("(X=0,Y=0,Z=-980)"));
                 if(Foam && N==TEXT("Module.FoamSnapTolerance")) Value(Fn,V,Spray?TEXT("0.04"):TEXT("1.0"));
                 if(Foam && Name.Contains(TEXT("SpawnParticle")))
                 {
                     if(N==TEXT("Module.FluidVelocityMagnitude")) Value(Fn,V,TEXT("1.0"));
-                    if(N==TEXT("Module.NormalVelocityMagnitude")) Value(Fn,V,Spray?TEXT("420.0"):TEXT("0.0"));
+                    if(N==TEXT("Module.NormalVelocityMagnitude")) Value(Fn,V,Spray?TEXT("560.0"):TEXT("0.0"));
                     if(N==TEXT("Module.RandomVelocityMagnitude")) Value(Fn,V,Spray?TEXT("75.0"):TEXT("0.0"));
                     if(N==TEXT("Module.OffsetPositionByVelocity")) Value(Fn,V,Spray?TEXT("0.04"):TEXT("0.0"));
                 }
@@ -376,7 +412,7 @@ bool Configure(UNiagaraSystem* System)
                     if(N==TEXT("Module.DepthDifferenceEmissionRange")) Value(Fn,V,TEXT("(X=3.0,Y=30.0)"));
                     if(N==TEXT("Module.RestrictEmissionDepthRange")) Value(Fn,V,TEXT("(X=1.0,Y=8.0)"));
                     if(N==TEXT("Module.RestrictEmissionSpeedRange")) Value(Fn,V,TEXT("(X=-1.0,Y=0.0)"));
-                    if(N==TEXT("Module.EmissionMult")) Value(Fn,V,Spray?TEXT("0.12"):TEXT("0.22"));
+                    if(N==TEXT("Module.EmissionMult")) Value(Fn,V,Spray?TEXT("0.24"):TEXT("0.22"));
                 }
             }
         }
@@ -408,16 +444,27 @@ Emitter.VelocityGrid.SamplePreviousGridVector2DValue<Attribute="Velocity">(uv+fl
 float2 cell=User.WorldGridSize/float2(nx,ny);
 float spin=(vr.y-vl.y)/(2*cell.x)-(vt.x-vb.x)/(2*cell.y);
 float compression=max(0.0,-(vr.x-vl.x)/(2*cell.x)-(vt.y-vb.y)/(2*cell.y));
-float source=0,carrier=0,crestCarrier=0;
+float source=0,carrier=0,crestCarrier=0,lipHeight=0,freshCrest=0,swashCoverage=0,swashFoam=0,swashMotion=0;
 for(int wave=0;wave<3;++wave)
 {
     float3 lip=Surf.Sample(p.x,User.SurfTime,float(wave),.82,User.BreakStrength);
+    float3 runup=Surf.Runup(p.x,User.SurfTime,float(wave));
+    float runDistance=offshore-runup.x;
+    float wash=smoothstep(-45,65,runDistance)*(1-smoothstep(1200,1450,runDistance))*runup.y;
+    swashCoverage=max(swashCoverage,wash);
+    swashFoam=max(swashFoam,wash*(.65+.35*exp(-pow((runDistance-90)/130,2))));
+    float3 previousRunup=Surf.Runup(p.x,User.SurfTime-.05,float(wave));
+    swashMotion+=wash*(runup.x-previousRunup.x)/.05;
+
     float distance=offshore-lip.x;
     float width=85+User.SurfDelta*320;
     float front=exp(-pow((distance-User.SurfDelta*320)/width,2))*85/width;
     float wake=exp(-pow((distance-120)/380.0,2))*lip.z;
     carrier=max(carrier,wake);
     crestCarrier=max(crestCarrier,front*lip.z);
+    float lipBand=exp(-pow(distance/110.0,2));
+    freshCrest=max(freshCrest,lipBand*lip.z);
+    lipHeight=max(lipHeight,max(0.0,lip.y)*lipBand);
     float turbulent=saturate(abs(spin)*.45+compression*.25);
     source=max(source,lip.z*(front*.7+wake*turbulent));
 }
@@ -426,6 +473,9 @@ for(int wave=0;wave<3;++wave)
 float2 flow=lerp(clamp(velocity,-1100,1100),float2(clamp(velocity.x,-500,500),-lerp(240,600,saturate(crestCarrier))),saturate(carrier));
 float wet=smoothstep(0,55,offshore);
 flow*=wet;
+wet=max(wet,swashCoverage);
+flow.y=lerp(flow.y,clamp(swashMotion,-1000,700),saturate(swashCoverage));
+source=max(source,swashFoam);
 float2 previousUV=clamp(uv-flow*User.SurfDelta/User.WorldGridSize,du*.5,1-du*.5);
 float previousFoam;
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="Foam">(previousUV,previousFoam);
@@ -433,12 +483,20 @@ Emitter.WaterGrid.SetFloatValue<Attribute="FoamFlowX">(ix,iy,flow.x);
 Emitter.WaterGrid.SetFloatValue<Attribute="FoamFlowY">(ix,iy,flow.y);
 Emitter.WaterGrid.SetFloatValue<Attribute="Vorticity">(ix,iy,spin);
 Emitter.WaterGrid.SetFloatValue<Attribute="Breaking">(ix,iy,saturate(source)*wet);
+Emitter.WaterGrid.SetFloatValue<Attribute="CrestEmission">(ix,iy,saturate(freshCrest)*wet);
+Emitter.WaterGrid.SetFloatValue<Attribute="LipHeight">(ix,iy,lipHeight);
+float previousFresh;
+Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="FreshFoam">(previousUV,previousFresh);
+Emitter.WaterGrid.FreshFoam=max(previousFresh*exp(-User.SurfDelta/.55),saturate(max(freshCrest,swashFoam*.65)))*wet;
 float coordX,coordY;
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="FoamCoordX">(previousUV,coordX);
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="FoamCoordY">(previousUV,coordY);
 float2 coords=lerp((p-User.SurfOrigin.xy)*.01,float2(coordX,coordY),smoothstep(.002,.025,previousFoam));
-Emitter.WaterGrid.SetFloatValue<Attribute="FoamCoordX">(ix,iy,coords.x);
-Emitter.WaterGrid.SetFloatValue<Attribute="FoamCoordY">(ix,iy,coords.y);
+// Foam microstructure renews as bubbles merge and burst. Relax material
+// strain gradually, preventing permanently collapsed coordinates/long stripes.
+coords=lerp(coords,(p-User.SurfOrigin.xy)*.01,1-exp(-User.SurfDelta/.7));
+Emitter.WaterGrid.FoamCoordX=coords.x;
+Emitter.WaterGrid.FoamCoordY=coords.y;
 float fl,fr,fb,ft;
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="Foam">(previousUV-float2(du.x,0),fl);
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="Foam">(previousUV+float2(du.x,0),fr);
@@ -449,7 +507,7 @@ Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="Foam">(previousUV+floa
 float divergence=(vr.x-vl.x)/(2*cell.x)+(vt.y-vb.y)/(2*cell.y);
 float mixed=lerp(previousFoam,(fl+fr+fb+ft)*.25,min(.24,User.SurfDelta*9));
 float retained=mixed*exp(-User.SurfDelta*(.45+clamp(divergence,-.16,1.5)));
-CustomHLSLOutput=saturate(retained+source*User.SurfDelta*1.6)*wet;
+CustomHLSLOutput=saturate(max(retained+source*User.SurfDelta*1.6,max(freshCrest*.85,swashFoam*.655)))*wet;
 )"),0);
                     if(StageName==TEXT("Update Depth"))
                     {

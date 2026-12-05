@@ -6,7 +6,7 @@ import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Airframe
 import Born2Flap.Math.Vehicle
 import Born2Flap.Math.LiftField (PressureField(..))
-import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel)
+import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel, mkWingModelN)
 import Born2Flap.Math.Planform (shapeChord, shapeTwistRad)
 import Born2Flap.Math.PhaseEnvelope (phaseEnvelope, phaseCoverage)
 import Born2Flap.Math.ResponsePhase (rpPhaseError)
@@ -78,6 +78,11 @@ foreign export ccall "hs_b2f_math_get_external_force" b2f_math_get_external_forc
 foreign export ccall "hs_b2f_math_set_mass_frame" b2f_math_set_mass_frame :: Ptr () -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_set_wing_camber_bias" b2f_math_set_wing_camber_bias :: Ptr () -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_set_solver_quality" b2f_math_set_solver_quality :: Ptr () -> Double -> Int32 -> IO Int32
+foreign export ccall "hs_b2f_math_set_wake_resolution" b2f_math_set_wake_resolution :: Ptr () -> Double -> Double -> IO Int32
+foreign export ccall "hs_b2f_math_set_strip_resolution" b2f_math_set_strip_resolution :: Ptr () -> Int32 -> IO Int32
+foreign export ccall "hs_b2f_math_set_aero_detail" b2f_math_set_aero_detail :: Ptr () -> Int32 -> IO Int32
+foreign export ccall "hs_b2f_math_set_wake_model" b2f_math_set_wake_model :: Ptr () -> Int32 -> IO Int32
+foreign export ccall "hs_b2f_math_get_strip_count" b2f_math_get_strip_count :: Ptr () -> IO Int32
 
 -- Additive ABI extension; fractions of chord, not force multipliers.
 b2f_math_set_wing_camber_bias :: Ptr () -> Double -> Double -> IO Int32
@@ -110,6 +115,108 @@ b2f_math_set_solver_quality pointer tolerance maxIterations
       modifyIORef' ref (\context -> context {fwcState=(fwcState context)
         {fvSolverSpec=SolverSpec tolerance (fromIntegral maxIterations),fvTangent=Nothing}})
       pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- Configure the free-wake resolution independently of the main solver rate.
+-- `shedHz` is the vortex-loop emission rate (60 = baseline, 30 = coarse, 15 =
+-- very coarse); `lifespan` is the seconds a loop survives before age
+-- truncation (1.0 = baseline, 0.5 = coarse). Lowering either coarsens the near
+-- wake: it is a physically-motivated resolution lever (the near wake dominates
+-- the induced field), not an empirical damping. The live wake carries its own
+-- copy of these two values, so the change is purely additive to the state and
+-- applies from the next step. Read-only w.r.t. the flight state.
+b2f_math_set_wake_resolution :: Ptr () -> Double -> Double -> IO Int32
+b2f_math_set_wake_resolution pointer shedHz lifespan
+  | pointer == nullPtr || isNaN shedHz || isInfinite shedHz
+      || isNaN lifespan || isInfinite lifespan
+      || shedHz < 1 || shedHz > 480 || lifespan < 0.05 || lifespan > 10 = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      modifyIORef' ref (\context -> context {fwcState=(fwcState context)
+        {fvWake=(fvWake (fwcState context)){wakeShedHz=shedHz, wakeLifespan=lifespan}}})
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- Set the active spanwise strip resolution (4..16). This rebuilds the wing
+-- model's station + elastic tables at the new resolution and re-initialises the
+-- left/right strip memory, so the coupled solve iterates over `n` strips
+-- instead of the full 16. Lower n cuts the dominant per-strip aero cost roughly
+-- linearly (16->8 ~ -50% Newton cost); the inboard strips are kept (root->tip),
+-- so the spanwise lift/moment distribution stays representative. Read-only
+-- w.r.t. the flight state beyond the resolution itself.
+b2f_math_set_strip_resolution :: Ptr () -> Int32 -> IO Int32
+b2f_math_set_strip_resolution pointer nRaw
+  | pointer == nullPtr || nRaw < 4 || nRaw > fromIntegral stripCount = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      modifyIORef' ref (\context ->
+        let n = fromIntegral nRaw
+            model = fwcModel context
+            model' = mkWingModelN n (wmName model) (wmWing model) (wmSpars model) (wmMassKg model)
+            state = fwcState context
+        in context { fwcModel = model', fwcMass = wmMassKg model'
+                   , fwcState = state { fvStripCount = n
+                                      , fvLeftStrips = initialStripsN n
+                                      , fvRightStrips = initialStripsN n
+                                      , fvTangent = Nothing } })
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- Set the unsteady aerodynamic fidelity tier (0..2). Higher tiers enable
+-- progressively more expensive lagged/relaxed strip state:
+--   0 = steady — Wagner circulation memory off, LEV/separation/camber snap;
+--   1 = unsteady circulation + LEV relaxation, steady separation + camber;
+--   2 = full — Wagner + LEV + stall hysteresis + membrane camber lag (default).
+-- Tier 0 drops the most exp() lag evaluations per strip (cheap "reduce
+-- realism" lever for weak devices). Read-only w.r.t. the flight state beyond
+-- the tier itself.
+b2f_math_set_aero_detail :: Ptr () -> Int32 -> IO Int32
+b2f_math_set_aero_detail pointer detail
+  | pointer == nullPtr || detail < 0 || detail > 2 = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      modifyIORef' ref (\context -> context { fwcState = (fwcState context) { fvAeroDetail = fromIntegral detail } })
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- Set the free-wake fidelity tier (0..2): 0 = off (no shedding, closed-form
+-- induced field), 1 = coarse (shed + visualize loops, skip the Biot-Savart
+-- induced-velocity injection), 2 = full (default — inject the near-wake field).
+-- Coarse cuts the dominant O(vortices x strips) kernel entirely while keeping
+-- the F5 loop visual alive; off additionally drops loop bookkeeping.
+b2f_math_set_wake_model :: Ptr () -> Int32 -> IO Int32
+b2f_math_set_wake_model pointer model
+  | pointer == nullPtr || model < 0 || model > 2 = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      modifyIORef' ref (\context -> context { fwcState = (fwcState context) { fvWakeModel = fromIntegral model } })
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- Query the active spanwise strip resolution (4..16). The host uses this to
+-- size its per-strip telemetry/input buffers after a resolution change.
+b2f_math_get_strip_count :: Ptr () -> IO Int32
+b2f_math_get_strip_count pointer
+  | pointer == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+      context <- readIORef ref
+      pure (fromIntegral (length (fvLeftStrips (fwcState context))))
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 
@@ -443,17 +550,18 @@ b2f_math_get_wing_loads pointer capacity leftPointer rightPointer
     ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
     context <- readIORef ref
     let state = fwcState context
+        n = length (fvLeftStrips state)
         xyz (Vec3 a b c) = [a,b,c]
         values = concatMap (\s -> concatMap xyz
           [addVec (stripLift s) (addVec (stripDrag s) (stripPressure s)), stripDrag s, stripMoment s])
         left = values (fvLeftStrips state)
         right = values (fvRightStrips state)
-        valid xs = length xs == stripCount*9 && all (\v -> not (isNaN v || isInfinite v)) xs
+        valid xs = length xs == n*9 && all (\v -> not (isNaN v || isInfinite v)) xs
         write p xs = sequence_ [pokeElemOff (castPtr p :: Ptr CDouble) i (CDouble v) | (i,v)<-zip [0..] xs]
     if not (valid left && valid right) then pure 0 else do
       write leftPointer left
       write rightPointer right
-      pure (fromIntegral stripCount)
+      pure (fromIntegral n)
   failure :: SomeException -> IO Int32
   failure _ = pure 0
 
@@ -468,6 +576,7 @@ b2f_math_get_wing_fields pointer capacity leftPointer rightPointer
     ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
     context <- readIORef ref
     let state = fwcState context
+        n = length (fvLeftStrips state)
         xyz (Vec3 a b c) = [a,b,c]
         values = concatMap (\s -> concatMap xyz
           [stripPosition s, stripNormal s, stripLift s, stripPressure s,
@@ -475,12 +584,12 @@ b2f_math_get_wing_fields pointer capacity leftPointer rightPointer
            fieldDirection (stripPressureField s)])
         left = values (fvLeftStrips state)
         right = values (fvRightStrips state)
-        valid xs = length xs == stripCount*21 && all (\v -> not (isNaN v || isInfinite v)) xs
+        valid xs = length xs == n*21 && all (\v -> not (isNaN v || isInfinite v)) xs
         write p xs = sequence_ [pokeElemOff (castPtr p :: Ptr CDouble) i (CDouble v) | (i,v)<-zip [0..] xs]
     if not (valid left && valid right) then pure 0 else do
       write leftPointer left
       write rightPointer right
-      pure (fromIntegral stripCount)
+      pure (fromIntegral n)
   failure :: SomeException -> IO Int32
   failure _ = pure 0
 
@@ -489,25 +598,27 @@ b2f_math_get_wing_fields pointer capacity leftPointer rightPointer
 b2f_math_set_strip_wind :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 b2f_math_set_strip_wind pointer count leftPointer rightPointer
   | pointer == nullPtr || leftPointer == nullPtr || rightPointer == nullPtr
-      || count /= fromIntegral stripCount = pure 0
+      || count < 1 || count > fromIntegral stripCount = pure 0
   | otherwise = run `catch` failure
  where
   run = do
-    left <- mapM (peekElemOff (castPtr leftPointer :: Ptr CDouble)) [0..stripCount*3-1]
-    right <- mapM (peekElemOff (castPtr rightPointer :: Ptr CDouble)) [0..stripCount*3-1]
-    let values = map (\(CDouble v) -> v)
-        finite v = not (isNaN v || isInfinite v)
-        vectors (a:b:c:rest) = Vec3 a b c : vectors rest
-        vectors [] = []
-        vectors _ = error "invalid wind vector array"
-    if not (all finite (values (left++right))) then pure 0 else do
-      ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
-      context <- readIORef ref
-      let state = fwcState context
-          update wind strips = zipWith (\w s -> s {stripWindDelta=w}) (vectors (values wind)) strips
-          next = state {fvLeftStrips=update left (fvLeftStrips state), fvRightStrips=update right (fvRightStrips state)}
-      writeIORef ref (context {fwcState=next})
-      pure 1
+    ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+    context <- readIORef ref
+    let state = fwcState context
+        n = length (fvLeftStrips state)
+    if fromIntegral count /= n then pure 0 else do
+      left <- mapM (peekElemOff (castPtr leftPointer :: Ptr CDouble)) [0..n*3-1]
+      right <- mapM (peekElemOff (castPtr rightPointer :: Ptr CDouble)) [0..n*3-1]
+      let values = map (\(CDouble v) -> v)
+          finite v = not (isNaN v || isInfinite v)
+          vectors (a:b:c:rest) = Vec3 a b c : vectors rest
+          vectors [] = []
+          vectors _ = error "invalid wind vector array"
+      if not (all finite (values (left++right))) then pure 0 else do
+        let update wind strips = zipWith (\w s -> s {stripWindDelta=w}) (vectors (values wind)) strips
+            next = state {fvLeftStrips=update left (fvLeftStrips state), fvRightStrips=update right (fvRightStrips state)}
+        writeIORef ref (context {fwcState=next})
+        pure 1
   failure :: SomeException -> IO Int32
   failure _ = pure 0
 
@@ -521,21 +632,22 @@ b2f_math_get_wing_shape contextPointer capacity leftPointer rightPointer
       contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
       context <- readIORef contextRef
       let state = fwcState context
+          n = length (fvLeftStrips state)
           wp = wmWing (fwcModel context)
           values strips = concat
-            [ let fraction = (fromIntegral i + 0.5) / fromIntegral stripCount
+            [ let fraction = (fromIntegral i + 0.5) / fromIntegral n
               in [fraction, shapeChord wp fraction, stripBendM s,
                   shapeTwistRad wp fraction, stripTwistAero s, stripCamber s]
             | (i, s) <- zip [0 :: Int ..] strips ]
           left = values (fvLeftStrips state)
           right = values (fvRightStrips state)
-          valid xs = length xs == stripCount * 6 && all (\v -> not (isNaN v || isInfinite v)) xs
+          valid xs = length xs == n * 6 && all (\v -> not (isNaN v || isInfinite v)) xs
           write pointer xs = sequence_
             [pokeElemOff (castPtr pointer :: Ptr CDouble) i (CDouble v) | (i,v) <- zip [0..] xs]
       if not (valid left && valid right) then pure 0 else do
         write leftPointer left
         write rightPointer right
-        pure (fromIntegral stripCount)
+        pure (fromIntegral n)
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 b2f_math_get_wing_forces :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
@@ -548,19 +660,20 @@ b2f_math_get_wing_forces contextPointer capacity leftPointer rightPointer
       contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
       context <- readIORef contextRef
       let state = fwcState context
+          n = length (fvLeftStrips state)
           left = fvLeftStripForceMag state
           right = fvRightStripForceMag state
-          valid xs = length xs == stripCount && all (\v -> not (isNaN v || isInfinite v)) xs
+          valid xs = length xs == n && all (\v -> not (isNaN v || isInfinite v)) xs
           write pointer xs = sequence_
             [pokeElemOff (castPtr pointer :: Ptr CDouble) i (CDouble v) | (i, v) <- zip [0 ..] xs]
       if not (valid left && valid right) then pure 0 else do
         write leftPointer left
         write rightPointer right
-        pure (fromIntegral stripCount)
+        pure (fromIntegral n)
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 b2f_math_abi_version :: IO Word32
-b2f_math_abi_version = pure 28
+b2f_math_abi_version = pure 31
 
 b2f_math_runtime_init :: IO Int32
 b2f_math_runtime_init = pure 1

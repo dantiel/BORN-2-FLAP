@@ -27,6 +27,7 @@ module Born2Flap.Math.Vehicle
   , inducedDragCoefficient
   , emptyStrip
   , initialStrips
+  , initialStripsN
   , stepWingWithStroke
   , wingLoadsWithStroke
   , prepareWingLoads
@@ -320,12 +321,15 @@ data StripResult = StripResult
 
 -- | Strips initialised to the rest camber of the default wing (so the membrane
 -- model starts from the built-in camber line, not a flat plate).
-initialStrips :: [StripState]
-initialStrips =
+initialStripsN :: Int -> [StripState]
+initialStripsN n =
   [ emptyStrip {stripCamber = spRestCamber (shapeSection (wmWing kestrelModel) fraction)}
-  | i <- [0 .. stripCount - 1]
-  , let fraction = (fromIntegral i + 0.5) / fromIntegral stripCount
+  | i <- [0 .. n - 1]
+  , let fraction = (fromIntegral i + 0.5) / fromIntegral n
   ]
+
+initialStrips :: [StripState]
+initialStrips = initialStripsN stripCount
 
 defaultVehicle :: VehicleState
 defaultVehicle = VehicleState defaultOscillator initialStrips initialStrips
@@ -449,10 +453,11 @@ data WingSystem = WingSystem
   , wingCommit :: [StripResult] -> ([StripResult],[StripState])
   }
 
-prepareWingSystem :: Bool -> Double -> Double -> Double -> VehicleInput -> WingModel -> Double -> Double -> Double -> [StripState] -> WingSystem
-prepareWingSystem flapping side stroke phaseRate input model incidenceRad camberBias foldRad states =
+prepareWingSystem :: Bool -> Double -> Double -> Double -> VehicleInput -> WingModel -> Double -> Double -> Double -> Int -> [StripState] -> WingSystem
+prepareWingSystem flapping side stroke phaseRate input model incidenceRad camberBias foldRad aeroDetail states =
   let wp = wmWing model
       stations = wmStations model
+      n = length stations
       aspect = shapeAspectRatio wp
       -- Replicate withWingCamberBias' blend here, on the cached station table,
       -- so the per-step model rebuild (and its table recomputation) disappears
@@ -463,10 +468,10 @@ prepareWingSystem flapping side stroke phaseRate input model incidenceRad camber
       -- loop: it is recomputed once per step, then shared across every trial
       -- velocity of the implicit solve (previously each of the ~60 residual
       -- evaluations re-derived the full mount/hinge/sweep/bend-offset frame).
-      wingGeom = prepareWingGeom side stroke wp
+      wingGeom = prepareWingGeom n side stroke wp
       stripGeoms = map (prepareStripGeom wingGeom side stroke incidenceRad bias foldRad) stations
       rawMotion rates deltaVelocity rate commonRate elastic = zipWith
-        (\g s -> stepStripMotion wingGeom g aspect True side input s rates deltaVelocity rate commonRate)
+        (\g s -> stepStripMotion wingGeom g aspect True aeroDetail side input s rates deltaVelocity rate commonRate)
         stripGeoms (deform elastic)
       raw rollRate rate commonRate = rawMotion (Vec3 rollRate (vy(bodyRatesRadS input)) (vz(bodyRatesRadS input))) zeroVec rate commonRate
       commit rs = let results=transportCamber side input
@@ -477,7 +482,7 @@ prepareWingSystem flapping side stroke phaseRate input model incidenceRad camber
 prepareWingLoads :: Bool -> Double -> Double -> Double -> VehicleInput -> WingModel -> Double -> [StripState]
                  -> Double -> Double -> Double -> [StripResult]
 prepareWingLoads flapping side stroke phaseRate input model incidenceRad states =
-  let system=prepareWingSystem flapping side stroke phaseRate input model incidenceRad 0 0 states
+  let system=prepareWingSystem flapping side stroke phaseRate input model incidenceRad 0 0 2 states
       (vb,vt)=wingInitialRates system
   in \rollRate rate common ->
     let loads b t=wingTrialLoads system rollRate rate common (b,t)
@@ -556,8 +561,8 @@ data StripGeom = StripGeom
   , sgProfile        :: !SectionProfile
   }
 
-prepareWingGeom :: Double -> Double -> WingShape -> WingGeom
-prepareWingGeom side stroke wp =
+prepareWingGeom :: Int -> Double -> Double -> WingShape -> WingGeom
+prepareWingGeom n side stroke wp =
   let mountRad = radians (wsMountAngleDeg wp)
       servoPitchRad = radians (wsServoPitchDeg wp)
       armRad = radians (wsArmAngleDeg wp)
@@ -565,7 +570,7 @@ prepareWingGeom side stroke wp =
       sweep0 = mountRad + armRad
       hingeAxis = Vec3 (cos mountRad * cos servoPitchRad) (side * sin mountRad * cos servoPitchRad) (sin servoPitchRad)
       u = side * stroke
-  in WingGeom (wsSpanM wp) (wsSpanM wp / fromIntegral stripCount) (wsShoulderM wp)
+  in WingGeom (wsSpanM wp) (wsSpanM wp / fromIntegral n) (wsShoulderM wp)
        (wsRootHeightM wp) (wsShoulderM wp + wsSpanM wp * wristFoldFraction)
        hingeAxis (cos u) (sin u) sweep0 (cos sweep0) (sin sweep0)
        (servoPitchRad + wingPitchRad) (cos mountRad * cos servoPitchRad)
@@ -607,8 +612,25 @@ prepareStripGeom wg side stroke incidenceRad camberBias foldRad station =
 -- the precomputed @WingGeom@/@StripGeom@. Produces bit-equivalent results to
 -- @stepStripPreparedMotion@ (same expressions, same evaluation, only the static
 -- trig moved out).
-stepStripMotion :: WingGeom -> StripGeom -> Double -> Bool -> Double -> VehicleInput -> StripState -> Vec3 -> Vec3 -> Double -> Double -> StripResult
-stepStripMotion wg sg aspectRatio implicitLoads side input old rates deltaVelocity strokeRate _commonRate =
+-- | Wake-capture strength on the UPSTROKE. 1.0 = full downwash (no capture,
+-- the pre-capture behaviour); 0.0 = the upstroke sees no wake at all;
+-- negative = the upstroke re-encounters the just-shed vortices as upwash.
+-- Physically the wing re-enters a fraction of its own downstroke wake, so a
+-- small negative value (-0.5 = half the downwash recovered as upwash) is the
+-- reduced-order analogue of the UVLM upwash Ptera Software computes. The
+-- effect is bounded by the wake's own magnitude (~0.05 m/s against ~6 m/s
+-- airspeed), so this fine-tunes lift during the near-unloaded upstroke without
+-- inventing roll or yaw authority.
+wakeCaptureUpstroke :: Double
+wakeCaptureUpstroke = -0.5
+
+-- | Per-strip aero evaluation. @aeroDetail@ is the unsteady fidelity tier:
+--   0 = steady (Wagner memory, LEV relaxation, stall hysteresis and membrane
+--       camber lag all disabled — circulation/separation/camber snap to target);
+--   1 = unsteady circulation + LEV relaxation, steady separation + camber;
+--   2 = full (all relaxed: Wagner + LEV + stall hysteresis + membrane camber).
+stepStripMotion :: WingGeom -> StripGeom -> Double -> Bool -> Int -> Double -> VehicleInput -> StripState -> Vec3 -> Vec3 -> Double -> Double -> StripResult
+stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates deltaVelocity strokeRate _commonRate =
   let dt = stepSeconds input
       bend = stripBendM old
       bendSlope = stripBendSlope old
@@ -628,10 +650,24 @@ stepStripMotion wg sg aspectRatio implicitLoads side input old rates deltaVeloci
       position = addVec leadingEdge (scaleVec (-0.25*sgChord sg) chordAxis)
       stripHeightM = dotVector position (bodyUpB input)
       ge = groundEffectFactor (groundClearanceM input + stripHeightM) (2*wgSpanM wg)
-      velocity = addVec (bodyVelocityMS input)
-                  (scaleVec (-1) (addVec (stripWindDelta old) (stripWakeVelocity old)))
       flapVelocity = scaleVec (side*strokeRate)
                        (crossVec (wgHingeAxis wg) (addVec position (Vec3 0 0 (-wgRootHeight wg))))
+      -- Wake capture (reduced-order analogue of the UVLM upwash Ptera Software
+      -- computes at its moving collocation points). On the DOWNSTROKE
+      -- (flap z < 0) the wing flies in the downwash of its own trailing
+      -- vortices — full induced velocity (capture=1). On the UPSTROKE the
+      -- wing sweeps back up THROUGH the vortices it just shed, re-encountering
+      -- them as upwash, so the normal component of the induced velocity is
+      -- reversed toward upwash (capture=wakeCaptureUpstroke, negative). This
+      -- is the only physically-supported way the wake can ADD lift to a wing
+      -- (instead of the downwash that always reduces it); a fixed AC sample
+      -- alone can never do it because it stays in the downwash region.
+      wakeNormalComp = dotVector (stripWakeVelocity old) normal
+      capture = if z flapVelocity < 0 then 1 else wakeCaptureUpstroke
+      capturedWake = addVec (stripWakeVelocity old)
+                       (scaleVec ((capture - 1) * wakeNormalComp) normal)
+      velocity = addVec (bodyVelocityMS input)
+                  (scaleVec (-1) (addVec (stripWindDelta old) capturedWake))
       bendAngleRate = stripBendSlopeRate old / (1+bendSlope*bendSlope)
       bendAxis = rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg) (Vec3 side 0 0)
       bendRotationVelocity = scaleVec bendAngleRate
@@ -655,39 +691,50 @@ stepStripMotion wg sg aspectRatio implicitLoads side input old rates deltaVeloci
       alphaDelta = alpha - stripPreviousAlpha old
       alphaRate = atan2 (sin alphaDelta) (cos alphaDelta) / dt
       reynolds = planarSpeed * sgChord sg / 1.48e-5
+      wagnerOn = aeroDetail >= 1
+      relaxOn  = aeroDetail >= 2   -- stall hysteresis + membrane-camber lag
       stallAngle = radians (clamp 10 18 (16 - 1.4 * logBase 10 (max 1 (150000 / reynolds))))
       target = stallOnset dt chordVelocity normalVelocity planarSpeed (stripPreviousAlpha old) camberPrev (sgChord sg)
-      separating = target > stripSeparation old
-      tau = if separating then 0.045 else 0.060
-      UnitInterval relaxed = relaxSeparation (Seconds dt) (Seconds tau)
-                               (clamp01 (stripSeparation old)) (clamp01 target)
+      sepLag = if relaxOn
+        then let separating = target > stripSeparation old
+                 tau = if separating then 0.045 else 0.060
+                 UnitInterval relaxedSep = relaxSeparation (Seconds dt) (Seconds tau)
+                                             (clamp01 (stripSeparation old)) (clamp01 target)
+             in relaxedSep
+        else clamp 0 1 target
       levStatic = clamp 0 1 ((abs alphaEff - 0.85 * stallAngle) / (0.15 * stallAngle))
       levDynamic = clamp 0 1 (abs (sgChord sg * alphaRate) / (1.5 * max 0.5 safeSpeed))
       levTarget = clamp 0 1 (max levStatic levDynamic)
       levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.020 else 0.060)
-      lev = clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
+      lev = if wagnerOn
+        then clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
+        else levTarget
       effectiveAspect = aspectRatio * (1 + groundEffectAspectGain * ge)
       liftSlope = finiteWingLiftSlope effectiveAspect
       attachedCl = clamp (-1.9) 1.9 (liftSlope * alphaEff)
       wagnerFastTau = clamp 0.005 0.12 (sgChord sg / (0.6 * max 0.5 safeSpeed))
       wagnerSlowTau = clamp 0.005 0.25 (sgChord sg / (0.091 * max 0.5 safeSpeed))
-      circFast = relaxCamber dt wagnerFastTau (stripCircCl old) attachedCl
-      circSlow = relaxCamber dt wagnerSlowTau (stripCircClSlow old) attachedCl
-      circMemory = if implicitLoads
-        then 0.335 * stripCircCl old + 0.165 * stripCircClSlow old
-        else 0.335 * circFast + 0.165 * circSlow
+      circFast = if wagnerOn then relaxCamber dt wagnerFastTau (stripCircCl old) attachedCl else attachedCl
+      circSlow = if wagnerOn then relaxCamber dt wagnerSlowTau (stripCircClSlow old) attachedCl else attachedCl
+      circMemory = if not wagnerOn
+        then 0.5 * attachedCl
+        else if implicitLoads
+          then 0.335 * stripCircCl old + 0.165 * stripCircClSlow old
+          else 0.335 * circFast + 0.165 * circSlow
       circClForce = 0.5 * attachedCl + circMemory
       sectionPitchRate = -side * dot sectionOmega spanAxis
       rotationalCl = clamp (-0.65) 0.65 (rotationalLiftCoefficient * sgChord sg * sectionPitchRate / safeSpeed)
-      forceSeparation = if implicitLoads then stripSeparation old else relaxed
+      forceSeparation = if implicitLoads then stripSeparation old else sepLag
       levStrengthFrozen = if implicitLoads then stripLevStrength old else lev
       effSeparation = forceSeparation * (1 - levSeparationSuppression * levStrengthFrozen)
       levGainFactor = 1 + levGainMax * levStrengthFrozen
       circulatoryCl = (1 - effSeparation) * circClForce * levGainFactor
       cl = circulatoryCl + rotationalCl
-      camberNext = relaxCamber dt (spMembraneTau (sgProfile sg)) camberPrev
-                    (membraneCamberTarget (sgProfile sg)
-                      (clamp (-12) 12 (dot force normal / max 1e-9 (q * area))))
+      camberTarget = membraneCamberTarget (sgProfile sg)
+                       (clamp (-12) 12 (dot force normal / max 1e-9 (q * area)))
+      camberNext = if relaxOn
+        then relaxCamber dt (spMembraneTau (sgProfile sg)) camberPrev camberTarget
+        else camberTarget
       inducedCd = inducedDragCoefficient effectiveAspect cl
       cd = surfaceSkinCd + inducedCd + separatedDragCd * forceSeparation
       sideCd = 0.02 + 0.12 * forceSeparation
@@ -734,7 +781,7 @@ stepStripMotion wg sg aspectRatio implicitLoads side input old rates deltaVeloci
       dragDiag = addVec (scaleVec (-drag*flowX) chordAxis)
                    (addVec (scaleVec (-drag*flowZ) normal) spanDrag)
       pressureDiag = addVec force (scaleVec (-1) (addVec liftPart dragDiag))
-      next = old { stripSeparation = relaxed, stripPreviousAlpha = alpha
+      next = old { stripSeparation = sepLag, stripPreviousAlpha = alpha
                  , stripPreviousNormalVelocity = normalVelocity, stripLevStrength = lev
                  , stripCircCl = circFast, stripCircClSlow = circSlow
                  , stripCamber = camberNext, stripPressureField = nextPatch

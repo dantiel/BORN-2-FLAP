@@ -53,7 +53,7 @@ static void DispatchCS(FRDGBuilder& GraphBuilder, FRDGTextureRef OutputTexture, 
 
 UTextureRenderTargetVolume* EnsureTarget(UTextureRenderTargetVolume* Existing, const FIntVector& Size)
 {
-    if (Existing && Existing->SizeX == Size.X && Existing->SizeY == Size.Y && Existing->SizeZ == Size.Z)
+    if (Existing && Existing->bSupportsUAV && Existing->SizeX == Size.X && Existing->SizeY == Size.Y && Existing->SizeZ == Size.Z)
         return Existing;
 
     if (Existing)
@@ -63,6 +63,7 @@ UTextureRenderTargetVolume* EnsureTarget(UTextureRenderTargetVolume* Existing, c
     }
 
     UTextureRenderTargetVolume* Target = NewObject<UTextureRenderTargetVolume>(GetTransientPackage(), NAME_None, RF_Transient);
+    Target->bSupportsUAV = true;
     Target->Init(Size.X, Size.Y, Size.Z, PF_FloatRGBA);
     Target->ClearColor = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
     Target->UpdateResourceImmediate(false);

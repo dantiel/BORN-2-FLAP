@@ -256,6 +256,7 @@ void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
     const float RmbZoomBlendTarget = bRmbZoom ? 1.f : 0.f;
     const float RmbZoomBlendSeconds = 0.5f * FMath::Clamp(RmbZoomFactor / RmbZoomDefault, 0.5f, 2.f);
     RmbZoomBlend = FMath::FInterpConstantTo(RmbZoomBlend, RmbZoomBlendTarget, Dt, 1.f / FMath::Max(RmbZoomBlendSeconds, 0.05f));
+    ReCenterOnThrownBird(Dt);
     if(bGroundView)
     {
         const FVector BirdPosition=Body->GetComponentLocation();
@@ -416,6 +417,41 @@ bool ABorn2FlapFlightPawn::IsBirdOutOfView(const FRotator& CamRotation, const FV
     // 60° cone: once the bird leaves this comfortable view wedge while the
     // camera is being rotated, the auto-follow releases (the smart switch-off).
     return FVector::DotProduct(CamRotation.Vector(), ToBird) < 0.5f;
+}
+
+void ABorn2FlapFlightPawn::ReCenterOnThrownBird(float Dt)
+{
+    // Static (non-follow) pilot cameras: once the thrown bird leaves the view
+    // cone, gently swing the lens back onto it so the player never loses the
+    // flight. Follow ON already tracks, and the chase/FPV rigs are attached to
+    // the bird, so this only touches the two pilot-anchored free cameras.
+    if (bAutoFollowBird || !bFlying || !Body)
+        return;
+    // A quick constant-rate swing (~360°/s) reads as a helpful re-frame, not a
+    // teleport, and never fights the player's static framing while the bird is
+    // still comfortably inside the cone.
+    const float Turn = 360.f * Dt;
+    const FVector BirdPos = Body->GetComponentLocation();
+    if (bGroundView)
+    {
+        const FRotator CamRot(GroundLookPitch, float(PilotFacingYaw + GroundLookYaw), 0.f);
+        if (!IsBirdOutOfView(CamRot, GroundAnchor))
+            return;
+        const FRotator Aim = (BirdPos - GroundAnchor).Rotation();
+        GroundLookYaw   = FMath::FixedTurn(GroundLookYaw, float(Aim.Yaw - PilotFacingYaw), Turn);
+        GroundLookPitch = FMath::Clamp(FMath::FixedTurn(GroundLookPitch, float(Aim.Pitch), Turn), -80.f, 89.f);
+    }
+    else if (bThirdPersonActor)
+    {
+        const FVector CamBase = GroundAnchor + FVector(0.f, 0.f, 70.f);
+        const FVector CamPos = CamBase - FRotator(0.f, ActorOrbitYaw, 0.f).Vector() * ActorArmLength;
+        const FRotator CamRot(ActorOrbitPitch, ActorOrbitYaw, 0.f);
+        if (!IsBirdOutOfView(CamRot, CamPos))
+            return;
+        const FRotator Aim = (BirdPos - CamBase).Rotation();
+        ActorOrbitYaw   = FMath::FixedTurn(ActorOrbitYaw, float(Aim.Yaw), Turn);
+        ActorOrbitPitch = FMath::Clamp(FMath::FixedTurn(ActorOrbitPitch, float(Aim.Pitch), Turn), -80.f, 80.f);
+    }
 }
 
 void ABorn2FlapFlightPawn::ApplyPilotOrbit(float DeltaYaw, float DeltaPitch)

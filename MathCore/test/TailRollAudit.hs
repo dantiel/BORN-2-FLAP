@@ -33,6 +33,7 @@ import Born2Flap.Math.Servo
   ( ServoSpec(..), BatterySpec(..), servoFromNominal, defaultBatterySpec, servoAngleDeg )
 import Born2Flap.Math.Model ( kestrelModel )
 import qualified Born2Flap.Math.SpatialDynamics as Spatial
+import Born2Flap.Math.Matrix (matIndex)
 
 -- ---------------------------------------------------------------------------
 -- Small vector helpers
@@ -193,9 +194,9 @@ partA = do
       dr = ixD  -- dry whole-bird roll inertia (incl. wings locked)
   putStrLn ("  dry roll inertia ix = " ++ f3 dr ++ " kg m^2")
   printf "  fan added mass: roll m[3][3] = %.3e, pitch m[4][4] = %.3e, yaw m[5][5] = %.3e kg m^2\n"
-    (tm !! 3 !! 3) (tm !! 4 !! 4) (tm !! 5 !! 5)
+    (matIndex tm 3 3) (matIndex tm 4 4) (matIndex tm 5 5)
   printf "  fan added yaw mass is %.1f%% of dry yaw inertia iy=iz=%.3e\n"
-    (100 * (tm !! 5 !! 5) / izD) izD
+    (100 * (matIndex tm 5 5) / izD) izD
 
 -- ---------------------------------------------------------------------------
 -- Part B: full solver, amplitude-differential yaw

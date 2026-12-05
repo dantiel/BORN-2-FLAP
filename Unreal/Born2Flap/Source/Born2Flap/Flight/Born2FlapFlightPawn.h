@@ -17,6 +17,7 @@ class UBorn2FlapWingMesh;
 class UStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class UNiagaraComponent;
+class UNiagaraSystem;
 class USceneComponent;
 class USpringArmComponent;
 class UCameraComponent;
@@ -109,7 +110,20 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     int32 GetSolverMaxIterations() const { return SolverMaxIterations; }
     void SetSolverMaxIterations(int32 Value) { SolverMaxIterations = FMath::Clamp(Value, 2, 40); ApplyTuning(); }
     int32 GetSolverRateHz() const { return SolverRateHz; }
-    void SetSolverRateHz(int32 Value) { SolverRateHz = FMath::Clamp(Value, 30, 480); }
+    void SetSolverRateHz(int32 Value) { SolverRateHz = FMath::Clamp(Value, 30, 240); }
+    // Free-wake resolution, decoupled from the main solver rate. ShedHz is the
+    // vortex-loop emission rate (60 baseline, 30 coarse, 15 very coarse);
+    // Lifespan is the seconds a loop survives before age truncation.
+    double GetWakeShedHz() const { return WakeShedHz; }
+    void SetWakeShedHz(double Value) { if (FMath::IsFinite(Value)) { WakeShedHz = FMath::Clamp(Value, 15.0, 60.0); ApplyTuning(); } }
+    double GetWakeLifespanSeconds() const { return WakeLifespanSeconds; }
+    void SetWakeLifespanSeconds(double Value) { if (FMath::IsFinite(Value)) { WakeLifespanSeconds = FMath::Clamp(Value, 0.05, 10.0); ApplyTuning(); } }
+    // Unsteady aero fidelity tier (0 steady · 1 unsteady circulation+LEV · 2 full).
+    int32 GetAeroDetail() const { return AeroDetail; }
+    void SetAeroDetail(int32 Value) { AeroDetail = FMath::Clamp(Value, 0, 2); ApplyTuning(); }
+    // Free-wake fidelity tier (0 off · 1 coarse · 2 full).
+    int32 GetWakeModel() const { return WakeModel; }
+    void SetWakeModel(int32 Value) { WakeModel = FMath::Clamp(Value, 0, 2); ApplyTuning(); }
     // Flight-safety reset amount: 0 = off, 1 = very low (acro-friendly), 2 = normal.
     float GetFlightSafety() const { return FlightSafety; }
     void SetFlightSafety(float Value) { if(FMath::IsFinite(Value)) FlightSafety=FMath::Clamp(Value,0.f,2.f); }
@@ -537,6 +551,9 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // current orbit offsets / follow state.
     void ComputePilotOrbit(FVector& OutPos, FRotator& OutRot) const;
     bool IsBirdOutOfView(const FRotator& CamRotation, const FVector& CamPosition) const;
+    // Non-follow pilot cameras: once the thrown bird leaves the view cone,
+    // gently swing the lens back onto it (user-friendly static framing).
+    void ReCenterOnThrownBird(float Dt);
     // True when the actor's first-person was entered by wheel-zoom (so the next
     // wheel-out returns to third person instead of doing the ground lens zoom).
     bool bActorZoomFirstPerson = false;
@@ -594,7 +611,16 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float ControlExpo=.65f;
     double SolverTolerance = 1e-5;   // Newton residual norm threshold (physical units)
     int32 SolverMaxIterations = 15;  // Newton iteration budget
-    int32 SolverRateHz = 120;        // implicit-solve step frequency
+    int32 SolverRateHz =
+#if PLATFORM_ANDROID || PLATFORM_IOS
+        60;                          // mobile default: keep the coupled solve cheap
+#else
+        120;                         // desktop default: refined flight feel
+#endif
+    double WakeShedHz = 60.0;        // vortex-loop emission rate [Hz]
+    double WakeLifespanSeconds = 1.0; // seconds a loop survives before age truncation
+    int32 AeroDetail = 2;   // unsteady aero fidelity tier (0 steady · 1 unsteady · 2 full)
+    int32 WakeModel = 2;    // free-wake fidelity tier (0 off · 1 coarse · 2 full)
     float WingbeatVolume=1.0f;   // wingbeat-only voice volume (0..4)
     float FootstepVolume=1.0f;   // on-foot pilot footsteps volume (0..1)
     float FlightSafety=1.0f;  // 0 off · 1 very low (acro) · 2 normal
@@ -689,6 +715,13 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     double YawTestStartBank = 0, YawTestEarlyBank = 0;
     int32 VectorView = 0; // F5: off, forces, airflow/torque, free wake (loops + induced velocity)
     bool bFlying = false, bHealthy = false, bVectors = false, bReturning = false;
+    // GPU Niagara wake (F5 free-wake view). The system asset is assigned in the
+    // editor (a .uasset cannot be created from code). When set, the component
+    // activates in view 3 and receives the live loop count + wake origin; the
+    // full per-loop corner stream needs a Niagara Data Channel (.uasset) or the
+    // (absent from this engine) array function library — the remaining editor step.
+    UPROPERTY(EditAnywhere, Category = "Debug") TObjectPtr<UNiagaraSystem> WakeNiagaraSystem;
+    UPROPERTY(Transient) TObjectPtr<UNiagaraComponent> WakeNiagaraComp;
     // Mesh Partition terrain cooks its collision bodies asynchronously at
     // runtime; until a blocking surface exists below the spawn the bird is
     // held (gravity off, velocities zeroed) so it cannot fall through the

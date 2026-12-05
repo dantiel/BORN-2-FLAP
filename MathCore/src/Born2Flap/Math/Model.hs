@@ -24,6 +24,7 @@ module Born2Flap.Math.Model
   , aetherMantaModel
   , withWingCamberBias
   , mkWingModel
+  , mkWingModelN
   ) where
 
 import Born2Flap.Math.Planform
@@ -51,15 +52,18 @@ data WingModel = WingModel
 -- tables: recomputing the planform interpolation and beam integration per
 -- physics step (the old path re-sorted the outline per strip per trial
 -- velocity) was the dominant frame cost.
-mkWingModel :: String -> WingShape -> SparInventory -> Double -> WingModel
-mkWingModel name wing spars mass =
-  let stations = shapeStationsAt wing stripCount
+mkWingModelN :: Int -> String -> WingShape -> SparInventory -> Double -> WingModel
+mkWingModelN n name wing spars mass =
+  let stations = shapeStationsAt wing n
       chords = map spanChord stations
       elastic = mkWingElasticTable spars referenceWingMassKg airDensity
-        chords (wsSpanM wing) stripCount
+        chords (wsSpanM wing) n
       flapWet = shapeFlapInertia referenceWingMassKg (airDensity * addedAirGain) wing
       flapDry = shapeFlapInertia referenceWingMassKg 0 wing
   in WingModel name wing spars mass stations elastic flapWet flapDry
+
+mkWingModel :: String -> WingShape -> SparInventory -> Double -> WingModel
+mkWingModel = mkWingModelN stripCount
 
 -- | Small built-in airfoil camber adjustment, expressed as a fraction of
 -- chord. This changes the same section camber used for zero-lift angle,
@@ -67,7 +71,7 @@ mkWingModel name wing spars mass =
 -- Preserve the attached root and blend into the free membrane over 16% span.
 withWingCamberBias :: Double -> WingModel -> WingModel
 withWingCamberBias requested model =
-  mkWingModel (wmName model) (wing {wsStations=map adjust (wsStations wing)}) (wmSpars model) (wmMassKg model)
+  mkWingModelN (length (wmStations model)) (wmName model) (wing {wsStations=map adjust (wsStations wing)}) (wmSpars model) (wmMassKg model)
   where
     wing=wmWing model
     bias=max (-0.01) (min 0.01 requested)
@@ -105,9 +109,12 @@ kestrelModel = mkWingModel "kestrel" kestrelMembraneWing flightSpars 0.050
     -- Keep the main spar's arc restrained while letting the membrane rotate
     -- around it: +25% bending stiffness, -20% torsional stiffness. These are
     -- independent material gains; forces and inertia receive no extra boost.
-    -- User: ~170% wing twist (1.7× elastic washout) — siTwistScale 4.352 -> 2.56.
-    -- Carbon spars unchanged; this is a pure physics twist gain only.
-    flightSpars = kestrelSpars { siBendScale = 6.60, siTwistScale = 2.56 }
+    -- flightSpars is the single canonical inventory: every kestrel-family bird
+    -- (kestrel, raven, prototype, kestrel-light, turtle, articulated, gearbox,
+    -- pterosaur) derives from kestrelSpars, which now carries the ONE global
+    -- carbon calibration (siBendScale / siTwistScale) plus the correct physical
+    -- rod diameters in kestrelSparList. No per-model bend/twist override.
+    flightSpars = kestrelSpars
 
 -- Matches the current native KestrelMeshScale and KestrelScale. Shoulder
 -- placement is (3, +/-1, 2) cm; it is not scaled by the renderer.

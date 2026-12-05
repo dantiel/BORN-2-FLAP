@@ -32,6 +32,7 @@ import Born2Flap.Math.Airframe ( airframeInertia )
 import Born2Flap.Math.Planform
   ( referenceWingMassKg, shapeChord, shapeLeadingEdgeX, wsSpanM, wsShoulderM )
 import qualified Born2Flap.Math.SpatialDynamics as Spatial
+import Born2Flap.Math.Matrix (matIndex, matToLists)
 
 -- ---------------------------------------------------------------------------
 -- Linear algebra + formatting
@@ -143,13 +144,13 @@ runMechanical label rho tRamp = do
             v8 = take 6 v6 ++ [dLd, dRd]
             (m, bias, _) = Spatial.spatialSystem kestrelModel massKg 0
               (ixD, iyD, izD) rho (dL, dR) v8 zeroVec
-            m66 = [ [ m !! i !! j | j <- [0 .. 5] ] | i <- [0 .. 5] ]
-            m6f = [ [ m !! i !! j | j <- [6, 7] ] | i <- [0 .. 5] ]
+            m66 = [ [ matIndex m i j | j <- [0 .. 5] ] | i <- [0 .. 5] ]
+            m6f = [ [ matIndex m i j | j <- [6, 7] ] | i <- [0 .. 5] ]
             rhs = map negate (zipWith (+) (matVec m6f d2f) (take 6 bias))
             dv6 = gauss m66 rhs
             v6' = zipWith (+) v6 [ x * dt | x <- dv6 ]
             phi' = phi + v6' !! 3 * dt
-            lx = sum [ m !! 3 !! j * v8 !! j | j <- [0 .. 7] ]
+            lx = sum [ matIndex m 3 j * v8 !! j | j <- [0 .. 7] ]
         in (t + dt, v6', phi', lx)
       loop :: Int -> (Double, [Double], Double) -> IO (Double, [Double], Double)
       loop n acc@(t, v6, phi) | n <= 0 = pure acc
@@ -165,9 +166,9 @@ runMechanical label rho tRamp = do
   let s = sin (20 * pi / 180)
       (mEnd, _, _) = Spatial.spatialSystem kestrelModel massKg 0
         (ixD, iyD, izD) rho (20 * pi / 180, -20 * pi / 180) (replicate 8 0) zeroVec
-      m33 = mEnd !! 3 !! 3
-      m36 = mEnd !! 3 !! 6
-      m37 = mEnd !! 3 !! 7
+      m33 = matIndex mEnd 3 3
+      m36 = matIndex mEnd 3 6
+      m37 = matIndex mEnd 3 7
       sL = sin dMax
       sR = sin (-dMax)
       predCode = -(m36 * dMax + m37 * (-dMax)) / m33
@@ -191,7 +192,7 @@ runMechanicalPatched = do
         (ixD, iyD, izD) 0 (0, 0) (replicate 8 0) zeroVec
       patch i j v m = [ [ if (r == i && c == j) || (r == j && c == i) then v else m !! r !! c
                         | c <- [0 .. 7] ] | r <- [0 .. 7] ]
-      mPatched = foldl' (\m (i, j, v) -> patch i j v m) m0
+      mPatched = foldl' (\m (i, j, v) -> patch i j v m) (matToLists m0)
         [ (3, 6, m36Ref 0), (3, 7, m37Ref 0) ]
       m66 = [ [ mPatched !! i !! j | j <- [0 .. 5] ] | i <- [0 .. 5] ]
       m6f = [ [ mPatched !! i !! j | j <- [6, 7] ] | i <- [0 .. 5] ]
@@ -207,7 +208,7 @@ runMechanicalPatched = do
       loop n acc | n <= 0 = acc
                  | otherwise = loop (n - 1) (step acc)
       (_, _, phiEnd) = loop nSteps (0.0, replicate 6 0, 0.0)
-      predRef = -(m36Ref 0 * dMax + m37Ref 0 * (-dMax)) / (m0 !! 3 !! 3)
+      predRef = -(m36Ref 0 * dMax + m37Ref 0 * (-dMax)) / (matIndex m0 3 3)
   putStrLn $ "  phi_final = " ++ f3 (deg phiEnd) ++ " deg"
   putStrLn $ "  rigid prediction = " ++ f3 (deg predRef)
     ++ " deg (both wing masses sweep the same rotational sense: net Lx != 0, body counter-rolls)"
@@ -374,10 +375,10 @@ main = do
   let dump rho label =
         let (m, _, _) = Spatial.spatialSystem kestrelModel massKg 0
               (ixD, iyD, izD) rho (0, 0) (replicate 8 0) zeroVec
-        in putStrLn $ "  code " ++ label ++ ": M33=" ++ f3 (m !! 3 !! 3)
-             ++ " M36=" ++ f3 (m !! 3 !! 6) ++ " M37=" ++ f3 (m !! 3 !! 7)
-             ++ " M66=" ++ f3 (m !! 6 !! 6) ++ " M67=" ++ f3 (m !! 6 !! 7)
-             ++ " M26=" ++ f3 (m !! 2 !! 6) ++ " M27=" ++ f3 (m !! 2 !! 7)
+        in putStrLn $ "  code " ++ label ++ ": M33=" ++ f3 (matIndex m 3 3)
+             ++ " M36=" ++ f3 (matIndex m 3 6) ++ " M37=" ++ f3 (matIndex m 3 7)
+             ++ " M66=" ++ f3 (matIndex m 6 6) ++ " M67=" ++ f3 (matIndex m 6 7)
+             ++ " M26=" ++ f3 (matIndex m 2 6) ++ " M27=" ++ f3 (matIndex m 2 7)
   dump 0 "dry"
   dump airDensity "wet"
   runMechanical "DRY (density 0)" 0 4.0

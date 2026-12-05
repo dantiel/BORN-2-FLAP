@@ -110,9 +110,16 @@ void ABorn2FlapFlightPawn::LoadFlightPreferences()
         SolverMaxIterations = FMath::Clamp(SolverIter,2,40);
         int32 SolverHz = SolverRateHz;
         Config.GetInt(TEXT("Simulation"),TEXT("SolverRateHz"),SolverHz);
-        // Snap legacy/free values into the discrete 60/120/240 Hz ladder so the
-        // selector and the running solver can never disagree.
-        SolverRateHz = (SolverHz >= 180) ? 240 : (SolverHz >= 90 ? 120 : 60);
+        SolverRateHz = FMath::Clamp(SolverHz, 30, 240);
+        double WakeHz = WakeShedHz;
+        Config.GetDouble(TEXT("Simulation"),TEXT("WakeShedHz"),WakeHz);
+        WakeShedHz = FMath::IsFinite(WakeHz) ? FMath::Clamp(WakeHz,15.0,60.0) : 60.0;
+        int32 AeroDet = AeroDetail;
+        Config.GetInt(TEXT("Simulation"),TEXT("AeroDetail"),AeroDet);
+        AeroDetail = FMath::Clamp(AeroDet, 0, 2);
+        int32 WakeMdl = WakeModel;
+        Config.GetInt(TEXT("Simulation"),TEXT("WakeModel"),WakeMdl);
+        WakeModel = FMath::Clamp(WakeMdl, 0, 2);
     }
     // Bird silhouette: only an explicit menu choice persists; -1 means "use the
     // level's default silhouette" (BeginPlay falls back on DefaultBirdModel()).
@@ -160,6 +167,9 @@ void ABorn2FlapFlightPawn::SaveFlightPreferences()
     Config.SetDouble(TEXT("Simulation"),TEXT("SolverTolerance"),SolverTolerance);
     Config.SetInt64(TEXT("Simulation"),TEXT("SolverMaxIterations"),SolverMaxIterations);
     Config.SetInt64(TEXT("Simulation"),TEXT("SolverRateHz"),SolverRateHz);
+    Config.SetDouble(TEXT("Simulation"),TEXT("WakeShedHz"),WakeShedHz);
+    Config.SetInt64(TEXT("Simulation"),TEXT("AeroDetail"),AeroDetail);
+    Config.SetInt64(TEXT("Simulation"),TEXT("WakeModel"),WakeModel);
     for(int32 Axis=0;Axis<3;++Axis)
         Config.SetDouble(TEXT("Mouse"),*FString::Printf(TEXT("Gain%d"),Axis),MouseGains[Axis]);
     for(uint8 I=0;I<uint8(ETuningField::Count);++I)

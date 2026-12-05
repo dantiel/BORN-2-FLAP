@@ -254,7 +254,7 @@ module Born2Flap
             is_gearbox: is_gearbox,
             # A gearbox bird has no servos: swap the SERVO tab for a MOTOR tab.
             tabs: TABS.map { |k| (is_gearbox && k == 'SERVO') ? I18n.t('tab.motor', lang: lang) : I18n.t(TAB_KEYS[k], lang: lang) },
-            birds: BIRD_KEYS.map { |k| I18n.t(k, lang: lang) },
+            birds: BIRD_KEYS.zip(CRAFT_INFO).map { |k, c| "#{I18n.t(k, lang: lang)} · #{c[:span]}" },
             profiles: FLIGHT_PROFILES.map { |k| I18n.t(PROFILE_KEYS[k], lang: lang) },
             profile_index: profile_index,
             bird_model: locals.fetch(:bird_model, 0), craft_info: self.class.craft_info_text(locals.fetch(:bird_model, 0)),

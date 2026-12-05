@@ -161,6 +161,29 @@ void ABorn2FlapTouchControls::SyncButtons(bool bUIHidden)
     }
 }
 
+// Collapse the whole action bar + throttle overlay while a menu surface is up.
+// Distinct from the HIDE (eye) toggle: menu visibility is driven by the GameMode
+// (frontend menu or in-level F10), not by the flight pawn's UI-hidden state.
+void ABorn2FlapTouchControls::SyncMenuVisibility(bool bMenuUp)
+{
+    if (bMenuUp == bMenuHidden)
+        return;
+    bMenuHidden = bMenuUp;
+
+    if (ButtonRenderer)
+    {
+        TArray<FOp> Ops;
+        Ops.Add(UpdateProps(FPath(), P({ {"visible", N(bMenuUp ? 0.0 : 1.0)} })));
+        ButtonRenderer->ApplyOps(MoveTemp(Ops));
+    }
+    if (ThrottleRenderer)
+    {
+        TArray<FOp> Ops;
+        Ops.Add(UpdateProps(FPath(), P({ {"visible", N(bMenuUp ? 0.0 : 1.0)} })));
+        ThrottleRenderer->ApplyOps(MoveTemp(Ops));
+    }
+}
+
 void ABorn2FlapTouchControls::HandleComponentAction(const FString& Action, float Value, const FString& Text)
 {
     if (!CachedBird)
@@ -171,6 +194,8 @@ void ABorn2FlapTouchControls::HandleComponentAction(const FString& Action, float
 
     if (Action == TEXT("flight.throw"))
     {
+        UE_LOG(LogTemp, Log, TEXT("B2F TouchControls: flight.throw (bird=%d flying=%d)"),
+            CachedBird ? 1 : 0, CachedBird ? (CachedBird->IsFlying() ? 1 : 0) : -1);
         if (CachedBird)
         {
             // In flight THROW becomes the handcatch trigger; on the ground it
@@ -231,13 +256,24 @@ void ABorn2FlapTouchControls::Tick(float DeltaSeconds)
     if (ThrottleRenderer)
         ThrottleRenderer->EnsureAttached();
 
+    // These flight affordances (THROW/POI/CAM/MENU/HIDE + throttle) must never
+    // float above a menu surface (frontend menu or the in-level F10 menu) — the
+    // menu is modal and owns the whole screen.
+    // Look the flight pawn up before gating the action bar, so its overlay state
+    // can contribute to the modal-surface decision below.
     if (!CachedBird)
     {
         if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
             CachedBird = Cast<ABorn2FlapFlightPawn>(PC->GetPawn());
-        if (!CachedBird)
-            return;
     }
+
+    const ABorn2FlapGameMode* GM = GetWorld() ? Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const bool bModalUp = (GM && (GM->IsMenuMode() || GM->IsMenuOpen()))
+        || (CachedBird && (CachedBird->IsPoiOverlayOpen() || CachedBird->IsFlightSettingsOpen()));
+    SyncMenuVisibility(bModalUp);
+
+    if (!CachedBird)
+        return;
 
     // Sync an external throttle reset (ResetFlight zeroes the latch) back onto
     // the lever so it returns to the bottom instead of parking mid-throw.

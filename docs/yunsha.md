@@ -1,16 +1,18 @@
 # Yúnshā (云沙) — "the Cloud-Sand Gorge"
 
 > **Design intent & narrative:** see [world-design.md](world-design.md) — what
-> this world *is*, why it exists, and what could be developed next. This
-> document is the *canonical concept*: it locks the name, the register, the
-> lesson, the visual/audio palette, and the three signature monuments before any
-> geometry is generated.
+this world *is*, why it exists, and what could be developed next. This
+document is the *canonical concept*: it locks the name, the register, the
+lesson, the visual/audio palette, and the three signature monuments before any
+geometry is generated.
+
 >
+
 > **Cosmology:** Yúnshā is the **Age of Iron (玄铁)** — the present-day
-> threshold of the Ages cosmology (Hesiod's *Works and Days*, re-imagined as a
-> map threaded by time and space). Its Sky-Temples are the gates to the five
-> elder realms — the Jade Kingdom 玉京, Bronze 赤铜, Silver 素银, Gold 鎏金,
-> and the Source 空迷殿. See **The Ages**, below.
+threshold of the Ages cosmology (Hesiod's *Works and Days*, re-imagined as a
+map threaded by time and space). Its Sky-Temples are the gates to the five
+elder realms — the Jade Kingdom 玉京, Bronze 赤铜, Silver 素银, Gold 鎏金,
+and the Source 空迷殿. See **The Ages**, below.
 
 ---
 
@@ -18,10 +20,14 @@
 
 - **World label (menu):** `Yúnshā` (云沙)
 - **Lore subtitle / mood:** *the Cloud-Sand Gorge* — a Gobi-like desert corridor
+
   where a crescent spring feeds a temple garden in the sand's heart, and red
   sandstone pillars rise into a cloud-forest that only winged things can reach.
+
 - **Internal level id:** `Yunsha` (`ABorn2FlapGameMode::GetLevelId()` will
+
   return `"Yunsha"`; a new `bDesertLevel` flag).
+
 - **Saved map:** `/Game/Yunsha/Maps/YUNSHA`.
 
 **In-world etymology (fiction, not history).** `Yún` (云) = *cloud*; `Shā` (沙)
@@ -54,7 +60,6 @@ Source beyond the cloud. *Going back to the source* is the world's deepest
 invitation, and the Sky-Temples are its gates.
 
 | Realm | 名 Name | Sky (time) | Space (architecture) | Home on the map |
-| --- | --- | --- | --- | --- |
 | the Source | 空迷殿 Kōngmí Diàn | beyond time — no sun | unformed cloud | the standing cloud + sky above the pillars |
 | Gold | 鎏金 Liújīn | eternal noon | golden peaks, sun-temples | the pillar summits — 鎏金顶 Liújīndǐng, "the Gilded Peaks" |
 | Silver | 素银 Sùyín | eternal moonlight | mirror-lakes, mirror-halls | the monsoon wadis — 素银镜湖 Sùyín Jìnghú, "the Silver Mirror-Lakes" |
@@ -65,15 +70,15 @@ invitation, and the Sky-Temples are its gates.
 Three of these are Pteronaut-built (Jade, Bronze, Gold); Silver is revealed by
 the monsoon, the Source by altitude, and Iron is the present itself.
 
-**Jade — the oasis.** The oasis and its temple are the **Jade Kingdom (玉京
-Yùjīng)**, the blessed sanctuary — Hesiod's *Heroic* age, which he calls *more
-just and better* than the Bronze that came before it. The crescent spring is
+**Jade — the oasis.** The oasis and its temple are the Jade Kingdom (玉京
+Yùjīng), the blessed sanctuary — Hesiod's *Heroic* age, which he calls 
+just and better
 named **Lunya (轮亚) — "the Disc of Atlantis"** — the crescent recast as the
 jade moon-wheel that sank with the golden source and resurfaced here (*Luna* +
 亚 yà, the opening glyph of 亚特兰蒂斯 *Atlantis*; 轮 lún the moon-disc, the
 玉轮 "jade wheel" of poetry, whose sliver *is* the crescent). The temple is
-**琼宫 Qiónggōng —
-"the Jade Palace"**. The old name "Moon-Spring Garden" was not wrong — the moon
+琼宫 Qiónggōng —
+"the Jade Palace". The old name "Moon-Spring Garden" was not wrong — the moon
 is itself jade (玉盘 the jade disc, 玉兔 the jade hare, 玉轮 the jade wheel) —
 and *Lunya* keeps the moon-crescent even as 亚 binds the spring to the sunken
 source — the *return to the source* that Yúnshā threads: one material, one
@@ -84,14 +89,14 @@ colour, one dream.
 the Pteronauts raised **sun-temples**. Everything soars beneath their glow.
 
 **Bronze — the cliff.** The red carved cliff — the **Grotto Cliff (the Wind-Harp)**
-— is the **Age of Bronze (赤铜 Chìtóng)**, the **Bronze Cliff 赤铜崖
-Chìtóngyá**: the forge-cathedrals of a hundred cave-mouths, red as copper in
+— is the **Age of Bronze (赤铜 Chìtóng)**, the Bronze Cliff 赤铜崖
+Chìtóngyá: the forge-cathedrals of a hundred cave-mouths, red as copper in
 the storm-dawn light.
 
-**Silver — the mirror-wadis.** The dry monsoon channels are the **Age of Silver
+**Silver — the mirror-wadis.** The dry monsoon channels are the Age of Silver
 (素银 Sùyín)**: only when the monsoon returns do they flash to **Silver
-Mirror-Lakes 素银镜湖 Sùyín Jìnghú** — the one age you can *remember but never
-hold*, because its architecture is a reflection that vanishes with the water.
+Mirror-Lakes 素银镜湖 Sùyín Jìnghú — the one age you can 
+hold
 
 **The Source — the cloud.** Above the peaks, the perpetual standing cloud is the
 **Source (空迷殿 Kōngmí Diàn — 'the aether')** — the unformed vastness before the first sunrise. No
@@ -130,12 +135,11 @@ first dynasty of that corridor when every other culture had already forgotten
 the source.
 
 | Later echo (fictional site) | The Atlantean original it dimly remembers |
-| --- | --- |
-| **The Qarāsh Caves** — a cliff of painted cave-temples in the deep sand-corridor | the Grotto Cliff (the Wind-Harp): a mile of carved, mural-painted cave-mouths, each a pipe the desert wind plays |
-| **Lunya 轮亚, the Disc of Atlantis** — singing dunes around a crescent oasis | the Moon-Spring Garden: the only water, ringed by dunes |
-| **The Śul ancestor-halls** — monumental rock-carved shrines | the carved scale and the winged-figure reliefs |
-| **Yǔ-ka, the Mist-Pillars** — misty pillar mountains with cloud forest | the Cloud-Forest Pillars: sheer sandstone summits wrapped in cloud |
-| **Hūnyā, the Air-Perch** — a shrine cantilevered into a cliff, reached by no path | the "flight-only" principle, pushed to its limit: no ground path at all |
+| The Qarāsh Caves — a cliff of painted cave-temples in the deep sand-corridor | the Grotto Cliff (the Wind-Harp): a mile of carved, mural-painted cave-mouths, each a pipe the desert wind plays |
+| Lunya 轮亚, the Disc of Atlantis — singing dunes around a crescent oasis | the Moon-Spring Garden: the only water, ringed by dunes |
+| The Śul ancestor-halls — monumental rock-carved shrines | the carved scale and the winged-figure reliefs |
+| Yǔ-ka, the Mist-Pillars — misty pillar mountains with cloud forest | the Cloud-Forest Pillars: sheer sandstone summits wrapped in cloud |
+| Hūnyā, the Air-Perch — a shrine cantilevered into a cliff, reached by no path | the "flight-only" principle, pushed to its limit: no ground path at all |
 
 ---
 
@@ -146,12 +150,11 @@ landscape sites, but every in-game name is invented — the same rule that keeps
 `Shiomori Bay` Japanese-flavoured yet fictional. The sources of flavour:
 
 | Inspiration | What Yúnshā takes from it |
-| --- | --- |
-| **Mogao Grottoes / Dunhuang (莫高窟)** — cliff of painted cave-temples in the Gobi | the Grotto Cliff: a mile of carved, mural-painted cave-mouths |
-| **Mingsha Shan + Crescent Spring / Yuèyáquán (鸣沙山·月牙泉)** — singing dunes around a crescent oasis | Lunya 轮亚, the Disc of Atlantis spring (瑶池 "the Jade Pool"): the only water, ringed by dunes |
-| **Yungang / Longmen / Dazu grottos (云冈·龙门·大足) ** — monumental rock-carved shrines | the carved scale and the winged-figure reliefs |
-| **Zhangjiajie sandstone pillars / Wulingyuan (张家界)** — misty pillar mountains with cloud forest | the Cloud-Forest Pillars: sheer sandstone summits wrapped in cloud |
-| **Xuankong Si, the Hanging Temple (悬空寺)** — shrine cantilevered into a cliff | the "flight-only" principle, pushed to its limit: no ground path at all |
+| Mogao Grottoes / Dunhuang (莫高窟) — cliff of painted cave-temples in the Gobi | the Grotto Cliff: a mile of carved, mural-painted cave-mouths |
+| Mingsha Shan + Crescent Spring / Yuèyáquán (鸣沙山·月牙泉) — singing dunes around a crescent oasis | Lunya 轮亚, the Disc of Atlantis spring (瑶池 "the Jade Pool"): the only water, ringed by dunes |
+| Yungang / Longmen / Dazu grottos (云冈·龙门·大足)  — monumental rock-carved shrines | the carved scale and the winged-figure reliefs |
+| Zhangjiajie sandstone pillars / Wulingyuan (张家界) — misty pillar mountains with cloud forest | the Cloud-Forest Pillars: sheer sandstone summits wrapped in cloud |
+| Xuankong Si, the Hanging Temple (悬空寺) — shrine cantilevered into a cliff | the "flight-only" principle, pushed to its limit: no ground path at all |
 
 Explicitly **excluded**: rice terraces (Longji/Yuanyang) — the user has ruled
 them out; the world's agriculture is nothing, its water is one spring.
@@ -164,14 +167,17 @@ A BORN-2-FLAP world must teach a skill no existing world teaches, or express a
 mood no existing world expresses. `Yúnshā` does **both**:
 
 - **New lesson — invisible air, read and ridden.** Every existing world treats
+
   air as a *condition* (a wind vector you trim against). In Yúnshā the air is
   the *terrain*. The pilot must learn to read lift the way a hiker reads a
-  slope: **thermals** (columns of rising heat off sun-baked sand), **ridge
-  lift** (wind forced up a windward canyon wall), and **venturi wind** (air
+  slope: **thermals** (columns of rising heat off sun-baked sand), ridge
+  lift** (wind forced up a windward canyon wall), and **venturi wind (air
   squeezed through the narrows). Altitude is *earned*, never given — the climb
   from the oasis to the cloud-forest summits and back is the world's natural
   circuit.
+
 - **New mood — awe, solitude, and the sacred in a place older than flight.**
+
   Every existing world is either inhabited (Shiomori Bay) or gentle
   (Ravenstonefield, Neon Abyss). Yúnshā is **empty and immense**: bone-white
   light on the sand, cloud on the summits, dust the only weather, the wind the
@@ -179,12 +185,11 @@ mood no existing world expresses. `Yúnshā` does **both**:
   not a playground.
 
 | World | Register | Lesson |
-| --- | --- | --- |
 | Ravenstonefield | quiet autumn nature | free flight — flap, glide, turn, land |
 | Shiomori Bay | civilization meets the sacred | coastal wind, updraft, precision around architecture |
 | Training | the neutral gymnasium | gates, racing, precision, repeatability |
-| Neon Abyss *(planned)* | dreamlike neon cosmic festival | weightless aether flight — swim, drift, capture in motion |
-| **Yúnshā** *(planned)* | **vast, ancient, sun-scorched sacred silence** | **thermal + ridge soaring — read invisible air, earn altitude, land on a cloud-summit** |
+| Neon Abyss (planned) | dreamlike neon cosmic festival | weightless aether flight — swim, drift, capture in motion |
+| Yúnshā (planned) | vast, ancient, sun-scorched sacred silence | thermal + ridge soaring — read invisible air, earn altitude, land on a cloud-summit |
 
 ---
 
@@ -203,17 +208,22 @@ enter. **Yúnshā** is one of them: a desert gorge at the far edge of a vast
 sand-corridor, where the Pteronauts left three marks on the stone:
 
 1. **Lunya 轮亚, the Disc of Atlantis (the Oasis) — the Jade Kingdom 玉京.** A
+
    crescent spring in the desert's heart — the only water for a hundred miles —
    ringed by the Jade Palace 琼宫 (Qiónggōng), a classical Chinese temple, and a
    walled
    garden of borrowed scenery. The garden is composed so that every view from
    within it frames a pillar of the cloud-forest. It is the world's serene
    centre — the place to which all flight returns.
-2. **The Bronze Cliff 赤铜崖 — the Grotto Cliff (the Wind-Harp).** A mile-long
+
+1. **The Bronze Cliff 赤铜崖 — the Grotto Cliff (the Wind-Harp).** A mile-long
+
    cliff hollowed into hundreds of carved cave-temples, painted inside with
    murals of wing and wind. They were not tombs — they were *song-holes*: the
    mouths were shaped so the wind would play them.
-3. **The Gilded Peaks 鎏金顶 — the Cloud-Forest Pillars (the Sky-Temples).**
+
+1. **The Gilded Peaks 鎏金顶 — the Cloud-Forest Pillars (the Sky-Temples).**
+
    Red sandstone pillars whose summits carry a forest wrapped in perpetual cloud
    — the "mist mountains". Their walls are sheer; no stair, no trail, no ramp
    reaches the top. The Pteronauts built their sun-temples on the summits
@@ -223,11 +233,11 @@ sand-corridor, where the Pteronauts left three marks on the stone:
    challenge and its crown POI.
 
 > **Design principle — "flight-only architecture".** The Sky-Temples are the
-> purest expression of the world's lesson. Their geometry must make a ground
-> approach *impossible* (sheer pillar walls, a gap between pillar and canyon
-> rim, the cloud-forest canopy hiding the perch) and a flight approach *legible*
-> (a thermal or ridge line that delivers you to the summit). No invisible walls;
-> the *terrain* is the gate.
+purest expression of the world's lesson. Their geometry must make a ground
+approach *impossible* (sheer pillar walls, a gap between pillar and canyon
+rim, the cloud-forest canopy hiding the perch) and a flight approach *legible*
+(a thermal or ridge line that delivers you to the summit). No invisible walls;
+the *terrain* is the gate.
 
 ---
 
@@ -250,20 +260,25 @@ sun is soft and the air is wet. The forest canopy is the sky-temples' roof.
 
 **The sky.** A vast, dry, pale-blue-to-brass sky over the sand; a pale grey
 ceiling over the summits. Heat-haze and dust motes are the only clouds in the
-dry season; the sun is a hard, bleaching presence that doubles as the *light
-source for the grotto murals*.
+dry season; the sun is a hard, bleaching presence that doubles as the 
+source for the grotto murals
 
 **The murals (the signature light-reactive pigment).** The Wind-Harp murals are
 painted in a fictional pigment — **"sun-glass"** — that responds to the sun's
 *spectrum*, not just its angle. Because the game already hermetically derives
-sun colour by time-of-day, weather and season, the same mural has **three
-lives**:
+sun colour by time-of-day, weather and season, the same mural has three
+lives:
 
 - **Golden hour (dawn/dusk):** the warm low spectrum reveals the **Wing Murals**
+
   — the Pteronauts in flight — in full colour.
+
 - **High noon:** the hard white light bleaches them to near-bare stone (the
+
   pilot flies past and sees only the honeycomb).
+
 - **Dusk, briefly:** after the sun drops, the pigment releases a faint stored
+
   glow — a pale ember in each cave-mouth, like a canyon full of banked coals.
 
 This is *stage art, not simulation*: no "mural brightness" slider. The player
@@ -290,17 +305,26 @@ single distant bell-tone when a Sky-Temple comes into view. Future: a dedicated
 The world is built to *teach invisible air*, in order:
 
 1. **Read the shimmer.** Thermals are made legible by heat-shimmer (mirage),
+
    dust-devils, and rising sand-motes — the existing wind-mote / insect-swarm /
    wind-leaves systems repurposed as **lift streamers**. A pilot who learns to
    read the shimmer learns to find the column.
-2. **Earn the ridge.** The windward canyon wall produces ridge lift; the
+
+1. **Earn the ridge.** The windward canyon wall produces ridge lift; the
+
    leeward side drops you. The natural line is a figure-eight along the rim.
-3. **Thread the narrows.** The slot canyon compresses the wind into a venturi —
+
+1. **Thread the narrows.** The slot canyon compresses the wind into a venturi —
+
    fast, and a *requirement* to hold energy for the next climb.
-4. **Break the cloud line.** The pillars rise out of the thermals into the
+
+1. **Break the cloud line.** The pillars rise out of the thermals into the
+
    cloud-forest. Punching through the standing cloud is the moment the world
    changes register — sand to canopy, silence to wet wind.
-5. **Land the Sky-Temple.** The summit perch is the precision test: a small,
+
+1. **Land the Sky-Temple.** The summit perch is the precision test: a small,
+
    sheer, high landing zone reached only by a clean approach.
 
 The tuning surface stays **simulation-only**: wind (strength/gusts/thermals) and
@@ -315,10 +339,9 @@ Yúnshā gets its own hidden season table (same `FBorn2FlapSeason` shape as
 `seasons.md`), so the *same* gorge reads as several different sacred places:
 
 | Season | Desert facet | Thermal strength | Sun & air |
-| --- | --- | --- | --- |
-| **Dry** | dust haze, pale sky, dune drift | **strongest** | hard white noon, long shadows |
-| **Monsoon** | rare green flush, flash-flood wadis (water!), thunderheads | variable, gusty | bruised indigo sky, humid air |
-| **Cool** | clear cold dawns, still air | **weakest** (endurance lesson) | long low light, breath-fog at dawn |
+| Dry | dust haze, pale sky, dune drift | strongest | hard white noon, long shadows |
+| Monsoon | rare green flush, flash-flood wadis (water!), thunderheads | variable, gusty | bruised indigo sky, humid air |
+| Cool | clear cold dawns, still air | weakest (endurance lesson) | long low light, breath-fog at dawn |
 
 Weather *behaviour* (wind, gust, thermal) remains simulation — tunable. The
 *consequences* (haze, flood, green flush, sun spectrum, cloud-forest density)
@@ -331,9 +354,12 @@ are hermetically derived and never exposed.
 Per the seasonal-soundtrack direction, Yúnshā will carry a dedicated station:
 
 - **The Grotto Choir** — the Wind-Harp's own voice: a slow wind-and-stone drone
+
   that subtly repitches with the live wind, plus the Pteronauts' "song" — a
   sparse, far-off vocalised phrase heard only near the Sky-Temples.
+
 - Seasonal colour: dry = hollow and bright; monsoon = low, wet, rolling; cool =
+
   clear, cold, minimal.
 
 ---
@@ -341,14 +367,19 @@ Per the seasonal-soundtrack direction, Yúnshā will carry a dedicated station:
 ## POI plan (named launch/reset points, `F8`)
 
 - **Lunya 轮亚, the Disc of Atlantis spring** — the default launch; the Jade Palace
+
   and garden of the Jade Kingdom 玉京, the serene centre.
+
 - **Canyon Mouth** — where the first thermal teaches the lesson.
 - **The Wind-Harp** — the grotto cliff; fly-past POIs at several cave-mouths.
 - **The Narrows** — the slot canyon venturi.
 - **The Cloud-Forest Pillars** — the mist mountains, one sky-temple per summit;
+
   the crown POI and precision-landing perch, reachable **only by flight**.
+
 - **The Dune Sea** — the open sandbox edge for free thermal play.
 - **The Bone Archive 龙骨滩** — the open fossil dig at the gorge's deepest reach:
+
   stepped sediment benches exposing pterosaur bone; the Iron Age digging down.
 
 ---
@@ -359,26 +390,37 @@ Follows the established generator pattern (`create_shiomori_map.py`,
 `create_neon_abyss_map.py`):
 
 1. **Vast interconnected terrain.** A much larger gorge heightfield (sand, red
-   sandstone cliff, wind-rippled dunes, slot-canyon walls) threaded by **dune
-   corridors and a canyon network** — one main canyon plus several smaller
+
+   sandstone cliff, wind-rippled dunes, slot-canyon walls) threaded by dune
+   corridors and a canyon network — one main canyon plus several smaller
    side-canyons — across **multiple height levels**, so the floor reads as one
    continuous landform rather than a flat plane with attractions perched on it.
    The dune crests and canyon walls sweep like the wing-strokes of a bird as
    vast as the aurora: the whole floor is one poem written in flight. The oasis
    sits alone in a broad basin; every other monument stands far off and reads
    small from its shore.
-2. **The Bone Archive 龙骨滩.** The low, open fossil dig at the gorge's deepest
+
+1. **The Bone Archive 龙骨滩.** The low, open fossil dig at the gorge's deepest
+
    reach — stepped sediment benches exposing pterosaur bone and mineral strata.
-3. **The Wind-Harp.** A procedurally scattered honeycomb of cave-mouths (ISM
+
+1. **The Wind-Harp.** A procedurally scattered honeycomb of cave-mouths (ISM
+
    instancing for coverage over detail) on the cliff face, with sun-glass mural
    quads inside each mouth.
-4. **The Sky-Temples.** Freestanding sandstone pillars + a cloud-forest canopy
+
+1. **The Sky-Temples.** Freestanding sandstone pillars + a cloud-forest canopy
+
    on each summit, carved so no ground path exists; a small perch landing zone
    and the Wing Mural interior per temple.
-5. **World actor + GameMode wiring.** New `bDesertLevel` flag, `GetLevelId()`
+
+1. **World actor + GameMode wiring.** New `bDesertLevel` flag, `GetLevelId()`
+
    → `"Yunsha"`, `?Level=Yunsha` detection, weather/season defaults,
    `bPterosaur` model flag.
-6. **Menu catalog + artwork.** Menu card, `Desert` artwork key, pterosaur bird
+
+1. **Menu catalog + artwork.** Menu card, `Desert` artwork key, pterosaur bird
+
    select, and a POI card teaching *"come back at dusk."*
 
 Record assets and provenance in this doc's appendix when geometry lands (Poly
@@ -416,16 +458,19 @@ selection and native/Ruby menus are wired alongside the existing birds.
 Windows:
 
 ```powershell
-$env:UE_ROOT = "V:/UE_5.8" # Adjust to your Unreal installation.
-./Tools/generate-maps.ps1 -Maps yunsha
-& "$env:UE_ROOT/Engine/Binaries/ThirdParty/Python3/Win64/python.exe" Tools/test_yunsha.py --time sunset
+  1 │ $env:UE_ROOT = "V:/UE_5.8" # Adjust to your Unreal installation.
+  2 │ ./Tools/generate-maps.ps1 -Maps yunsha
+  3 │ & "$env:UE_ROOT/Engine/Binaries/ThirdParty/Python3/Win64/python.exe" Tools/t
+      est_yunsha.py --time sunset
 ```
 
 macOS (native UE 5.8 and its supported Xcode toolchain required):
 
 ```bash
-UE_ROOT="/Users/Shared/Epic Games/UE_5.8" bash Tools/generate-maps.sh --maps yunsha
-UE_ROOT="/Users/Shared/Epic Games/UE_5.8" python3 Tools/test_yunsha.py --time sunset
+  1 │ UE_ROOT="/Users/Shared/Epic Games/UE_5.8" bash Tools/generate-maps.sh --maps
+       yunsha
+  2 │ UE_ROOT="/Users/Shared/Epic Games/UE_5.8" python3 Tools/test_yunsha.py --tim
+      e sunset
 ```
 
 The generated map, meshes, materials and WAV imports are ignored by Git and
@@ -466,20 +511,31 @@ The earlier arcade and cube-built pavilions were rejected visually. Their
 technical checks below describe an obsolete art pass, not visual acceptance.
 
 - Jade: a fourfold-area crescent lagoon beside one monumental Moon Jade Palace,
+
   a distinct open lakeside pavilion, one ceremonial paifang and winding scholar
   gardens with bonsai collections. The palace axis is on the eastern dry bank;
   the lake promenade follows the crescent rather than a square foundation.
+
 - Iron: low dunes and a long open flight across the basin. Outer sand ridges
+
   rise roughly 15?35 m instead of the old 165 m wall, keeping the main sites lit.
+
 - Bronze: sixty irregular excavated grottoes in five clusters within one
+
   860 m long mountain, with broad uncarved ribs and a deep western mass.
   The former 256-cell arcade, block plinths and repeated crown columns are gone.
+
 - Silver: the riverbed opens again after the cliff; seasonal pools draw the
+
   eye toward the narrow passage and the ascent beyond.
+
 - Gold: fewer intervening spires leave air between the five high sanctuaries.
+
   Full timber pagodas, forest margins and scanned rock shoulders replace the
   small two-roof placeholders. The summit approaches remain flight-only.
+
 - Source: mist and the empty sky finish the ascent. Do not fill every gap with
+
   another monument; distances and changing elevation carry the narrative.
 
 The concept's future vocal Grotto Choir station remains future work; the world
@@ -493,24 +549,33 @@ while preserving an existing, valid Zen data path from project configuration. On
 Windows, shader temporary files use `Saved/GenerationTemp`, avoiding reliance
 on free space in the system drive's temporary directory.
 
-
 ### Earlier technical validation (22?23 October 2026; superseded art)
 
 - Native Unreal 5.8 editor build: passed.
 - Isolated checkout with no Yunsha content: generated, saved, reloaded and exited
+
   successfully (278.4 seconds, including cold asset compilation).
+
 - Main checkout regeneration: saved and reloaded 444 actors, 256 wing reliefs
+
   and five flight-only summit perches; clean editor exit (313.7 seconds with
   the relocated cold cache). A subsequent input/output-hash check reused the
   cache without launching Unreal. After preserving the configured Zen store,
   the final full regeneration completed in 83.3 seconds.
+
 - Dry sunset game run: passed terrain, grotto mouth/rear wall/floor, spring
+
   boundary, summit collision, thermal core/off, venturi, seasonal visibility,
   mural time response and pterosaur selection checks; six screenshots saved.
+
 - Final noon/monsoon game run: all world checks passed, including the five
+
   seasonal mirrors and subdued noon pigments; six new captures saved.
+
 - Final dry/morning run on 23 October: all world checks passed; six captures
+
   inspected, including the softened mist and distant sand-sea.
+
 - Native macOS generation and packaged-release validation remain unexecuted.
 
 ### Earlier Moon Jade Palace expansion (24 October 2026; superseded composition)
@@ -601,21 +666,30 @@ neighbours. The next revision breaks the level open and is recorded here so the
 direction is not lost:
 
 - **Scale.** The gorge grows much larger. Every monument moves farther apart so
+
   that from the oasis shore each reads small on the horizon, not crowded beside
   it.
+
 - **Connection.** Dunes fill the gaps between sites. The floor stops being flat
-  and becomes a rolling, varied-height desert threaded by **one main canyon plus
-  several smaller side-canyons** — corridors the flight can follow, so the
+
+  and becomes a rolling, varied-height desert threaded by one main canyon plus
+  several smaller side-canyons — corridors the flight can follow, so the
   journey between monuments is itself the ride. Multiple distinct height levels
   replace the single plane.
+
 - **The poem.** The dune crests and canyon walls are composed to sweep like the
+
   wing-strokes of one bird as vast as the aurora: the whole landscape is a
   single continuous gesture — *a poem written by the wings of a big bird* — and
   flying the world is reading it.
+
 - **Naturalism.** The approach is naturalistic, not exhibit-like: sites emerge
+
   from the land at real distances, with elevation change doing the work of
   separation instead of empty gaps.
+
 - **The Bone Archive 龙骨滩** joins as the Iron Age's own monument — the present
+
   digging *down* through the strata toward the same source the flight climbs
   *up* toward, mirroring the ascent in rock. (Folk name 龙骨 *dragon bones*: the
   canyon-folk's word for the fossil bones of the winged Pteronauts they have
@@ -652,14 +726,13 @@ and localities; it does not claim a scientifically authentic shared assemblage.
 
 Source records, licenses, modifications, archive filename and hashes are in
 Content/ThirdParty/Yunsha-assets.json. The optional source fetcher understands
-the pinned research ZIP, and convert_yunsha_research.py prepares its coloured
+the pinned research ZIP, and convert*yunsha*research.py prepares its coloured
 PLY before the usual transform/flattening step. Import maintenance can select
-individual assets using B2F_YUNSHA_IMPORT_ONLY to bound peak memory use.
+individual assets using B2F*YUNSHA*IMPORT
 Six additional close-up validation cameras inspect the new bone slab, small
 Herbstosaurus mould, dinosaur eggs, reconstructed pterosaur egg bed, fish and
 ammonite. Captures wait for rendered frames after each camera move, with test
 motion blur disabled, so close-range images can actually be assessed.
-
 
 ### Rectangular trenches and field camp
 
@@ -668,7 +741,6 @@ Three additional rectangular terrain cuts occupy the Bone Archive southern apron
 Three modest canvas tents form a spaced research camp. The retained CC BY Jungle Tent by SyntheticMN supplies authored fabric folds and textures; attribution and the pinned source hash live in `Yunsha-assets.json`. Four short weathered-post and slack-rope sections mark selected edges, leaving broad access gaps and the main ramp open. Views 16 and 17 show the cuts and camp. These portable recipes support macOS generation; native macOS execution has not been verified here.
 
 Validation (2026-10-26): Editor build passed; procedural generation saved and reloaded 457 actors. Morning/dry runtime checks passed, including seven excavation-floor collision probes, three tents and four fence sections. All 18 fresh captures were produced; the rectangular-pit overview and camp close-up were visually inspected. The expanded fossil set also passed a noon/monsoon rendered run before the camp addition.
-
 
 ### Desert spacing and surface revision (2026-10-29)
 
@@ -713,8 +785,8 @@ and blended regionally in the solved wind coordinates; texture mips handle
 unresolved distance detail. Fine ridges affect surface normals/lighting, not
 silhouettes or collision.
 
-**Generation and verification.** Full rebuild: `Tools/generate_maps.py --maps yunsha
---force` with the Unreal Python interpreter. `refresh_yunsha_aeolian.py` refreshes
+**Generation and verification.** Full rebuild: 
+--force` with the Unreal Python interpreter. `refresh*yunsha*aeolian.py
 existing terrain UVs and sand materials, saves them, and reloads YUNSHA without
 replacing world actors; a material-only refresh cannot install changed wind-field
 UVs. `Tools/test_yunsha.py --timeout 900` renders 24 views (22 and 23 inspect

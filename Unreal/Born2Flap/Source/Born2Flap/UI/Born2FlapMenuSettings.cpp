@@ -300,9 +300,16 @@ void MenuSettingsLoad(FMenuSettings& Out)
     Out.SolverMaxIterations = FMath::Clamp(SolverIter, 2, 40);
     int32 SolverHz = Out.SolverRateHz;
     Config.GetInt(TEXT("Simulation"), TEXT("SolverRateHz"), SolverHz);
-    // Snap legacy/free values into the discrete 60/120/240 Hz ladder so the
-    // selector and the running solver can never disagree.
-    Out.SolverRateHz = (SolverHz >= 180) ? 240 : (SolverHz >= 90 ? 120 : 60);
+    Out.SolverRateHz = FMath::Clamp(SolverHz, 30, 240);
+    double WakeHz = Out.WakeShedHz;
+    Config.GetDouble(TEXT("Simulation"), TEXT("WakeShedHz"), WakeHz);
+    Out.WakeShedHz = FMath::IsFinite(WakeHz) ? FMath::Clamp(WakeHz, 15.0, 60.0) : 60.0;
+    int32 AeroDet = Out.AeroDetail;
+    Config.GetInt(TEXT("Simulation"), TEXT("AeroDetail"), AeroDet);
+    Out.AeroDetail = FMath::Clamp(AeroDet, 0, 2);
+    int32 WakeMdl = Out.WakeModel;
+    Config.GetInt(TEXT("Simulation"), TEXT("WakeModel"), WakeMdl);
+    Out.WakeModel = FMath::Clamp(WakeMdl, 0, 2);
 
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
@@ -435,6 +442,9 @@ void MenuSettingsSave(const FMenuSettings& In)
     Config.SetDouble(TEXT("Simulation"), TEXT("SolverTolerance"), In.SolverTolerance);
     Config.SetInt64(TEXT("Simulation"), TEXT("SolverMaxIterations"), In.SolverMaxIterations);
     Config.SetInt64(TEXT("Simulation"), TEXT("SolverRateHz"), In.SolverRateHz);
+    Config.SetDouble(TEXT("Simulation"), TEXT("WakeShedHz"), In.WakeShedHz);
+    Config.SetInt64(TEXT("Simulation"), TEXT("AeroDetail"), In.AeroDetail);
+    Config.SetInt64(TEXT("Simulation"), TEXT("WakeModel"), In.WakeModel);
     for (int32 Axis = 0; Axis < 3; ++Axis)
         Config.SetDouble(TEXT("Mouse"), *FString::Printf(TEXT("Gain%d"), Axis), In.MouseGains[Axis]);
     for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
@@ -503,6 +513,8 @@ void MenuSettingsFromPawn(const ABorn2FlapFlightPawn* Pawn, FMenuSettings& Out)
     Out.SolverTolerance = Pawn->GetSolverTolerance();
     Out.SolverMaxIterations = Pawn->GetSolverMaxIterations();
     Out.SolverRateHz = Pawn->GetSolverRateHz();
+    Out.AeroDetail = Pawn->GetAeroDetail();
+    Out.WakeModel = Pawn->GetWakeModel();
     Out.bReplaySpirits = Pawn->GetReplaySpiritsEnabled();
     Out.bShowTrickToasts = Pawn->GetTrickToastsEnabled();
     Out.FlightSafety = Pawn->GetFlightSafety();
@@ -539,6 +551,9 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
     Pawn->SetSolverTolerance(In.SolverTolerance);
     Pawn->SetSolverMaxIterations(In.SolverMaxIterations);
     Pawn->SetSolverRateHz(In.SolverRateHz);
+    Pawn->SetWakeShedHz(In.WakeShedHz);
+    Pawn->SetAeroDetail(In.AeroDetail);
+    Pawn->SetWakeModel(In.WakeModel);
     Pawn->SetReplaySpiritsEnabled(In.bReplaySpirits);
     Pawn->SetTrickToastsEnabled(In.bShowTrickToasts);
     Pawn->SetFlightSafety(In.FlightSafety);

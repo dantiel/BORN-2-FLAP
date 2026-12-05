@@ -1,7 +1,13 @@
-param([string]$EngineRoot = 'V:\UE_5.8', [ValidateSet('Menu','Ravenstonefield','Nature','Training','Shiomori','Yunsha','NeonAbyss')][string]$Level = 'Menu')
+param([string]$EngineRoot = '', [ValidateSet('Menu','Ravenstonefield','Nature','Training','Shiomori','Yunsha','NeonAbyss')][string]$Level = 'Menu')
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'build.ps1') -EngineRoot $EngineRoot
 $project = (Resolve-Path (Join-Path $PSScriptRoot '../Born2Flap.uproject')).Path
+if ([string]::IsNullOrWhiteSpace($EngineRoot)) {
+    $EngineRoot = (Get-Content -LiteralPath $project -Raw | ConvertFrom-Json).EngineAssociation
+    if (!(Test-Path -LiteralPath (Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor.exe'))) {
+        throw 'The project EngineAssociation is not an installed engine path. Supply -EngineRoot explicitly.'
+    }
+}
+& (Join-Path $PSScriptRoot 'build.ps1') -EngineRoot $EngineRoot
 $log = Join-Path (Split-Path $project) ('Saved/Logs/play-'+$Level+'.log')
 # The menu (home screen) boots the minimal Entry map with no level flag, so no
 # world is preloaded — a level only loads when the player selects one and clicks

@@ -7,7 +7,6 @@ import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Wake
 import qualified Born2Flap.Math.WingGeometry as G
 import Born2Flap.Math.FlexibleSpatial
-import Born2Flap.Math.SpatialDynamics (multiply)
 import Born2Flap.Math.Vehicle
 import Born2Flap.Math.Structure
 import Born2Flap.Math.Planform
@@ -20,6 +19,9 @@ import Born2Flap.Math.Servo
 check label ok=unless ok(fail label)
 norm a=sqrt(G.dot a a)
 close a b=norm(G.sub a b)<1e-7
+-- List-of-lists mat-vec for the FlexibleSpatial [[Double]] matrices.
+multiply :: [[Double]] -> [Double] -> [Double]
+multiply m v = map (sum . zipWith (*) v) m
 
 main=do
   -- Independent finite differences of the actual moving surface, including
@@ -57,11 +59,11 @@ main=do
     check "symmetric coupled mass" (and[abs(wet!!i!!j-wet!!j!!i)<1e-12|i<-[0..11],j<-[0..11]])
     check "positive kinetic energy" (and[quadratic[sin(fromIntegral(i*k)+0.4)|i<-[1..12::Int]]>0|k<-[1..24::Int]])
   let section g=WakeSection (Vec3 (-0.15) 0 0) (Vec3 0 1 0) (Vec3 1 0 0) 0.4 0.2 g
-      seeded=advanceWake (1/120) zeroVec zeroVec 0.55 zeroVec zeroVec [section 0.5] [] emptyWake
+      seeded=advanceWake (1/60) zeroVec zeroVec 0.55 zeroVec zeroVec [section 0.5] [] emptyWake
       query=Vec3 0 0 0
       flow=wakeVelocity seeded query
-      held=iterate(advanceWake (1/120) zeroVec zeroVec 0.55 zeroVec zeroVec [section 0.5] [])seeded!!20
-      escaped=iterate(advanceWake (1/120)(Vec3 15 0 0)zeroVec 0.55 zeroVec zeroVec [section 0.5] [])seeded!!60
+      held=iterate(advanceWake (1/60) zeroVec zeroVec 0.55 zeroVec zeroVec [section 0.5] [])seeded!!20
+      escaped=iterate(advanceWake (1/60)(Vec3 15 0 0)zeroVec 0.55 zeroVec zeroVec [section 0.5] [])seeded!!60
       turn=G.rotateAxis 0.8 (Vec3 1 0 0)
   check "starting vortex opposes positive circulation startup" (vz flow<0)
   check "wake survives a stopped/reversing wing" (norm(wakeVelocity held query)>0.01)
@@ -80,8 +82,8 @@ main=do
         [] -> 0
         _  -> sum [a | v <- vs, Vec3 a _ _ <- vortexCorners v] / fromIntegral (4 * length vs)
       sideLoops side w = filter ((== side) . vortexSide) (wakeVortices w)
-      tailwind = advanceWake (1/120) (Vec3 5 0 0) zeroVec 0.55 (Vec3 2 0 0) (Vec3 (-2) 0 0) [ls 0.5] [ls 0.5] emptyWake
-      headwind = advanceWake (1/120) (Vec3 5 0 0) zeroVec 0.55 (Vec3 (-2) 0 0) (Vec3 2 0 0) [ls 0.5] [ls 0.5] emptyWake
+      tailwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 2 0 0) (Vec3 (-2) 0 0) [ls 0.5] [ls 0.5] emptyWake
+      headwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 (-2) 0 0) (Vec3 2 0 0) [ls 0.5] [ls 0.5] emptyWake
   check "per-wing drift tags left and right loops" (length (sideLoops (-1) tailwind) == 1 && length (sideLoops 1 tailwind) == 1)
   check "tailwinded wing's wake recedes less" (meanX (sideLoops (-1) tailwind) > meanX (sideLoops 1 tailwind))
   check "per-wing drift mirrors with the wind" (meanX (sideLoops (-1) headwind) < meanX (sideLoops 1 headwind))
@@ -100,14 +102,14 @@ main=do
              , ring 0.15 0.05 (Vec3 (-0.25) (-0.1) 0) ]
       farLoop = ring 2.0 0.1 (Vec3 12 0 0)
       loops = near ++ [farLoop]
-      cutoffWake = Wake loops [] 0
+      cutoffWake = Wake loops [] 0 defaultWakeShedHz defaultWakeLifespan
       exact p = foldl addVec (Vec3 0 0 0) [ vortexVelocity v p | v <- loops ]
       probes = [ Vec3 0.05 0.05 0, Vec3 0.2 0.15 0, Vec3 (-0.1) (-0.05) 0
                , Vec3 0.1 0 0.05, Vec3 0 (-0.05) 0.02 ]
       cutoffErr p = norm (G.sub (wakeVelocity cutoffWake p) (exact p))
   check "far-field cutoff matches exact Biot-Savart" (maximum (map cutoffErr probes) < 1e-3)
-  check "far loop beyond cutoff is dropped" (norm (wakeVelocity (Wake [farLoop] [] 0) (Vec3 0 0 0)) < 1e-12)
-  check "near loop inside cutoff is kept" (norm (wakeVelocity (Wake [ring 0.25 0.06 (Vec3 0 0 0)] [] 0) (Vec3 0.1 0.1 0)) > 1e-6)
+  check "far loop beyond cutoff is dropped" (norm (wakeVelocity (Wake [farLoop] [] 0 defaultWakeShedHz defaultWakeLifespan) (Vec3 0 0 0)) < 1e-12)
+  check "near loop inside cutoff is kept" (norm (wakeVelocity (Wake [ring 0.25 0.06 (Vec3 0 0 0)] [] 0 defaultWakeShedHz defaultWakeLifespan) (Vec3 0.1 0.1 0)) > 1e-6)
   -- Wake air must alter the actual strip solver, with identical treatment in
   -- glide and flap. Uniform air/body offsets preserve Galilean invariance.
   let at v ss=wingLoadsWithStroke True 1 0.2 (-2) (-2) input{bodyVelocityMS=v} model 0.08 ss

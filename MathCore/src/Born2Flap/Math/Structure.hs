@@ -163,11 +163,12 @@ kestrelSpars = SparInventory
   { siYoungsModulus = 135e9
   , siShearModulus  = 5e9
     -- Effective stressed-skin calibration, independent in bending and torsion.
-    -- Softer than the original 12.0/8.0: the wing now flexes and washes out
-    -- more under load so the aeroelastic spring reads clearly in flight.
+    -- ONE global carbon calibration shared by all birds (kestrel + raven +
+    -- prototype + kestrel-light + turtle); manta overrides it for its foam
+    -- membrane. Correct physical rod diameters live in kestrelSparList.
     -- Deformation is solved dynamically, without an angle clamp.
-    , siBendScale     = 8.0
-    , siTwistScale    = 5.0
+    , siBendScale     = 6.00   -- global carbon bend calibration
+    , siTwistScale    = 2.33   -- global carbon twist calibration
     , siMembraneGJ    = 1.0e-2
     , siBraceScale    = 0.4
     , siDampingRatio  = 0.02

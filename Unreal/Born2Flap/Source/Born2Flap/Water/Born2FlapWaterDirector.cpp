@@ -282,7 +282,10 @@ void AShiomoriWaterDirector::Tick(float DeltaSeconds)
     if(auto* GM=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
     {
         const FVector Wind=GM->WindAt(GetActorLocation(),TimeSeconds);
-                Parameters.WindSpeed=Wind.Size2D();
+                // Atmospheric samples may arrive discretely. Ease the spectrum toward
+                // them, rather than reshaping every swell on each new sample.
+                Parameters.WindSpeed=FMath::Lerp(Parameters.WindSpeed,float(Wind.Size2D()),
+                    1.f-FMath::Exp(-DeltaSeconds/1.5f));
                 Parameters.WindDirection=FMath::RadiansToDegrees(FMath::Atan2(Wind.Y,Wind.X));
                 // The dominant swell weathervanes into the wind: long ocean waves turn
                 // so the big crest lines converge on the live wind direction while the
@@ -352,6 +355,12 @@ void AShiomoriWaterDirector::Tick(float DeltaSeconds)
 
     using namespace Born2FlapWater;
     MPCInstance->SetScalarParameterValue(WaveTime, TimeSeconds);
+    // These enter the phase/amplitude of the moving swell. Quantizing them
+    // with weather/UI settings makes offshore crests visibly jump.
+    MPCInstance->SetScalarParameterValue(PrimaryWaveDirection, Parameters.PrimaryWaveDirection);
+    MPCInstance->SetScalarParameterValue(SwellAmplitude, Parameters.SwellAmplitude);
+    MPCInstance->SetScalarParameterValue(SeaState, Parameters.SeaState);
+    MPCInstance->SetScalarParameterValue(ShoreBreakIntensity, Parameters.ShoreBreakIntensity);
 
     // Distance-based LOD (0 = very near, 1 = far). Smoothed, configurable falloff.
     if (const APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
@@ -463,6 +472,7 @@ void AShiomoriWaterDirector::BurstRockSpray(int32 RockIndex)
         Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Comp->SetCastShadow(false);
         AddInstanceComponent(Comp);
+        Comp->RegisterComponent();
         RockBurstPool.Add(Comp);
         RockBurstAge.Add(0.0f);
         PoolIdx = RockBurstPool.Num() - 1;

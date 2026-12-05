@@ -107,6 +107,7 @@ class UMaterialParameterCollection;
 class UStaticMesh;
 class UMaterialInterface;
 class UNiagaraComponent;
+class UTextureRenderTargetVolume;
 
 UCLASS()
 class BORN2FLAP_API ABorn2FlapWeather : public AActor
@@ -170,4 +171,9 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInterface> MobileSkyMaterial;
     // The spawned dome actor, re-centred on the camera each tick.
     UPROPERTY() TObjectPtr<AActor> MobileSkyDome;
+
+    // GPU curl-noise volume (Born2FlapWindField), re-baked every tick from the
+    // live atmospheric wind. This is the CONSUMER/visual layer only — sampled
+    // by foliage/leaf/particle materials, never read back to flight physics.
+    UPROPERTY(Transient) TObjectPtr<UTextureRenderTargetVolume> WindFieldTarget;
 };

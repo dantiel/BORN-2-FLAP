@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define B2F_MATH_ABI_VERSION 28u
+#define B2F_MATH_ABI_VERSION 31u
 
 typedef struct B2F_MathContext B2F_MathContext;
 
@@ -328,6 +328,42 @@ B2F_API int32_t b2f_math_set_mass_frame(B2F_MathContext* context, double cg_x_m,
  * the new accuracy applies on the next step. Returns 0 for invalid values. */
 B2F_API int32_t b2f_math_set_solver_quality(B2F_MathContext* context,
     double tolerance, int32_t max_iterations);
+/* Set the free-wake resolution (ABI v29). `shed_hz` is the vortex-loop
+ * emission rate (60 = baseline, 15-20 = mobile/coarse, 120 = fine) and
+ * `lifespan` the seconds a loop survives before age truncation (1.0 =
+ * baseline, 0.5 = coarse). Lowering either coarsens the near wake: it is
+ * a physically-motivated resolution lever (the near wake dominates the
+ * induced field), decoupled from the solver rate. Returns 0 for invalid
+ * values (shed_hz outside [1,480] or lifespan outside [0.05,10]). */
+B2F_API int32_t b2f_math_set_wake_resolution(B2F_MathContext* context,
+    double shed_hz, double lifespan);
+/* Set the active spanwise strip resolution (ABI v30). `n` is the number of
+ * solver strips per wing (4..16; 16 = full). Lower n cuts the dominant
+ * per-strip aero cost roughly linearly (16->8 ~ -50% Newton cost); inboard
+ * strips are kept (root->tip) so the spanwise distribution stays
+ * representative. Rebuilds the wing's station + elastic tables and re-inits
+ * strip memory. Returns 0 for invalid values (n outside [4,16]). */
+B2F_API int32_t b2f_math_set_strip_resolution(B2F_MathContext* context,
+    int32_t n);
+/* Set the unsteady aerodynamic fidelity tier (ABI v30, tiered in v31):
+ *   0 = steady — Wagner circulation memory off, LEV/separation/camber snap;
+ *   1 = unsteady circulation + LEV relaxation, steady separation + camber;
+ *   2 = full (default) — Wagner + LEV + stall hysteresis + membrane camber lag.
+ * Higher tiers are progressively more expensive (more exp() lag evaluations
+ * per strip); tier 0 is the cheap "reduce realism" lever for weak devices. */
+B2F_API int32_t b2f_math_set_aero_detail(B2F_MathContext* context,
+    int32_t detail);
+/* Set the free-wake fidelity tier (ABI v31): 0 = off (no shedding, closed-form
+ * induced field), 1 = coarse (shed + visualize loops, skip the Biot-Savart
+ * induced-velocity injection), 2 = full (default — inject the near-wake field).
+ * Coarse cuts the dominant O(vortices x strips) kernel entirely while keeping
+ * the F5 loop visual alive; off additionally drops loop bookkeeping. Returns 0
+ * for values outside [0,2]. */
+B2F_API int32_t b2f_math_set_wake_model(B2F_MathContext* context,
+    int32_t model);
+/* Query the active spanwise strip resolution (ABI v30), 4..16. The host uses
+ * this to size per-strip telemetry/input buffers after a resolution change. */
+B2F_API int32_t b2f_math_get_strip_count(B2F_MathContext* context);
 typedef struct B2F_TailField {
     /* Area reference point and its local surface velocity. Circulation acts
      * at the streamwise quarter chord, pressure/skin at the area point.

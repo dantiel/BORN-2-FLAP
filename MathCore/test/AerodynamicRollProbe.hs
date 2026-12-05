@@ -51,6 +51,7 @@ import Born2Flap.Math.Planform
   ( shapeStationsAt, wsSpanM, wsShoulderM, SpanStation(..) )
 import Born2Flap.Math.Section ( zeroLiftAngle )
 import qualified Born2Flap.Math.SpatialDynamics as Spatial
+import Born2Flap.Math.Matrix (matIndex)
 
 -- ---------------------------------------------------------------------------
 -- Formatting / vector helpers
@@ -273,7 +274,7 @@ partAddedMass = do
               in (m, bias)
             (wetM, wetB) = mk airDensity
             (dryM, dryB) = mk 0
-            dM i j = wetM !! i !! j - dryM !! i !! j
+            dM i j = matIndex wetM i j - matIndex dryM i j
             dB i = wetB !! i - dryB !! i
         in putStrLn $ "  d=" ++ f3 d ++ "deg: dM33=" ++ f3 (dM 3 3)
              ++ " dM36=" ++ f3 (dM 3 6) ++ " dM37=" ++ f3 (dM 3 7)
@@ -291,7 +292,7 @@ partAddedMass = do
             (wetM, wetB) = mk airDensity
             (dryM, dryB) = mk 0
             dB i = wetB !! i - dryB !! i
-            dM i j = wetM !! i !! j - dryM !! i !! j
+            dM i j = matIndex wetM i j - matIndex dryM i j
             accel = [0,0,0,0,0,0,1,1]  -- 1 rad/s^2 on both hinge coordinates
             -- added-mass generalized force at this rate plus 1 rad/s^2 joint accel:
             jointForce i = dB i + sum [ dM i j * accel !! j | j <- [0..7] ]

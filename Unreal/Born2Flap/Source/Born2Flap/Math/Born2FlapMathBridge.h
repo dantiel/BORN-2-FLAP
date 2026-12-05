@@ -41,6 +41,9 @@ public:
     bool SetMassFrame(double CgX, double PitchInertia, double YawInertia) const;
     bool SetWingCamberBias(double LeftFraction, double RightFraction) const;
     bool SetSolverQuality(double Tolerance, int32 MaxIterations) const;
+    bool SetWakeResolution(double ShedHz, double LifespanSeconds) const;
+    bool SetAeroDetail(int32 Detail) const;
+    bool SetWakeModel(int32 Model) const;
     bool TransportAirfields(const FVector& RotationVector) const;
     bool SetStripWind(const double* Left, const double* Right) const;
     bool ReadMassProperties(double CgX, B2F_MassProperties& Out) const;
@@ -136,6 +139,12 @@ private:
     SetWingCamberBiasFn SetWingCamberBiasHook = nullptr;
     using SetSolverQualityFn = int32_t (*)(B2F_MathContext*, double, int32_t);
     SetSolverQualityFn SetSolverQualityHook = nullptr;
+    using SetWakeResolutionFn = int32_t (*)(B2F_MathContext*, double, double);
+    SetWakeResolutionFn SetWakeResolutionHook = nullptr;
+    using SetAeroDetailFn = int32_t (*)(B2F_MathContext*, int32_t);
+    SetAeroDetailFn SetAeroDetailHook = nullptr;
+    using SetWakeModelFn = int32_t (*)(B2F_MathContext*, int32_t);
+    SetWakeModelFn SetWakeModelHook = nullptr;
     GetTailFieldsFn GetTailFields = nullptr;
     GetBodyFieldsFn GetBodyFields = nullptr;
     GetTailBendFn GetTailBend = nullptr;

@@ -492,8 +492,11 @@ void ABorn2FlapFlightPawn::ApplyTuning()
         MathBridge->Reconfigure(Tuning);
         const bool bCamberApplied = MathBridge->SetWingCamberBias(LeftWingCamberBiasPercent * .01, RightWingCamberBiasPercent * .01);
         const bool bSolverApplied = MathBridge->SetSolverQuality(SolverTolerance, SolverMaxIterations);
-        UE_LOG(LogTemp, Display, TEXT("FlightSolverQuality tolerance=%.2e maxIter=%d rateHz=%d applied=%d"),
-            SolverTolerance, SolverMaxIterations, SolverRateHz, bSolverApplied ? 1 : 0);
+        const bool bWakeApplied = MathBridge->SetWakeResolution(WakeShedHz, WakeLifespanSeconds);
+        const bool bAeroDetailApplied = MathBridge->SetAeroDetail(AeroDetail);
+        const bool bWakeModelApplied = MathBridge->SetWakeModel(WakeModel);
+        UE_LOG(LogTemp, Display, TEXT("FlightSolverQuality tolerance=%.2e maxIter=%d rateHz=%d wakeHz=%.0f wakeLife=%.2f aeroDetail=%d wakeModel=%d applied=%d wakeApplied=%d"),
+            SolverTolerance, SolverMaxIterations, SolverRateHz, WakeShedHz, WakeLifespanSeconds, AeroDetail, WakeModel, bSolverApplied ? 1 : 0, bWakeApplied ? 1 : 0);
         UE_LOG(LogTemp, Display, TEXT("FlightAirfoilBias leftPercent=%.4f rightPercent=%.4f applied=%d strokeFerocity=%.3f returnFerocity=%.3f"),
             LeftWingCamberBiasPercent, RightWingCamberBiasPercent, bCamberApplied ? 1 : 0, Tuning.stroke_ferocity, Tuning.return_ferocity);
         B2F_MassProperties Props{};
@@ -3114,12 +3117,16 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         }
         else
         {
-            // Plain mouse: steer the locked throw aim directly (the trajectory),
-            // fully independent of the lens. Moving the camera (MMB) never
-            // touches this direction.
+            // Plain mouse: steer the locked throw aim directly (the trajectory).
+            // Follow OFF keeps this fully independent of the lens; Follow ON
+            // (below) re-aims the over-the-shoulder camera to match, so the
+            // player always looks along the launch direction instead of throwing
+            // the bird off-screen.
             ThrowAimYaw   -= MouseX * AimSens;
             ThrowAimPitch -= MouseY * AimSens;
             ThrowAimPitch  = FMath::Clamp(ThrowAimPitch, -80.f, 80.f);
+            if (bAutoFollowBird && bThirdPersonActor)
+                ActorOrbitYaw = ThrowAimYaw - ThrowBaseYaw;
         }
         ThrowCharge = FMath::Clamp(ThrowCharge + Wheel * 0.15f, 0.f, 1.f);
         // Strength-shaped wind-up: the avatar's cock pose follows the charge
@@ -3940,6 +3947,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     UpdateAeroAudio(Dt);
     UpdateWindMotes(Dt);
     UpdateWaterRipples(Dt);
+    // Wake Niagara lives only in the free-wake debug view; kill it the moment
+    // the user leaves F5 view 3 (or turns vectors off entirely).
+    if (WakeNiagaraComp && WakeNiagaraComp->IsActive() && !(bVectors && VectorView == 3))
+        WakeNiagaraComp->Deactivate();
     if (bVectors && VectorView <= 2)
     {
         // Force arrows begin at the actual deformed strip, never at a common
@@ -4151,6 +4162,30 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 if (!Dir.IsNearlyZero())
                     DrawDebugDirectionalArrow(GetWorld(), Corners[0], Corners[0] + Dir.GetSafeNormal() * 14.f * Fade, 3.f, LoopColor, false, 0.f, 0, 1.4f);
             }
+        }
+
+        // GPU Niagara wake (F5 free-wake view). The system asset (NS_Wake) is
+        // built programmatically by the Born2FlapNiagaraBuilder commandlet
+        // (BuildSystem + UPackage::SavePackage), like NS_Rain/NS_Sand — NOT
+        // hand-authored in-editor. We hand it the live loop count + wake origin
+        // as named variables; the full per-loop corner stream needs a Niagara
+        // Data Channel or a custom Data Interface (this engine dropped
+        // SetNiagaraArrayVector), both buildable in code.
+        if (WakeNiagaraSystem)
+        {
+            if (!WakeNiagaraComp)
+            {
+                WakeNiagaraComp = NewObject<UNiagaraComponent>(this, TEXT("WakeNiagara"));
+                WakeNiagaraComp->SetAutoActivate(false);
+                WakeNiagaraComp->RegisterComponent();
+                WakeNiagaraComp->AttachToComponent(RootComponent, FAttachmentTransformRules::KeepRelativeTransform);
+            }
+            if (WakeNiagaraComp->GetAsset() != WakeNiagaraSystem)
+                WakeNiagaraComp->SetAsset(WakeNiagaraSystem);
+            WakeNiagaraComp->SetVariableInt(TEXT("WakeLoopCount"), LoopCount);
+            WakeNiagaraComp->SetVariableVec3(TEXT("WakeOrigin"), Origin);
+            WakeNiagaraComp->SetVisibility(true);
+            WakeNiagaraComp->Activate();
         }
 
         // Induced velocity field: grid of arrows behind/below the bird.

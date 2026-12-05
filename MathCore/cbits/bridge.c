@@ -1,4 +1,9 @@
 #include <HsFFI.h>
+/* The wasm32-wasi RTS provides hs_init_with_rtsopts (T symbol in libHSrts) but
+ * its bundled HsFFI.h only declares hs_init. Declare it here so the reactor can
+ * opt into RtsOptsAll: plain hs_init() forces RtsOptsSafeOnly, which rejects
+ * -A/-M/-K ("Most RTS options are disabled. Use hs_init_with_rtsopts()..."). */
+extern void hs_init_with_rtsopts(int *argc, char **argv[]);
 #include <stdatomic.h>
 
 #if defined(_WIN32)
@@ -195,12 +200,13 @@ B2F_EXPORT HsWord32 b2f_math_abi_version(void) {
      * constant instead of a call into the (uninitialised) Haskell RTS.
       * KEEP IN SYNC with B2F_MATH_ABI_VERSION in Native/include/born2flap_math.h
       * and b2f_math_abi_version in MathCore/src/Born2Flap/Math/FFI.hs. */
-     return 28;
-}
+      return 31;
+  }
 
 B2F_EXPORT HsInt32 b2f_math_runtime_init(void) {
     while (atomic_flag_test_and_set_explicit(&b2f_init_lock, memory_order_acquire)) {}
     if (!b2f_rts_started) {
+#if defined(B2F_IOS_RTS)
         /* The ghc-ios RTS is built single-threaded and hs_init() runs with
          * RtsOptsSafeOnly. Under that mode -M/-A are OPTION_UNSAFE and -N
          * requires a -threaded build, so procRtsOpts() calls stg_exit() ->
@@ -216,6 +222,32 @@ B2F_EXPORT HsInt32 b2f_math_runtime_init(void) {
         char *args[] = { programName, 0 };
         char **argv = args;
         hs_init(&argc, &argv);
+#elif defined(__wasm32__) || defined(__wasi__)
+        /* wasm32-wasi reactor (-no-hs-main): plain hs_init() forces
+         * RtsOptsSafeOnly, so procRtsOpts() rejects -A/-M/-K (OPTION_UNSAFE)
+         * with "Most RTS options are disabled. Use hs_init_with_rtsopts() to
+         * enable them." and calls stg_exit() -> exit() -> a silent WASI
+         * proc_exit at level load. hs_init_with_rtsopts() opts into RtsOptsAll
+         * so the same nursery/heap tuning as the desktop DLL path (GHCRTS=-A32m)
+         * is honored. The wake/vortex Biot-Savart solver allocates ~3 GB/s of
+         * short-lived data; the default 1 MB nursery turns that into ~11%
+         * minor-GC overhead and, on the wasm target's smaller default heap,
+         * heap exhaustion. */
+        int argc = 6;
+        char programName[] = "born2flap_math";
+        char *args[] = { programName, "+RTS", "-A32m", "-M1g", "-RTS", 0 };
+        char **argv = args;
+        hs_init_with_rtsopts(&argc, &argv);
+#else
+        /* Desktop DLL (Windows/macOS/Linux): hs_init_with_rtsopts() (RtsOptsAll)
+         * so the -A32m nursery tuning is honored. Do NOT pass -M here: the
+         * 1 GiB cap is a wasm-target accommodation, not a desktop limit. */
+        int argc = 4;
+        char programName[] = "born2flap_math";
+        char *args[] = { programName, "+RTS", "-A32m", "-RTS", 0 };
+        char **argv = args;
+        hs_init_with_rtsopts(&argc, &argv);
+#endif
         b2f_rts_started = 1;
     }
     atomic_flag_clear_explicit(&b2f_init_lock, memory_order_release);
@@ -307,6 +339,11 @@ extern HsInt32 hs_b2f_math_get_external_force(HsPtr context, HsPtr output);
 extern HsInt32 hs_b2f_math_set_mass_frame(HsPtr context, HsDouble cg_x, HsDouble iy, HsDouble iz);
 extern HsInt32 hs_b2f_math_set_wing_camber_bias(HsPtr context, HsDouble left, HsDouble right);
 extern HsInt32 hs_b2f_math_set_solver_quality(HsPtr context, HsDouble tolerance, HsInt32 max_iterations);
+extern HsInt32 hs_b2f_math_set_wake_resolution(HsPtr context, HsDouble shed_hz, HsDouble lifespan);
+extern HsInt32 hs_b2f_math_set_strip_resolution(HsPtr context, HsInt32 n);
+extern HsInt32 hs_b2f_math_set_aero_detail(HsPtr context, HsInt32 detail);
+extern HsInt32 hs_b2f_math_set_wake_model(HsPtr context, HsInt32 model);
+extern HsInt32 hs_b2f_math_get_strip_count(HsPtr context);
 B2F_EXPORT HsInt32 b2f_math_set_wing_camber_bias(HsPtr context, HsDouble left, HsDouble right) {
     return hs_b2f_math_set_wing_camber_bias(context, left, right);
 }
@@ -315,6 +352,21 @@ B2F_EXPORT HsInt32 b2f_math_set_mass_frame(HsPtr context, HsDouble cg_x, HsDoubl
 }
 B2F_EXPORT HsInt32 b2f_math_set_solver_quality(HsPtr context, HsDouble tolerance, HsInt32 max_iterations) {
     return hs_b2f_math_set_solver_quality(context, tolerance, max_iterations);
+}
+B2F_EXPORT HsInt32 b2f_math_set_wake_resolution(HsPtr context, HsDouble shed_hz, HsDouble lifespan) {
+    return hs_b2f_math_set_wake_resolution(context, shed_hz, lifespan);
+}
+B2F_EXPORT HsInt32 b2f_math_set_strip_resolution(HsPtr context, HsInt32 n) {
+    return hs_b2f_math_set_strip_resolution(context, n);
+}
+B2F_EXPORT HsInt32 b2f_math_set_aero_detail(HsPtr context, HsInt32 detail) {
+    return hs_b2f_math_set_aero_detail(context, detail);
+}
+B2F_EXPORT HsInt32 b2f_math_set_wake_model(HsPtr context, HsInt32 model) {
+    return hs_b2f_math_set_wake_model(context, model);
+}
+B2F_EXPORT HsInt32 b2f_math_get_strip_count(HsPtr context) {
+    return hs_b2f_math_get_strip_count(context);
 }
 B2F_EXPORT HsInt32 b2f_math_get_external_force(HsPtr context, HsPtr output) {
     return hs_b2f_math_get_external_force(context, output);

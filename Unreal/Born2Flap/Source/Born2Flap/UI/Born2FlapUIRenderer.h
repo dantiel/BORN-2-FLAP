@@ -142,6 +142,14 @@ public:
     // The splash calls this each tick until its root is actually on screen.
     void EnsureAttached();
 
+    // Re-layer the root widget at a different viewport z-order without tearing
+    // it down. The Brain hosts BOTH the modal menu (must sit ABOVE the virtual
+    // joysticks so it stays tappable) and the in-flight cockpit (must sit BELOW
+    // the sticks so they keep receiving touches) in one RootHost — the bridge
+    // calls this whenever the menu/flight mode flips. Idempotent: re-adds only
+    // when the z-order actually changes.
+    void SetViewportZOrder(int32 NewZOrder);
+
     // Detach the root widget from the game viewport immediately. Destroy() on
     // the owning actor only schedules it for GC — the UMG window would otherwise
     // linger on screen until the next garbage collection. Call this before

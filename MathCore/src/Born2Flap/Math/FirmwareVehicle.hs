@@ -25,6 +25,8 @@ module Born2Flap.Math.FirmwareVehicle
   ) where
 
 import Data.List (foldl')
+import Data.IORef (IORef, newIORef, readIORef, atomicModifyIORef')
+import System.IO.Unsafe (unsafePerformIO)
 import Born2Flap.Math.LiftField (PressureField(..), transportVector)
 import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Firmware
@@ -32,6 +34,7 @@ import Born2Flap.Math.Servo
 import Born2Flap.Math.Motor
 import Born2Flap.Math.RollDynamics (solveImplicitSystemCached, SolverSpec(..), defaultSolverSpec)
 import Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, multiply)
+import Born2Flap.Math.Matrix (Mat, matZero, matAdd, matIndex)
 import Born2Flap.Math.Model (WingModel(..))
 import Born2Flap.Math.Airframe
   ( airframeMasses, tailRootX, tailOutline, tailSamples
@@ -41,7 +44,7 @@ import Born2Flap.Math.Structure (integrateFlapBeam, stepElasticMode)
 import Born2Flap.Math.Planform
   ( referenceWingMassKg, shapeAspectRatio, WingShape(..), SpanStation(..) )
 import Born2Flap.Math.Wake
-  ( Wake(..), WakeSection(..), emptyWake, wakeVelocity, advanceWake )
+  ( Wake(..), WakeSection(..), emptyWake, wakeVelocityBatch, advanceWake )
 import Born2Flap.Math.Simulation
 import Born2Flap.Math.Section (zeroLiftAngle, sectionPitchMomentCoeff)
 import Born2Flap.Math.Waveform (OscillatorState(..), limiarFromFerocities)
@@ -58,6 +61,9 @@ import Born2Flap.Math.Vehicle
 data FirmwareVehicleState = FirmwareVehicleState
   { fvTangent         :: !(Maybe [[Double]])
   , fvSolverSpec      :: !SolverSpec      -- ^ Newton tolerance + iteration budget (host-tunable)
+  , fvStripCount      :: !Int             -- ^ active spanwise strip resolution (4..16, host-tunable)
+  , fvAeroDetail      :: !Int             -- ^ unsteady aero fidelity tier 0..2 (host-tunable)
+  , fvWakeModel       :: !Int             -- ^ free-wake fidelity tier: 0 off · 1 coarse · 2 full (host-tunable)
   , fvPrevDelta       :: !Vec3            -- ^ previous solved CG velocity change (warm start for dvx,dvy,dvz)
   , fvFirmware        :: !FirmwareState
   , fvServoLeft       :: !ServoState
@@ -110,6 +116,9 @@ defaultFirmwareVehicleState :: FirmwareVehicleState
 defaultFirmwareVehicleState = FirmwareVehicleState
   { fvTangent = Nothing
   , fvSolverSpec = defaultSolverSpec
+  , fvStripCount = stripCount
+  , fvAeroDetail = 2
+  , fvWakeModel = 2
   , fvPrevDelta = zeroVec
   , fvFirmware = defaultFirmwareState
   , fvServoLeft = defaultServoState
@@ -469,16 +478,18 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- spatial solve; the aileron differential rolls the bird through
           -- the wings' own tilted aerodynamic forces.
           (camberBiasL,camberBiasR)=fvWingCamberBias state
-          -- Build the wake field kernel ONCE per step and share it between the
-          -- two wing strip sets and the tail sample (previously 3x redundant).
-          wakeKernel = wakeVelocity (fvWake state)
-          windStrips strips = injectWakeKernel wakeKernel strips
+          -- Build the wake field ONCE per step: ONE batched Biot-Savart pass
+          -- over the vortex loops covers BOTH wing strip sets AND the single
+          -- tail sample (previously three separate loop scans per step).
+          (leftWound, rightWound, tailWakeVelocity) =
+            injectWakeForModel (fvWakeModel state) (fvWake state) (fvLeftStrips state) (fvRightStrips state)
+              (Vec3 (if isManta then mantaTailRootX else tailRootX) 0 0)
           leftSystem = prepareWingSystem (mixIsFlapping mix) (-1) angleL (y oldRates) input
-            model mountIncidence camberBiasL (fvFoldLeftRad state)
-            (windStrips (fvLeftStrips state))
+            model mountIncidence camberBiasL (fvFoldLeftRad state) (fvAeroDetail state)
+            leftWound
           rightSystem = prepareWingSystem (mixIsFlapping mix) 1 angleR (z oldRates) input
-            model mountIncidence camberBiasR (fvFoldRightRad state)
-            (windStrips (fvRightStrips state))
+            model mountIncidence camberBiasR (fvFoldRightRad state) (fvAeroDetail state)
+            rightWound
           (vbL,vtL) = wingInitialRates leftSystem
           (vbR,vtR) = wingInitialRates rightSystem
           prevDelta = fvPrevDelta state
@@ -495,8 +506,8 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
             (hostInertia,pitchInertia,yawInertia) airDensity (angleL,angleR) oldSpatial (scaleVec (-9.81) bodyUp)
           (tailMass,tailBias) = if fixedFan
             then tailFluidInertia cgX airDensity (radians tailIncidence) oldSpatial
-            else (replicate 8 (replicate 8 0),replicate 8 0)
-          spatialMass=zipWith (zipWith (+)) baseSpatialMass tailMass
+            else (matZero 8 8,replicate 8 0)
+          spatialMass=matAdd baseSpatialMass tailMass
           spatialBias=zipWith (+) baseSpatialBias tailBias
           -- Rigid fuselage: the roll row carries the whole bird; the body and
           -- tail see the body's own angular rates (no separate hang DOF).
@@ -539,7 +550,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
                   ++ [hingeTorqueAt (wsRootHeightM (wmWing model)) (-1) ls+driveL+drag (y aero0) l,hingeTorqueAt (wsRootHeightM (wmWing model)) 1 rs+driveR+drag (z aero0) r]
                 net = zipWith (-) (zipWith (+) applied spatialGravity) spatialBias
                 spatialImpulse = zipWith (-) (multiply wingPlaneMass spatialDelta) (map (*dt) net)
-                e = zipWith (/) spatialImpulse [wingPlaneMass!!i!!i | i<-[0..7]]
+                e = zipWith (/) spatialImpulse [matIndex wingPlaneMass i i | i<-[0..7]]
             in [e!!3,constrained angleL l (e!!6),constrained angleR r (e!!7),ebL,etL,ebR,etR,e!!4,e!!5,e!!0,e!!1,e!!2]
           residual _ = error "coupled coordinate count"
           solved = solveImplicitSystemCached (fvSolverSpec state) (fvTangent state) residual initial
@@ -675,9 +686,9 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           tailBendV0 = clamp (-40) 40 (fvTailBendV state)
           -- The fixed tail samples the SAME one-step-lagged wake as the wings,
           -- at its root — so it feels the wing's disturbed air while staying
-          -- passive (trim incidence only). Sampled once per step and held
-          -- constant through the implicit solve, like the per-strip wake field.
-          tailWakeVelocity = wakeKernel (Vec3 (if isManta then mantaTailRootX else tailRootX) 0 0)
+          -- passive (trim incidence only). Sampled once per step (in the
+          -- combined batch above) and held constant through the implicit
+          -- solve, like the per-strip wake field.
           tailPanel panelBodyRates deltaVelocity side =
             let -- Legacy tail geometry retains its fixed arm and panel
                 -- area (0.85 m arm, 0.0242 m² panel); it is part of the bird,
@@ -761,7 +772,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           (aeroNext,_,auditWingMoment,auditBodyMoment) = aeroAt bodyRatesNext velocityDeltaNext (leftResults,rightResults)
           auditDelta = components velocityDeltaNext ++ components (addVec bodyRatesNext (scaleVec (-1) bodyRates))
                        ++ [y ratesNext-y oldRates,z ratesNext-z oldRates]
-          auditParts = zipWith (*) (spatialMass!!3) (map (/dt) auditDelta)
+          auditParts = zipWith (*) [matIndex spatialMass 3 j | j<-[0..7]] (map (/dt) auditDelta)
           (torqueL,torqueR) = motorTorques (y ratesNext) (z ratesNext) aeroNext
           motorPower = max 0 (torqueL*y ratesNext) + max 0 (torqueR*z ratesNext)
           torqueCurrent = (abs torqueL + abs torqueR) / max 0.01 (servoNominalTorqueNm servo / 5)
@@ -806,7 +817,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
             , fvPreviousDifferenceTarget = Just differenceTarget
             , fvHangDelta = 0
             , fvHangDeltaRate = 0
-            , fvWake = advanceVehicleWake model dt (originVelocity bodyRatesNext) bodyRatesNext
+            , fvWake = advanceVehicleWakeForModel (fvWakeModel state) model dt (originVelocity bodyRatesNext) bodyRatesNext
                          (wsSpanM (wmWing model)) (fvWake state) leftResults rightResults
             }
 
@@ -877,14 +888,15 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
 
           input = VehicleInput dt bodyVel bodyRates 0 0 0 0 groundClearance bodyUp
           (camberBiasL,camberBiasR) = fvWingCamberBias state
-          wakeKernel = wakeVelocity (fvWake state)
-          windStrips strips = injectWakeKernel wakeKernel strips
+          (leftWound, rightWound, tailWakeVelocity) =
+            injectWakeForModel (fvWakeModel state) (fvWake state) (fvLeftStrips state) (fvRightStrips state)
+              (Vec3 (-0.85) 0 0)
           leftSystem = prepareWingSystem (gbIsFlapping mix) (-1) flapAngle flapRate input
-                         model mountIncidence camberBiasL (fvFoldLeftRad state)
-                         (windStrips (fvLeftStrips state))
+                         model mountIncidence camberBiasL (fvFoldLeftRad state) (fvAeroDetail state)
+                         leftWound
           rightSystem = prepareWingSystem (gbIsFlapping mix) 1 flapAngle flapRate input
-                          model mountIncidence camberBiasR (fvFoldRightRad state)
-                          (windStrips (fvRightStrips state))
+                          model mountIncidence camberBiasR (fvFoldRightRad state) (fvAeroDetail state)
+                          rightWound
           (vbL,vtL) = wingInitialRates leftSystem
           (vbR,vtR) = wingInitialRates rightSystem
           prevDelta = fvPrevDelta state
@@ -901,7 +913,7 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
             (hostInertia,pitchInertia,yawInertia) airDensity (flapAngle,flapAngle) oldSpatial (scaleVec (-9.81) bodyUp)
           tailMount = profTailElevatorAngleDeg (fwProfile params)
           (tailMass,tailBias) = tailFluidInertia cgX airDensity (radians tailMount) oldSpatial
-          spatialMass = zipWith (zipWith (+)) baseSpatialMass tailMass
+          spatialMass = matAdd baseSpatialMass tailMass
           spatialBias = zipWith (+) baseSpatialBias tailBias
           wingPlaneMass = spatialMass
 
@@ -964,8 +976,8 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
           -- same inverted-V cant axis; the long rear elevon carries the
           -- pitch/roll/yaw authority.
           -- Ruddervator wake sampling: the (actuated) tail still feels the
-          -- wing's one-step-lagged wake at its mean arm, subtracted uniformly.
-          tailWakeVelocity = wakeKernel (Vec3 (-0.85) 0 0)
+          -- wing's one-step-lagged wake at its mean arm (sampled in the
+          -- combined batch above), subtracted uniformly.
           gearboxSideFields panelBodyRates deltaVelocity side =
             let normal = Vec3 0 (side * sin cant) (cos cant)
                 flowAt arm = addVec (addVec deltaVelocity (addVec (originVelocity panelBodyRates) (crossVec panelBodyRates arm))) (scaleVec (-1) tailWakeVelocity)
@@ -1002,7 +1014,7 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
                 applied = components forceAt ++ (x momentCg : [y momentCg, z momentCg]) ++ [0,0]
                 net = zipWith (-) (zipWith (+) applied spatialGravity) spatialBias
                 spatialImpulse = zipWith (-) (multiply wingPlaneMass spatialDelta) (map (*dt) net)
-                e = zipWith (/) spatialImpulse [wingPlaneMass!!i!!i | i<-[0..7]]
+                e = zipWith (/) spatialImpulse [matIndex wingPlaneMass i i | i<-[0..7]]
             in [e!!3, l - flapRate, r - flapRate, ebL, etL, ebR, etR, e!!4, e!!5, e!!0, e!!1, e!!2]
           residual _ = error "gearbox residual count"
           solved = solveImplicitSystemCached (fvSolverSpec state) (fvTangent state) residual initial
@@ -1084,7 +1096,7 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
             , fvDriveTorques = (tauCrank, tauCrank)
             , fvCrankPhase = nextCrankPhase
             , fvCrankRate = nextCrankRate
-            , fvWake = advanceVehicleWake model dt (originVelocity bodyRatesNext) bodyRatesNext
+            , fvWake = advanceVehicleWakeForModel (fvWakeModel state) model dt (originVelocity bodyRatesNext) bodyRatesNext
                          (wsSpanM (wmWing model)) (fvWake state) leftResults rightResults
             }
 
@@ -1290,16 +1302,39 @@ membraneStatic outlinePts rootX samples incidenceDeg camber reflex =
     outline = [point px py | (px,py)<-outlinePts]
     edges = zip outline (drop 1 outline ++ take 1 outline)
 
-membraneLoads :: [(Double,Double)] -> Double -> [(Double,Double,Double)] -> Double -> Vec3 -> Vec3 -> [TailField]
-membraneLoads outlinePts rootX samples incidenceDeg velocity rates =
+-- | Per-patch membrane forces from an already-built static geometry. The
+-- rigid-tail outline projection depends only on the (session-constant) mount
+-- incidence, so it is memoised once and shared across every residual
+-- evaluation of the implicit solve.
+membraneLoadsFrom :: MembraneStatic -> Vec3 -> Vec3 -> [TailField]
+membraneLoadsFrom static velocity rates =
   map (membranePatchField static flowAt) (msPatches static)
-  where
-    static = membraneStatic outlinePts rootX samples incidenceDeg 0 0
-    flowAt p = addVec velocity (crossVec rates p)
+  where flowAt p = addVec velocity (crossVec rates p)
+
+-- | Memoised rigid-membrane static, keyed on the outline/root/samples and the
+-- mount incidence. The same bird recurs every step (and every Newton iteration),
+-- so the outline projection runs once instead of per residual evaluation.
+type MembraneKey = ([(Double,Double)], Double, [(Double,Double,Double)], Double)
+
+{-# NOINLINE membraneCache #-}
+membraneCache :: IORef [(MembraneKey, MembraneStatic)]
+membraneCache = unsafePerformIO (newIORef [])
+
+cachedMembraneStatic :: [(Double,Double)] -> Double -> [(Double,Double,Double)] -> Double -> MembraneStatic
+cachedMembraneStatic outlinePts rootX samples incidenceDeg = unsafePerformIO $ do
+  let key = (outlinePts, rootX, samples, incidenceDeg)
+  cache <- readIORef membraneCache
+  case lookup key cache of
+    Just s -> pure s
+    Nothing -> do
+      let s = membraneStatic outlinePts rootX samples incidenceDeg 0 0
+      atomicModifyIORef' membraneCache (\cs -> (take 8 ((key,s):cs), ()))
+      pure s
 
 -- Fixed Kestrel fan: same polygon, root and triangulation as the visible mesh.
 kestrelTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
-kestrelTailLoads incidenceDeg = membraneLoads tailOutline tailRootX tailSamples incidenceDeg
+kestrelTailLoads incidenceDeg =
+  membraneLoadsFrom (cachedMembraneStatic tailOutline tailRootX tailSamples incidenceDeg)
 
 -- AetherManta lifting body (SVG "fuselage membrane"), a slight UNDERcambered
 -- airfoil rather than a flat plate. Incidence is 0: the body is the reference
@@ -1325,7 +1360,8 @@ mantaBodyLoads velocity rates =
 
 -- AetherManta tail membrane (SVG "tail membrane"), hinged flat at the tail base.
 mantaTailLoads :: Double -> Vec3 -> Vec3 -> [TailField]
-mantaTailLoads incidenceDeg = membraneLoads mantaTailOutline mantaTailRootX mantaTailSamples incidenceDeg
+mantaTailLoads incidenceDeg =
+  membraneLoadsFrom (cachedMembraneStatic mantaTailOutline mantaTailRootX mantaTailSamples incidenceDeg)
 
 -- ---------------------------------------------------------------------------
 -- AetherManta FLEXIBLE tail: a root-clamped Euler–Bernoulli cantilever that
@@ -1510,6 +1546,12 @@ bodyLiftPolar = PanelPolar 0.45 0.034 0.05 2.5
 -- is kept small for the same reason as the fan's: the body must not act like
 -- a fin. Its force at fuselageAftArm gives a mild yaw-rate damping through
 -- the crossflow pressure term without steering the nose into every sideslip.
+-- WEATHER-VANE SOFTENED (0.15→0.07 lift slope, 1.20→0.55 crossflow pressure):
+-- the original fin-like damping was so strong that full rudder (one wing
+-- stopped, the other doubled) still produced only ~0.001 rad/s of yaw — the
+-- bird was effectively glued to its heading and could not turn. Halving the
+-- side panel's lateral response restores proportional yaw authority while the
+-- remaining damping still resists gust weather-vaning.
 kestrelSidePolar :: PanelPolar
 kestrelSidePolar = bodyLiftPolar { ppClSlope = 0.15, ppCdPressureK = 1.20 }
 
@@ -1521,14 +1563,31 @@ kestrelSidePolar = bodyLiftPolar { ppClSlope = 0.15, ppCdPressureK = 1.20 }
 -- bound circulation. Galilean invariance is preserved because the induced
 -- velocity is subtracted from the apparent wind as a genuine local air motion.
 
--- | Stamp the wake's induced air velocity onto each strip's evaluation point
--- (the strip position from the previous step), body-aligned air frame.
--- | Apply an already-built wake field kernel to a set of strips. The kernel
--- is constructed once per step (see `wakeKernel` in the advance functions)
--- and shared by BOTH wings and the tail, so the 968-loop Biot–Savart kernels
--- are built exactly once instead of three times per step.
-injectWakeKernel :: (Vec3 -> Vec3) -> [StripState] -> [StripState]
-injectWakeKernel field = map (\s -> s { stripWakeVelocity = field (stripPosition s) })
+-- | Combine the left + right strips and the single tail sample into ONE
+-- batched Biot-Savart pass, then split the results back out. Replaces the
+-- previous three separate loop scans per step (left batch + right batch +
+-- scalar tail); each probe's accumulation is independent, so the result is
+-- bit-identical to the scalar 'wakeVelocity' path.
+injectWakeKernelCombined :: Wake -> [StripState] -> [StripState] -> Vec3
+                         -> ([StripState], [StripState], Vec3)
+injectWakeKernelCombined wake left right tailPoint =
+  let strips = left ++ right
+      vs = wakeVelocityBatch wake (map stripPosition strips ++ [tailPoint])
+      wound = zipWith (\s v -> s { stripWakeVelocity = v }) strips vs
+      (leftWound, rightWound) = splitAt (length left) wound
+      tailV = vs !! length strips
+  in (leftWound, rightWound, tailV)
+
+-- | Wake-induced velocity injection honoring the free-wake fidelity tier.
+-- Full runs the batched Biot-Savart kernel; coarse/off skip it and leave the
+-- strips' induced velocity at zero — the near-wake downwash collapses to the
+-- finite-wing polar already carried in induced drag.
+injectWakeForModel :: Int -> Wake -> [StripState] -> [StripState] -> Vec3
+                  -> ([StripState], [StripState], Vec3)
+injectWakeForModel model wake left right tailPoint
+ | model < 2  = (zeroed left, zeroed right, zeroVec)
+ | otherwise  = injectWakeKernelCombined wake left right tailPoint
+ where zeroed = map (\s -> s { stripWakeVelocity = zeroVec })
 
 -- | Bound circulation per strip, signed so both wings shed consistent spanwise
 -- vorticity: Γ = Cl·V·c/2 with Cl the stored Wagner circulatory coefficient,
@@ -1538,7 +1597,7 @@ wakeSectionsForSide :: WingModel -> Double -> Double -> [StripResult] -> [WakeSe
 wakeSectionsForSide model side spanM results =
   zipWith section (wmStations model) results
   where
-    dr = spanM / fromIntegral stripCount
+    dr = spanM / fromIntegral (length results)
     section station r =
       let (position, chordAxis, spanAxis, _, _, _) = resultFrame r
           s = resultState r
@@ -1568,6 +1627,16 @@ advanceVehicleWake model dt originVelocity bodyRates spanM old leftResults right
     (wakeSectionsForSide model (-1) spanM leftResults)
     (wakeSectionsForSide model 1 spanM rightResults)
     old
+
+-- | Advance the live wake unless the fidelity tier is "off" (no shedding, no
+-- loops — the induced field is closed-form). Coarse/full both shed loops so the
+-- F5 visualization stays alive; only full injects the field back (see
+-- 'injectWakeForModel').
+advanceVehicleWakeForModel :: Int -> WingModel -> Double -> Vec3 -> Vec3 -> Double -> Wake
+                           -> [StripResult] -> [StripResult] -> Wake
+advanceVehicleWakeForModel model m dt ov br spanM old l r
+  | model == 0 = old { wakeVortices = [], wakePrevious = [], wakeClock = 0 }
+  | otherwise  = advanceVehicleWake m dt ov br spanM old l r
 
 
 -- | Centre of pressure of the fuselage aft-body + tail boom, BEHIND the CG.

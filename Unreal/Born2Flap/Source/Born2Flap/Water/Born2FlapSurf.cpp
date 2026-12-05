@@ -289,6 +289,30 @@ void ABorn2FlapSurf::Tick(float Dt)
     if (BuiltNX!=NX || BuiltNY!=NY || BuiltWaves!=Waves)
         BuildSurfMesh(NX,NY,Waves);
 
+    // Rock spray: exactly one burst per crest passage per rock (rising-edge
+    // hysteresis). The GPU draws the rock shatter; the CPU only detects the
+    // impact for the pooled Niagara burst.
+    if (Director)
+    {
+        const TArray<AShiomoriWaterDirector::FRockInfo>& Rocks=Director->GetRocks();
+        if (RockLastPass.Num()!=Rocks.Num()) RockLastPass.SetNumZeroed(Rocks.Num());
+        for (int32 RI=0;RI<Rocks.Num();++RI)
+        {
+            const auto& R=Rocks[RI];
+            if (R.ShoreDist < -400. || R.ShoreDist > 6200.) continue;
+            double Pass=0.;
+            for (int W=0;W<Waves;++W)
+            {
+                const double DF=Born2FlapSurf::Front(R.X,Time,W)-R.ShoreDist;
+                const double SigY=95.+R.Radius*.7;
+                Pass=FMath::Max(Pass,FMath::Exp(-(DF*DF)/(2.*SigY*SigY)));
+            }
+            if (Pass>0.45f && RockLastPass[RI]<=0.45f)
+                Director->BurstRockSpray(RI);
+            RockLastPass[RI]=Pass;
+        }
+    }
+
     // Keep the Gerstner-connected curling mesh. Desktop fluid provides the
     // secondary foam and spray instead of the old fixed shoreline anchors.
     const bool bFluidFoam=ABorn2FlapFluidWater::HasActiveSurface(GetWorld());
@@ -404,29 +428,7 @@ void ABorn2FlapSurf::Tick(float Dt)
         else if (FxOn[18]) { MistFX->Deactivate(); FxOn[18]=false; }
     }
 
-    // Rock spray: exactly one burst per crest passage per rock (rising-edge
-    // hysteresis). The GPU draws the rock shatter; the CPU only detects the
-    // impact for the pooled Niagara burst.
-    if (Director)
-    {
-        const TArray<AShiomoriWaterDirector::FRockInfo>& Rocks=Director->GetRocks();
-        if (RockLastPass.Num()!=Rocks.Num()) RockLastPass.SetNumZeroed(Rocks.Num());
-        for (int32 RI=0;RI<Rocks.Num();++RI)
-        {
-            const auto& R=Rocks[RI];
-            if (R.ShoreDist < -400. || R.ShoreDist > 6200.) continue;
-            double Pass=0.;
-            for (int W=0;W<Waves;++W)
-            {
-                const double DF=Born2FlapSurf::Front(R.X,Time,W)-R.ShoreDist;
-                const double SigY=95.+R.Radius*.7;
-                Pass=FMath::Max(Pass,FMath::Exp(-(DF*DF)/(2.*SigY*SigY)));
-            }
-            if (Pass>0.45f && RockLastPass[RI]<=0.45f)
-                Director->BurstRockSpray(RI);
-            RockLastPass[RI]=Pass;
-        }
-    }
+
 }
 
 bool ABorn2FlapSurf::ValidateGeometry() const

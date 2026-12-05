@@ -1,6 +1,6 @@
 # Build both sides of the physics ABI together before launching Unreal.
 param(
-    [string]$EngineRoot = 'V:\UE_5.8',
+    [string]$EngineRoot = 'V:\UE_5.8\UE_5.8',
     [string]$GhcBin = 'V:\Born2FlapTools\ghcup\bin',
     [string]$CabalDir = 'V:\Born2FlapTools\cabal'
 )

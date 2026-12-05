@@ -20,6 +20,7 @@ library
       Born2Flap.Math.Waveform
       Born2Flap.Math.Vehicle
       Born2Flap.Math.Wake
+      Born2Flap.Math.Matrix
       Born2Flap.Math.Firmware
       Born2Flap.Math.Servo
       Born2Flap.Math.Motor
@@ -34,9 +35,11 @@ library
       Born2Flap.Math.ResponsePhase
       Born2Flap.Math.Simulation
   hs-source-dirs: src
+  c-sources: cbits/wake_batch.c
   build-depends:
       base >=4.17 && <5
     , array
+    , ghc-prim
     , directory
     , filepath
   default-language: GHC2021
@@ -63,6 +66,7 @@ foreign-library born2flap_math
       Born2Flap.Math.B2fModel
       Born2Flap.Math.ModelCatalog
       Born2Flap.Math.Waveform
+      Born2Flap.Math.Matrix
       Born2Flap.Math.Firmware
       Born2Flap.Math.Servo
       Born2Flap.Math.Motor
@@ -74,9 +78,9 @@ foreign-library born2flap_math
       Born2Flap.Math.Wake
       Born2Flap.Math.PhaseEnvelope
       Born2Flap.Math.ResponsePhase
-  c-sources: cbits/bridge.c
+  c-sources: cbits/bridge.c, cbits/wake_batch.c
   hs-source-dirs: src
-  build-depends: base >=4.17 && <5
+  build-depends: base >=4.17 && <5, ghc-prim, array
   default-language: GHC2021
   ghc-options: -Wall -Wcompat -O2
 
@@ -142,6 +146,13 @@ executable born2flap-diffroll-probe
 
 executable born2flap-yaw-cycle-probe
   main-is: YawCycleProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1
+
+executable born2flap-yaw-wake-probe
+  main-is: YawWakeProbe.hs
   hs-source-dirs: test
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021

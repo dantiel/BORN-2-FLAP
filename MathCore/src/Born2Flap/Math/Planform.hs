@@ -32,6 +32,8 @@ module Born2Flap.Math.Planform
     -- * Derived geometry (sweep implicit)
   , shapeLeadingEdgeX
   , shapeChord
+  , shapeStations
+  , stationFieldFrom
   , shapeSweepRad
   , shapeTwistRad
   , shapeDihedralRad
@@ -278,10 +280,17 @@ shapeStationsAt wp n
       ]
 
 -- | Interpolate a scalar station field at a span fraction (linear in fraction).
-stationField :: (ShapeStation -> Double) -> WingShape -> Double -> Double
-stationField f wp frac =
-  let sts = normalise (wsStations wp)
-      c = clamp 0 1 frac
+-- | The normalized station polyline (sorted, de-duplicated, finite-only).
+-- A pure function of the wing, but recomputing it inside every per-strip or
+-- per-step interpolation was a real cost; callers hoist it once.
+shapeStations :: WingShape -> [ShapeStation]
+shapeStations = normalise . wsStations
+
+-- | Interpolate a scalar station field at a span fraction over an
+-- ALREADY-normalized station list (see 'shapeStations').
+stationFieldFrom :: (ShapeStation -> Double) -> [ShapeStation] -> Double -> Double
+stationFieldFrom f sts frac =
+  let c = clamp 0 1 frac
   in case sts of
        []  -> 0
        [s] -> f s
@@ -290,6 +299,9 @@ stationField f wp frac =
                   b = sts !! (i + 1)
                   t = clamp 0 1 ((c - ssFraction a) / max 1.0e-9 (ssFraction b - ssFraction a))
               in lerp (f a) (f b) t
+
+stationField :: (ShapeStation -> Double) -> WingShape -> Double -> Double
+stationField f wp frac = stationFieldFrom f (shapeStations wp) frac
 
 -- | Index of the segment bracketing fraction @c@ (0..n-2).
 segmentIndex :: [ShapeStation] -> Double -> Int

@@ -11,8 +11,16 @@ float inside=smoothstep(0,.025,uv.x)*(1-smoothstep(.975,1,uv.x))
             *smoothstep(0,.025,uv.y)*(1-smoothstep(.975,1,uv.y));
 float4 field=Grid.SampleLevel(GridSampler,clamp(uv,0.001,0.999),0);
 float concentration=max(0,field.b);
+// Empty water and pixels outside the finite solver patch need no bubble noise.
+[branch] if(Enabled<.001 || inside<.001 || SurfaceMask<.001 || (concentration<.003 && field.a<.003))
+    return float4(Original,Opacity*SurfaceMask);
 struct FoamNoise {
-    float Hash(float2 p) { return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453); }
+    float Hash(float2 p) {
+        uint2 c=asuint(int2(p));
+        uint h=c.x*1664525u+c.y*1013904223u;
+        h^=h>>16; h*=2246822519u; h^=h>>13;
+        return float(h & 0x00ffffffu)/16777216.0;
+    }
     float Value(float2 p) {
         float2 i=floor(p),f=frac(p);f=f*f*(3-2*f);
         return lerp(lerp(Hash(i),Hash(i+float2(1,0)),f.x),lerp(Hash(i+float2(0,1)),Hash(i+1),f.x),f.y);
@@ -25,12 +33,26 @@ FoamNoise N;
 float2 q=field.rg;
 q+=float2(N.Value(q*.19),N.Value(q*.19+17))*3.5;
 float n=.53*N.Value(q*.63)+.29*N.Value(q*1.51)+.18*N.Value(q*3.71);
-float strands=1-smoothstep(.025,.105,abs(n-.5));
-float film=smoothstep(.018,.19,concentration)*strands*.78;
-float churn=smoothstep(.28,.78,concentration)*smoothstep(.38,.66,n)*.65;
-float coverage=saturate(film+churn)*inside*Enabled*SurfaceMask;
-float3 foam=float3(.82,.88,.92)/max(Exposure,.0001);
-return float4(lerp(Original,foam,coverage),max(Opacity,coverage*.96));
+float2 r=float2(q.y,-q.x)+float2(31.7,79.3);
+float m=.57*N.Value(r*.57)+.27*N.Value(r*1.37)+.16*N.Value(r*3.13);
+// Intersecting contour families form one branching network, not detached
+// closed islands. Compression thickens its junctions; expansion opens holes.
+float border=min(abs(n-.5),abs(m-.5));
+float width=lerp(.012,.065,smoothstep(.02,.65,concentration));
+float aa=max(fwidth(border)*1.25,.006);
+float strands=1-smoothstep(width,width+aa,border);
+float film=smoothstep(.006,.13,concentration)*strands*.88;
+float churn=smoothstep(.32,.85,concentration)*.38;
+// Dense, freshly aerated water at the lip opens into strands as freshness
+// decays during transport. Fine variation never cuts holes in the fresh band.
+float fresh=smoothstep(.04,.60,saturate(field.a));
+// Multiscale cellular churn travels with the advected coordinates. Dense
+// coverage remains continuous, while rolling light/shadow reveals aeration.
+float boil=.52*N.Value(q*2.7)+.30*N.Value(q*7.3)+.18*N.Value(q*17.1);
+float aerated=.90+.095*smoothstep(.15,.80,boil);
+float coverage=lerp(saturate(film+churn),aerated,fresh)*inside*Enabled*SurfaceMask;
+float3 foam=float3(.82,.88,.92)*lerp(1, .72+.34*boil,fresh)/max(Exposure,.0001);
+return float4(lerp(Original,foam,coverage),max(Opacity*SurfaceMask,coverage*.96));
 """
     if existing:
         existing.set_editor_property('code',code)
@@ -41,6 +63,8 @@ return float4(lerp(Original,foam,coverage),max(Opacity,coverage*.96));
             mask=surface_mask or L.create_material_expression(m,u.MaterialExpressionConstant)
             if not surface_mask:mask.set_editor_property('r',1)
             assert L.connect_material_expressions(mask,'',existing,'SurfaceMask')
+        if surface_mask:
+            assert L.connect_material_expressions(surface_mask,'',existing,'SurfaceMask')
         return
     def node(kind,**props):
         n=L.create_material_expression(m,getattr(u,'MaterialExpression'+kind))

@@ -4,6 +4,11 @@
 #include "wasmtime.h"
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
+#include <cstddef>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 static const uint8_t* const kBorn2FlapMathWasm = born2flap_math_wasm;
 static const uint32_t kBorn2FlapMathWasmLen = born2flap_math_wasm_len;
 namespace {
@@ -27,6 +32,10 @@ wasmtime_func_t FnSetStripWind{}; wasmtime_func_t FnTransportAirfields{};
 wasmtime_func_t FnGetTailIncidence{}; wasmtime_func_t FnGetTailFields{};
 wasmtime_func_t FnGetExternalForce{}; wasmtime_func_t FnSetMassFrame{};
 wasmtime_func_t FnSetWingCamberBias{}; wasmtime_func_t FnSetSolverQuality{};
+wasmtime_func_t FnSetWakeResolution{};
+wasmtime_func_t FnSetStripResolution{}; wasmtime_func_t FnSetAeroDetail{};
+wasmtime_func_t FnSetWakeModel{};
+wasmtime_func_t FnGetStripCount{};
 wasmtime_func_t FnGetMassProperties{}; wasmtime_func_t FnGetWakeLoops{};
 wasmtime_func_t FnGetWakeField{}; wasmtime_func_t FnGetBodyFields{};
 wasmtime_func_t FnGetTailBend{}; wasmtime_func_t FnGetTailBendShape{};
@@ -47,18 +56,57 @@ uint8_t* WasmMemory(size_t* outSize) {
 }
 static wasmtime_val_t VI32(int32_t v) { wasmtime_val_t r{}; r.kind = WASMTIME_I32; r.of.i32 = v; return r; }
 static wasmtime_val_t VF64(double v) { wasmtime_val_t r{}; r.kind = WASMTIME_F64; r.of.f64 = v; return r; }
+static void B2FLog(const char* msg) {
+    if (!msg) return;
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_ERROR, "B2FMathWasm", "%s", msg);
+#else
+    std::fprintf(stderr, "[B2FMathWasm] %s\n", msg);
+#endif
+}
+static void B2FLogVec(const wasm_byte_vec_t* v, const char* prefix) {
+    if (!v || !v->data) return;
+    char buf[1024];
+    size_t len = v->size < sizeof(buf) - 1 ? v->size : sizeof(buf) - 1;
+    std::memcpy(buf, v->data, len);
+    buf[len] = 0;
+    char full[1150];
+    std::snprintf(full, sizeof(full), "%s%s", prefix, buf);
+    B2FLog(full);
+}
+static void B2FLogErr(const wasmtime_error_t* err) {
+    wasm_name_t m{};
+    wasmtime_error_message(err, &m);
+    B2FLogVec(&m, "wasmtime error: ");
+    wasm_byte_vec_delete(&m);
+}
+static void B2FLogTrap(const wasm_trap_t* trap) {
+    wasm_message_t m{};
+    wasm_trap_message(trap, &m);
+    B2FLogVec(&m, "wasm trap: ");
+    wasm_byte_vec_delete(&m);
+}
+static std::ptrdiff_t B2FWasiStderr(void*, const unsigned char* data, size_t len) {
+    if (!data || !len) return 0;
+    char buf[1024];
+    size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
+    std::memcpy(buf, data, n);
+    buf[n] = 0;
+    B2FLog(buf);
+    return static_cast<std::ptrdiff_t>(len);
+}
 static int32_t CallI32(const wasmtime_func_t& fn, const wasmtime_val_t* a, size_t n) {
     wasmtime_val_t r{}; r.kind = WASMTIME_I32; wasm_trap_t* trap = nullptr;
     wasmtime_error_t* err = wasmtime_func_call(GContext, &fn, a, n, &r, 1, &trap);
-    if (err) { wasmtime_error_delete(err); return 0; }
-    if (trap) { wasm_trap_delete(trap); return 0; }
+    if (err) { B2FLogErr(err); wasmtime_error_delete(err); return 0; }
+    if (trap) { B2FLogTrap(trap); wasm_trap_delete(trap); return 0; }
     return r.of.i32;
 }
 static double CallF64(const wasmtime_func_t& fn, const wasmtime_val_t* a, size_t n) {
     wasmtime_val_t r{}; r.kind = WASMTIME_F64; wasm_trap_t* trap = nullptr;
     wasmtime_error_t* err = wasmtime_func_call(GContext, &fn, a, n, &r, 1, &trap);
-    if (err) { wasmtime_error_delete(err); return 0.0; }
-    if (trap) { wasm_trap_delete(trap); return 0.0; }
+    if (err) { B2FLogErr(err); wasmtime_error_delete(err); return 0.0; }
+    if (trap) { B2FLogTrap(trap); wasm_trap_delete(trap); return 0.0; }
     return r.of.f64;
 }
 static WasmPtr CallPtr(const wasmtime_func_t& fn, const wasmtime_val_t* a, size_t n) {
@@ -67,8 +115,8 @@ static WasmPtr CallPtr(const wasmtime_func_t& fn, const wasmtime_val_t* a, size_
 static void CallVoid(const wasmtime_func_t& fn, const wasmtime_val_t* a, size_t n) {
     wasm_trap_t* trap = nullptr;
     wasmtime_error_t* err = wasmtime_func_call(GContext, &fn, a, n, nullptr, 0, &trap);
-    if (err) wasmtime_error_delete(err);
-    if (trap) wasm_trap_delete(trap);
+    if (err) { B2FLogErr(err); wasmtime_error_delete(err); }
+    if (trap) { B2FLogTrap(trap); wasm_trap_delete(trap); }
 }
 WasmPtr AllocWasm(size_t bytes) {
     if (!IsValid(FnMalloc) || bytes == 0) return 0;
@@ -119,6 +167,17 @@ bool LoadWasm() {
     {
         wasi_config_t* wasi = wasi_config_new();
         if (!wasi) return false;
+        // Route GHC's RTS diagnostics (barf/errorBelch -> WASI stderr) to logcat
+        // so heap/stack exhaustion and unhandled exceptions are visible on-device
+        // instead of dying silently via WASI proc_exit.
+        wasi_config_set_stderr_custom(wasi, B2FWasiStderr, nullptr, nullptr);
+        // NOTE: RTS options (-A32m/-M1g) are NOT set via the GHCRTS env var
+        // here — this reactor is built -no-hs-main and bridge.c's
+        // b2f_math_runtime_init() calls hs_init_with_rtsopts(), which is what
+        // actually enables RtsOptsAll. Registering GHCRTS here would instead be
+        // rejected by the RTS ("Most RTS options are disabled. Use
+        // hs_init_with_rtsopts() to enable them.") because plain hs_init() runs
+        // with RtsOptsSafeOnly. The flags live in bridge.c.
         // wasmtime_context_set_wasi takes ownership of `wasi` (even on error).
         err = wasmtime_context_set_wasi(GContext, wasi);
         if (err) { wasmtime_error_delete(err); return false; }
@@ -155,6 +214,11 @@ bool LoadWasm() {
     Resolve("b2f_math_set_mass_frame", &FnSetMassFrame);
     Resolve("b2f_math_set_wing_camber_bias", &FnSetWingCamberBias);
     Resolve("b2f_math_set_solver_quality", &FnSetSolverQuality);
+    Resolve("b2f_math_set_wake_resolution", &FnSetWakeResolution);
+    Resolve("b2f_math_set_strip_resolution", &FnSetStripResolution);
+    Resolve("b2f_math_set_aero_detail", &FnSetAeroDetail);
+    Resolve("b2f_math_set_wake_model", &FnSetWakeModel);
+    Resolve("b2f_math_get_strip_count", &FnGetStripCount);
     Resolve("b2f_math_get_mass_properties", &FnGetMassProperties);
     Resolve("b2f_math_get_wake_loops", &FnGetWakeLoops);
     Resolve("b2f_math_get_wake_field", &FnGetWakeField);
@@ -166,7 +230,9 @@ bool LoadWasm() {
     Resolve("b2f_math_get_gearbox_elevons", &FnGetGearboxElevons);
     Resolve("b2f_math_set_articulation", &FnSetArticulation);
     Resolve("b2f_math_get_articulation", &FnGetArticulation);
-    return IsValid(FnMalloc) && IsValid(FnFree) && IsValid(FnRuntimeInit);
+    bool ok = IsValid(FnMalloc) && IsValid(FnFree) && IsValid(FnRuntimeInit);
+    B2FLog(ok ? "LoadWasm: success" : "LoadWasm: missing core symbols");
+    return ok;
 }
 } // namespace
 extern "C" {
@@ -178,9 +244,13 @@ B2F_API uint32_t b2f_math_abi_version() {
     return static_cast<uint32_t>(CallI32(FnAbiVersion, nullptr, 0));
 }
 B2F_API int32_t b2f_math_runtime_init() {
-    if (!GEngine && !LoadWasm()) return 0;
-    if (!IsValid(FnRuntimeInit)) return 1;
-    return CallI32(FnRuntimeInit, nullptr, 0);
+    if (!GEngine && !LoadWasm()) { B2FLog("runtime_init: LoadWasm failed"); return 0; }
+    if (!IsValid(FnRuntimeInit)) { B2FLog("runtime_init: FnRuntimeInit unresolved"); return 1; }
+    B2FLog("runtime_init: calling wasm hs_init...");
+    int32_t r = CallI32(FnRuntimeInit, nullptr, 0);
+    char dbg[64]; std::snprintf(dbg, sizeof(dbg), "runtime_init: returned %d", (int)r);
+    B2FLog(dbg);
+    return r;
 }
 B2F_API void b2f_math_runtime_shutdown() {
     if (IsValid(FnRuntimeShutdown)) CallVoid(FnRuntimeShutdown, nullptr, 0);
@@ -206,12 +276,15 @@ B2F_API int32_t b2f_math_step_vehicle(B2F_MathContext* context,
     Pull(o, *output); Free(in); Free(o); return r;
 }
 B2F_API B2F_MathContext* b2f_math_create_firmware_vehicle(const B2F_FirmwareConfig* config) {
-    if (!GEngine && !LoadWasm()) return nullptr;
-    if (!IsValid(FnCreateFirmwareVehicle) || !config) return nullptr;
+    if (!GEngine && !LoadWasm()) { B2FLog("create_fv: LoadWasm failed"); return nullptr; }
+    if (!IsValid(FnCreateFirmwareVehicle) || !config) { B2FLog("create_fv: unresolved or null config"); return nullptr; }
+    B2FLog("create_fv: calling wasm...");
     WasmPtr cfg = Push(*config);
     wasmtime_val_t a[1] = { VI32((int32_t)cfg) };
     WasmPtr ctx = CallPtr(FnCreateFirmwareVehicle, a, 1);
     Free(cfg);
+    char dbg[64]; std::snprintf(dbg, sizeof(dbg), "create_fv: returned ctx=%u", (unsigned)ctx);
+    B2FLog(dbg);
     return reinterpret_cast<B2F_MathContext*>(static_cast<uintptr_t>(ctx));
 }
 B2F_API void b2f_math_destroy_firmware_vehicle(B2F_MathContext* context) {
@@ -223,10 +296,16 @@ B2F_API void b2f_math_destroy_firmware_vehicle(B2F_MathContext* context) {
 B2F_API int32_t b2f_math_step_firmware_vehicle(B2F_MathContext* context,
     const B2F_PilotInput* pilot, const B2F_BodyState* body, B2F_FirmwareOutput* output) {
     if (!context || !IsValid(FnStepFirmwareVehicle) || !pilot || !body || !output) return 0;
+    static int stepDbgCount = 0;
+    char dbg[64];
+    if (stepDbgCount < 3) { std::snprintf(dbg, sizeof(dbg), "step_fv: call %d entering", stepDbgCount); B2FLog(dbg); }
     WasmPtr p = Push(*pilot); WasmPtr b = Push(*body); B2F_FirmwareOutput out{}; WasmPtr o = Push(out);
     wasmtime_val_t a[4] = { VI32((int32_t)CtxPtr(context)), VI32((int32_t)p), VI32((int32_t)b), VI32((int32_t)o) };
     int32_t r = CallI32(FnStepFirmwareVehicle, a, 4);
-    Pull(o, *output); Free(p); Free(b); Free(o); return r;
+    Pull(o, *output); Free(p); Free(b); Free(o);
+    if (stepDbgCount < 3) { std::snprintf(dbg, sizeof(dbg), "step_fv: call %d returned %d", stepDbgCount, (int)r); B2FLog(dbg); }
+    stepDbgCount++;
+    return r;
 }
 B2F_API int32_t b2f_math_set_stabilization(B2F_MathContext* context, uint32_t enabled) {
     if (!context || !IsValid(FnSetStabilization)) return 0;
@@ -355,6 +434,31 @@ B2F_API int32_t b2f_math_set_solver_quality(B2F_MathContext* context, double tol
     if (!context || !IsValid(FnSetSolverQuality)) return 0;
     wasmtime_val_t a[3] = { VI32((int32_t)CtxPtr(context)), VF64(tolerance), VI32(max_iterations) };
     return CallI32(FnSetSolverQuality, a, 3);
+}
+B2F_API int32_t b2f_math_set_wake_resolution(B2F_MathContext* context, double shed_hz, double lifespan) {
+    if (!context || !IsValid(FnSetWakeResolution)) return 0;
+    wasmtime_val_t a[3] = { VI32((int32_t)CtxPtr(context)), VF64(shed_hz), VF64(lifespan) };
+    return CallI32(FnSetWakeResolution, a, 3);
+}
+B2F_API int32_t b2f_math_set_strip_resolution(B2F_MathContext* context, int32_t n) {
+    if (!context || !IsValid(FnSetStripResolution)) return 0;
+    wasmtime_val_t a[2] = { VI32((int32_t)CtxPtr(context)), VI32(n) };
+    return CallI32(FnSetStripResolution, a, 2);
+}
+B2F_API int32_t b2f_math_set_aero_detail(B2F_MathContext* context, int32_t detail) {
+    if (!context || !IsValid(FnSetAeroDetail)) return 0;
+    wasmtime_val_t a[2] = { VI32((int32_t)CtxPtr(context)), VI32(detail) };
+    return CallI32(FnSetAeroDetail, a, 2);
+}
+B2F_API int32_t b2f_math_set_wake_model(B2F_MathContext* context, int32_t model) {
+    if (!context || !IsValid(FnSetWakeModel)) return 0;
+    wasmtime_val_t a[2] = { VI32((int32_t)CtxPtr(context)), VI32(model) };
+    return CallI32(FnSetWakeModel, a, 2);
+}
+B2F_API int32_t b2f_math_get_strip_count(B2F_MathContext* context) {
+    if (!context || !IsValid(FnGetStripCount)) return 0;
+    wasmtime_val_t a[1] = { VI32((int32_t)CtxPtr(context)) };
+    return CallI32(FnGetStripCount, a, 1);
 }
 B2F_API int32_t b2f_math_get_mass_properties(B2F_MathContext* context, double cg_x_m, B2F_MassProperties* output) {
     if (!context || !IsValid(FnGetMassProperties) || !output) return 0;

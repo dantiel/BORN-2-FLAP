@@ -47,8 +47,9 @@ ABorn2FlapFluidWater::ABorn2FlapFluidWater()
     FluidComponent->SetAutoActivate(false);
     FluidComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     FluidComponent->SetCastShadow(false);
-    // Water precedes translucent bird membranes; must not paint over them.
-    FluidComponent->TranslucencySortPriority = -10;
+    // Only airborne secondary sprites render here. Draw after the curl (-10),
+    // before bird membranes (0); sharing the curl priority buried the spray.
+    FluidComponent->TranslucencySortPriority = -5;
 
     FluidSystem = TSoftObjectPtr<UNiagaraSystem>(
         FSoftObjectPath(TEXT("/Game/Shiomori/Fluid/NS_ShiomoriFluidWater.NS_ShiomoriFluidWater")));
@@ -160,6 +161,20 @@ void ABorn2FlapFluidWater::LogExposedParameters() const
 void ABorn2FlapFluidWater::BindFoamSurface()
 {
     const auto Origin=FluidComponent->GetComponentLocation();
+    const bool bEnabled=IsFluidWaterEnabled() && bPositioned;
+    FoamSurfaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});
+    // The RT changes contents on the GPU, not its object identity. Discover
+    // the two surfaces once; don't walk every world actor four times a second.
+    const int32 PreviouslyBound=FoamSurfaceMaterials.Num();
+    bool bHasOcean=false,bHasCurl=false;
+    for(const auto& Weak:FoamSurfaceMaterials)
+        if(const auto* M=Weak.Get())
+        {
+            bHasOcean|=M->GetMaterial()->GetName()==TEXT("M_Water");
+            bHasCurl|=M->GetMaterial()->GetName()==TEXT("M_BreakingSurf");
+        }
+    if(!bHasOcean || !bHasCurl)
+    {
     for(TActorIterator<AActor> It(GetWorld());It;++It)
     {
         TInlineComponentArray<UMeshComponent*> Components(*It);
@@ -172,12 +187,21 @@ void ABorn2FlapFluidWater::BindFoamSurface()
                     auto* MID=Cast<UMaterialInstanceDynamic>(Material);
                     if(!MID) MID=Component->CreateDynamicMaterialInstance(Slot);
                     if(!MID) continue;
-                    MID->SetTextureParameterValue(TEXT("SurfFoamGrid"),SurfRenderTarget);
-                    MID->SetVectorParameterValue(TEXT("SurfFoamOrigin"),FLinearColor(Origin.X,Origin.Y,Origin.Z,0));
-                    MID->SetVectorParameterValue(TEXT("SurfFoamSize"),FLinearColor(24000,12000,0,0));
-                    MID->SetScalarParameterValue(TEXT("SurfFoamEnabled"),IsFluidWaterEnabled() && bPositioned?1.f:0.f);
+                    FoamSurfaceMaterials.AddUnique(MID);
                 }
     }
+    }
+    if(PreviouslyBound==FoamSurfaceMaterials.Num() && FoamBoundOrigin.Equals(Origin) && bFoamBoundEnabled==bEnabled) return;
+    for(auto& WeakMaterial:FoamSurfaceMaterials)
+        if(auto* MID=WeakMaterial.Get())
+        {
+            MID->SetTextureParameterValue(TEXT("SurfFoamGrid"),SurfRenderTarget);
+            MID->SetVectorParameterValue(TEXT("SurfFoamOrigin"),FLinearColor(Origin.X,Origin.Y,Origin.Z,0));
+            MID->SetVectorParameterValue(TEXT("SurfFoamSize"),FLinearColor(24000,12000,0,0));
+            MID->SetScalarParameterValue(TEXT("SurfFoamEnabled"),bEnabled?1.f:0.f);
+        }
+    FoamBoundOrigin=Origin;
+    bFoamBoundEnabled=bEnabled;
 }
 
 void ABorn2FlapFluidWater::Tick(float DeltaSeconds)
@@ -238,6 +262,12 @@ void ABorn2FlapFluidWater::Tick(float DeltaSeconds)
                                 FFileHelper::SaveStringToFile(Csv,*(FPaths::ProjectSavedDir()/FString::Printf(TEXT("FluidGrid_%s_%d.csv"),*It->GetName(),ReviewShot)));
                             }
                         }
+                }
+            if(ReviewShot==2 && FParse::Param(FCommandLine::Get(),TEXT("B2FProfileGPU")))
+                if(auto* PC=UGameplayStatics::GetPlayerController(this,0))
+                {
+                    PC->ConsoleCommand(TEXT("r.ProfileGPU.ShowUI 0"));
+                    PC->ConsoleCommand(TEXT("profilegpu"));
                 }
             ++ReviewShot;
             if(ReviewShot==1)

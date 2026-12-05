@@ -35,6 +35,7 @@
 #include "UI/Born2FlapSplash.h"
 #include "UI/Born2FlapLoading.h"
 #include "UI/Born2FlapUiTheme.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Avatar/Born2FlapAvatar.h"
 #include "Racing/Born2FlapRacing.h"
 #include "Water/Born2FlapWaterDirector.h"
@@ -489,7 +490,24 @@ void ABorn2FlapGameMode::BeginPlay()
     {
         born2flap::FMenuSettings BootSettings;
         born2flap::MenuSettingsLoad(BootSettings);
-        born2flap::ui::theme::SetUIScale(BootSettings.UIScale);
+        // Device-class default UI scale: small phones get larger (more
+        // fullscreen) panels, tablets smaller, desktop keeps 1.0. The user's
+        // explicit setting (anything != 1.0, set from Preferences -> UI scale)
+        // overrides the default. Classified by the DPI-agnostic shortest side
+        // in pixels: phones land 720-1440, tablets 1600+.
+        float DeviceDefaultScale = 1.0f;
+#if PLATFORM_ANDROID || PLATFORM_IOS
+        if (FSlateApplication::IsInitialized())
+        {
+            FDisplayMetrics DisplayMetrics;
+            FSlateApplication::Get().GetDisplayMetrics(DisplayMetrics);
+            const float ShortSidePx = FMath::Min(DisplayMetrics.PrimaryDisplayWidth,
+                                                 DisplayMetrics.PrimaryDisplayHeight);
+            DeviceDefaultScale = ShortSidePx >= 1500.f ? 0.85f : 1.25f;
+        }
+#endif
+        const bool bUserOverrodeScale = !FMath::IsNearlyEqual(BootSettings.UIScale, 1.0f);
+        born2flap::ui::theme::SetUIScale(bUserOverrodeScale ? BootSettings.UIScale : DeviceDefaultScale);
     }
 
     born2flap::MenuSettingsLoad(BrainPreferences);
@@ -1586,9 +1604,12 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         else if(Action==TEXT("camera.freelook.invert")) S.bFreeLookInvert=Value>.5f;
         else if(Action==TEXT("control.expo")) S.ControlExpo=FMath::Clamp(Value/100.f,0.f,1.f);
         else if(Action==TEXT("mouse.speed")) S.SpeedModifier=Value;
-        else if(Action==TEXT("simulation.tolerance")) S.SolverTolerance=FMath::Pow(10.0,FMath::Lerp(-7.0,-3.0,FMath::Clamp(Value/100.f,0.f,1.f)));
+        else if(Action==TEXT("simulation.tolerance")) S.SolverTolerance=FMath::Pow(10.0,FMath::Lerp(-7.0,-3.0,FMath::Clamp(Value/100.0,0.0,1.0)));
         else if(Action==TEXT("simulation.iterations")) S.SolverMaxIterations=FMath::Clamp(FMath::RoundToInt(Value),2,40);
-        else if(Action==TEXT("simulation.rate")) { static const int32 HzTable[3]={60,120,240}; S.SolverRateHz=HzTable[FMath::Clamp(FMath::RoundToInt(Value),0,2)]; }
+        else if(Action==TEXT("simulation.rate")) S.SolverRateHz=FMath::Clamp(FMath::RoundToInt(Value),30,240);
+        else if(Action==TEXT("simulation.wake_hz")) S.WakeShedHz=FMath::Clamp(Value,15.0,60.0);
+        else if(Action==TEXT("simulation.aero_detail")) S.AeroDetail=FMath::Clamp(FMath::RoundToInt(Value),0,2);
+        else if(Action==TEXT("simulation.wake_model")) S.WakeModel=FMath::Clamp(FMath::RoundToInt(Value),0,2);
         else if(Action.StartsWith(TEXT("mouse.gain."))) S.MouseGains[FMath::Clamp(FCString::Atoi(*Action.Mid(11)),0,2)]=Value;
         else if(Action==TEXT("mouse.reset")) S.MouseGains=FVector(1,-1,1);
         else if(Action==TEXT("flight.safety")) S.FlightSafety=Value;
@@ -1947,11 +1968,19 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     // mapping and apply straight onto the flying pawn.
     if (Action == TEXT("simulation.rate"))
     {
-        static const int32 HzTable[3] = { 60, 120, 240 };
-        const int32 Hz = HzTable[FMath::Clamp(FMath::RoundToInt(Value), 0, 2)];
+        const int32 Hz = FMath::Clamp(FMath::RoundToInt(Value), 30, 240);
         BrainPreferences.SolverRateHz = Hz;
         if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
             Bird->SetSolverRateHz(Hz);
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
+    if (Action == TEXT("simulation.wake_hz"))
+    {
+        const double Hz = FMath::Clamp(Value, 15.0, 60.0);
+        BrainPreferences.WakeShedHz = Hz;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetWakeShedHz(Hz);
         born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
@@ -1970,6 +1999,24 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         BrainPreferences.SolverMaxIterations = Iters;
         if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
             Bird->SetSolverMaxIterations(Iters);
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
+    if (Action == TEXT("simulation.aero_detail"))
+    {
+        const int32 Tier = FMath::Clamp(FMath::RoundToInt(Value), 0, 2);
+        BrainPreferences.AeroDetail = Tier;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetAeroDetail(Tier);
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
+    if (Action == TEXT("simulation.wake_model"))
+    {
+        const int32 Tier = FMath::Clamp(FMath::RoundToInt(Value), 0, 2);
+        BrainPreferences.WakeModel = Tier;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetWakeModel(Tier);
         born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
@@ -2443,8 +2490,10 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
             const float TolPct = FMath::Clamp((FMath::Loge(Tol) - FMath::Loge(1e-7f)) / (FMath::Loge(1e-3f) - FMath::Loge(1e-7f)) * 100.0f, 0.0f, 100.0f);
             Root->SetNumberField(TEXT("solver_tolerance"), (double)TolPct);
             Root->SetNumberField(TEXT("solver_iterations"), (double)Settings.SolverMaxIterations);
-            const int32 RateIdx = Settings.SolverRateHz >= 240 ? 2 : (Settings.SolverRateHz >= 120 ? 1 : 0);
-            Root->SetNumberField(TEXT("solver_rate"), (double)RateIdx);
+            Root->SetNumberField(TEXT("solver_rate"), (double)Settings.SolverRateHz);
+            Root->SetNumberField(TEXT("wake_hz"), (double)Settings.WakeShedHz);
+            Root->SetNumberField(TEXT("aero_detail"), (double)Settings.AeroDetail);
+            Root->SetNumberField(TEXT("wake_model"), (double)Settings.WakeModel);
         }
         // Display + pilot avatar (Brain "General Settings" page).
         Root->SetNumberField(TEXT("display_mode"), Settings.WindowMode);

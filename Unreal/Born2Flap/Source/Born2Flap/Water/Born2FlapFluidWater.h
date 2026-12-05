@@ -32,6 +32,9 @@ private:
     void LogExposedParameters() const;
     void BindFoamSurface();
     float FoamBindTimer=0;
+    TArray<TWeakObjectPtr<class UMaterialInstanceDynamic>> FoamSurfaceMaterials;
+    FVector FoamBoundOrigin=FVector(1.e20);
+    bool bFoamBoundEnabled=false;
     UPROPERTY() TObjectPtr<class UTextureRenderTarget2D> SurfRenderTarget;
 
     // The duplicated ShallowWater system (project-owned, cookable).

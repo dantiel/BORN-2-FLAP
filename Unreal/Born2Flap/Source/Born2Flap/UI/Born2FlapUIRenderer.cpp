@@ -117,6 +117,27 @@ FMargin ParseMargin(const FValue& V)
     return FMargin(theme::Scale((float)Num(V, 10.0)));
 }
 
+// A window-size prop (SizeBox width/height) rides the global UI scale so a
+// panel grows with the font size, but is clamped to the viewport (minus the
+// safe-area insets) so an explicit size never overflows the screen. The big
+// modals are additionally ScaleToFit by the Brain's `fit()` ScaleBox; this
+// keeps every explicit SizeBox inside bounds regardless.
+float ClampedWindowSize(float V, bool bWidth)
+{
+    const float Scaled = theme::Scale(V);
+    if (FSlateApplication::IsInitialized())
+    {
+        FDisplayMetrics Metrics;
+        FSlateApplication::Get().GetDisplayMetrics(Metrics);
+        const FVector4 Insets = UBorn2FlapUIRenderer::SafeAreaInsets();
+        const float Max = bWidth
+            ? (Metrics.PrimaryDisplayWidth  > 0.f ? Metrics.PrimaryDisplayWidth  : 1920.f) - (Insets.X + Insets.Z)
+            : (Metrics.PrimaryDisplayHeight > 0.f ? Metrics.PrimaryDisplayHeight : 1080.f) - (Insets.Y + Insets.W);
+        return FMath::Min(Scaled, FMath::Max(0.f, Max));
+    }
+    return Scaled;
+}
+
 // A composite's own `margin` prop reserves space in its PARENT slot (outer
 // spacing) — distinct from `padding` (inner inset). Applied after the parent
 // container's layout so an explicit node margin wins over sibling spacing.
@@ -1017,6 +1038,21 @@ void UBorn2FlapUIRenderer::SetMaterialParams(UWidget* W, const FProps& Params)
         return;
     for (const auto& KV : Params)
         MID->SetScalarParameterValue(FName(UTF8_TO_TCHAR(KV.first.c_str())), (float)KV.second.AsNumber());
+}
+
+void UBorn2FlapUIRenderer::SetViewportZOrder(int32 NewZOrder)
+{
+    if (ViewportZOrder == NewZOrder)
+        return;
+    ViewportZOrder = NewZOrder;
+    if (RootHost)
+    {
+        // RemoveFromParent detaches the root from the game viewport without
+        // destroying it; AddToViewport re-registers it at the new z-order.
+        RootHost->RemoveFromParent();
+        RootHost->AddToViewport(NewZOrder);
+        UE_LOG(LogTemp, Display, TEXT("Born2FlapUIRenderer: viewport re-layered at ZOrder %d"), NewZOrder);
+    }
 }
 
 void UBorn2FlapUIRenderer::Close()
@@ -2217,8 +2253,8 @@ void UBorn2FlapUIRenderer::ApplyPrimitiveProps(UWidget* W, const FProps& Props)
     }
     else if (USizeBox* SB = Cast<USizeBox>(W))
     {
-        if (Props.count("width"))  SB->SetWidthOverride(Num(Props.at("width"), 0.0));
-        if (Props.count("height")) SB->SetHeightOverride(Num(Props.at("height"), 0.0));
+        if (Props.count("width"))  SB->SetWidthOverride(ClampedWindowSize(Num(Props.at("width"), 0.0), true));
+        if (Props.count("height")) SB->SetHeightOverride(ClampedWindowSize(Num(Props.at("height"), 0.0), false));
     }
     else if (USpacer* Sp = Cast<USpacer>(W))
     {

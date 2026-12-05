@@ -12,6 +12,7 @@ import Born2Flap.Math.Model
 import Born2Flap.Math.Airframe
 import Born2Flap.Math.Vehicle (VehicleOutput(..), addVec, scaleVec, zeroVec, airDensity, radians)
 import qualified Born2Flap.Math.SpatialDynamics as Spatial
+import Born2Flap.Math.Matrix (matAdd, matIndex)
 
 components (Vec3 a b c) = [a,b,c]
 rotX a (Vec3 x y z) = Vec3 x (cos a*y-sin a*z) (sin a*y+cos a*z)
@@ -42,7 +43,7 @@ main = do
     let (matrix,_,_)=Spatial.spatialSystem kestrelModel mass 0 inertia rho
                        (radians(common+bank),radians(common-bank)) (replicate 8 0) zeroVec
         (tm,_)=Spatial.tailFluidInertia 0 rho (radians(-2.3)) (replicate 8 0)
-        m6=map (take 6) (take 6(zipWith (zipWith (+)) matrix tm))
+        m6=[[matIndex (matAdd matrix tm) i j | j<-[0..5]] | i<-[0..5]]
         (f,m)=sumTail (-2.3)
         a=gauss(zipWith (\row rhs -> row++[rhs]) m6 (components f++components m))
     printf "%.1f,%.3f,%s\n" common rho (show(world(Vec3(a!!3)(a!!4)(a!!5))))

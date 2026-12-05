@@ -32,6 +32,7 @@ private:
     void BuildButtons();
     void BuildThrottle();
     void SyncButtons(bool bUIHidden);
+    void SyncMenuVisibility(bool bMenuUp);
 
     // Action buttons float above the virtual joysticks (z-order 10 > 0) at the
     // top-right, clear of the bottom-corner sticks and the top-left readout.
@@ -44,4 +45,5 @@ private:
     // Last throttle value the slider emitted, to sync an external reset back.
     float LastThrottleSlider = -1.f;
     bool bButtonsHidden = false;
+    bool bMenuHidden = false;
 };

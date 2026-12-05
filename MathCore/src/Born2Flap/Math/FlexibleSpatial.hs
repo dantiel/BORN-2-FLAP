@@ -9,7 +9,6 @@ import Born2Flap.Math.Model (WingModel(..))
 import Born2Flap.Math.Planform
 import Born2Flap.Math.Structure (WingElasticTable(..))
 import Born2Flap.Math.Servo (reflectedDriveInertia)
-import Born2Flap.Math.SpatialDynamics (multiply)
 import qualified Born2Flap.Math.WingGeometry as G
 import Control.Monad (forM_)
 import Data.Array.ST (runSTUArray, newArray, readArray, writeArray)
@@ -24,6 +23,9 @@ radians degrees = degrees * pi / 180
 addM, subM :: Matrix -> Matrix -> Matrix
 addM=zipWith(zipWith (+))
 subM=zipWith(zipWith (-))
+-- Local list-of-lists mat-vec (this experimental module keeps [[Double]]).
+multiply :: Matrix -> [Double] -> [Double]
+multiply m v = map (sum . zipWith (*) v) m
 diag :: [Double] -> Matrix
 diag ds=[[if i==j then d else 0|j<-[0..11::Int]]|(i,d)<-zip [0..] ds]
 xyz :: Vec3 -> [Double]

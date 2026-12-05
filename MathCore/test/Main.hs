@@ -18,6 +18,7 @@ import Born2Flap.Math.Firmware
 import Born2Flap.Math.Servo
 import Born2Flap.Math.RollDynamics
 import qualified Born2Flap.Math.SpatialDynamics as Spatial
+import Born2Flap.Math.Matrix (matIndex, matToLists)
 import Born2Flap.Math.FirmwareVehicle
 import Born2Flap.Math.FerocityPrice
 import Born2Flap.Math.PhaseEnvelope
@@ -122,15 +123,15 @@ main = do
             (dry,_,weight)=run 0
             (wet,_,wetWeight)=run airDensity
             falling=Spatial.multiply dry [0,0,-9.81,0,0,0,0,0]
-        in positive wet && positive dry
-           && and [abs(wet!!i!!j-wet!!j!!i)<1e-12 | i<-[0..7],j<-[0..7]]
+        in positive (matToLists wet) && positive (matToLists dry)
+           && and [abs(matIndex wet i j-matIndex wet j i)<1e-12 | i<-[0..7],j<-[0..7]]
            && maximum(map abs(zipWith (-) weight falling))<1e-12
            && maximum(map abs(zipWith (-) weight wetWeight))<1e-12
       (flatMass,_,_)=Spatial.spatialSystem kestrelModel 0.05 0
         (airframeInertia kestrelModel 0.05 0) airDensity (0,0) (replicate 8 0) zeroVec
       (_,dryPitch,_)=airframeInertia kestrelModel 0.05 0
   if and [spatialCase cg l r | cg<-[-0.1,0,0.1],l<-[-1,0,1],r<-[-1,0,1]]
-     && abs(flatMass!!0!!0-0.05)<1e-12 && flatMass!!2!!2>0.05 && flatMass!!4!!4>dryPitch
+     && abs(matIndex flatMass 0 0-0.05)<1e-12 && matIndex flatMass 2 2>0.05 && matIndex flatMass 4 4>dryPitch
     then pure () else fail "spatial wing inertia must preserve positive energy, dry weight and pitch added mass"
   let steadyPitchBias cg u w =
         let (_,bias,_)=Spatial.spatialSystem kestrelModel 0.05 cg
@@ -152,8 +153,8 @@ main = do
             overlap=[0,0,0,0.2*(p!!2)+0.3*(p!!1),-0.3*(p!!0)-5*(p!!2),5*(p!!1)-0.2*(p!!0),0,0]
             power=sum(zipWith (*) u (zipWith (+) overlap (zipWith (+) b (Spatial.multiply m rotating))))
             (_,steady)=Spatial.tailFluidInertia cg airDensity incidence [5,0.2,-0.3,0,0,0,0,0]
-        in and [abs(m!!i!!j-m!!j!!i)<1e-12 | i<-[0..7],j<-[0..7]]
-           && abs(power)<1e-12 && m!!4!!4>0
+        in and [abs(matIndex m i j-matIndex m j i)<1e-12 | i<-[0..7],j<-[0..7]]
+           && abs(power)<1e-12 && matIndex m 4 4>0
            && maximum(map abs steady)<1e-12
            && abs(tailEnergy cg incidence-tailEnergy 0 incidence)<1e-12
   if and [tailCase cg incidence | cg<-[-0.1,0,0.1],incidence<-[-0.3,0,0.3]]

@@ -66,6 +66,7 @@ lift=node('Custom',output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,code=PROFI
 float displacement=H*smoothstep(100.0,3000.0,P.y-edge);
 float curlHeight=0;
 float offshore=P.y-edge;
+[branch] if(Phase.r>.5)
 for(int wave=0;wave<3;++wave)
 {
     float front=6100-fmod(WT*640+wave*2200+160*sin(P.x*.0005),6600);
@@ -92,6 +93,8 @@ for name in args:
 lift.set_editor_property('inputs',inputs)
 for name,source in args.items():assert L.connect_material_expressions(source,'',lift,name)
 L.connect_material_property(lift,'',u.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+from water_render_clock import use_render_clock
+use_render_clock(m)
 errors=L.recompile_material(m)
 assert not errors,errors
 assert E.save_loaded_asset(m,only_if_is_dirty=False)

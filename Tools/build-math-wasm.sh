@@ -68,6 +68,8 @@ EXPORTS=(
     b2f_math_set_articulation b2f_math_get_articulation b2f_math_get_model_solvers
     b2f_math_get_external_force b2f_math_set_mass_frame
     b2f_math_set_wing_camber_bias b2f_math_set_solver_quality
+    b2f_math_set_wake_resolution b2f_math_set_strip_resolution
+    b2f_math_set_aero_detail b2f_math_get_strip_count
     b2f_math_get_wing_loads b2f_math_get_mass_properties
     b2f_math_get_wake_loops b2f_math_get_wake_field
 )
@@ -79,7 +81,7 @@ done
 wasm32-wasi-ghc -isrc -icbits -O2 -no-hs-main \
     -optl-mexec-model=reactor \
     "${EXPORT_FLAGS[@]}" \
-    src/Born2Flap/Math/FFI.hs cbits/bridge.c \
+    src/Born2Flap/Math/FFI.hs cbits/bridge.c cbits/wake_batch.c \
     -o "$OUT"
 
 echo "== Done: $OUT =="

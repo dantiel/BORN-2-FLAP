@@ -212,7 +212,7 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
     // real thrust asymmetry. At 0 the inner half of the wing flies at negative
     // alphaEff during the climb phase of the body bob and the downstroke lift
     // collapses (see YawProbe RUDDER scenarios).
-    T.vertical_mount_angle_deg = 6;
+    T.vertical_mount_angle_deg = 4;   // owner: exactly 4°
     T.return_ferocity = 50;
     T.yaw_scale = 100;
     T.stroke_skew_percent = 0;
@@ -313,6 +313,7 @@ struct FProfilePreset
     float ReturnFerocity;
     float GlideAngleDeg;
     float FlapCentreDeg;
+    float TailElevatorAngleDeg;
     float BatteryCapacityAh;
     float BatteryCRating;
     float BatteryBurstCRating;
@@ -323,13 +324,13 @@ FORCEINLINE FProfilePreset ProfilePreset(int32 Profile)
     switch (Profile)
     {
     case 1:  // THERMAL — slow soar: forward CG, low cadence, gentle glide.
-        return { -15.f, 26.f, 42.f, 45.f,  2.f,  2.f, 1.8f, 30.f, 60.f };
+        return { -15.f, 26.f, 42.f, 45.f,  2.f,  2.f, -2.3f, 1.8f, 30.f, 60.f };
     case 2:  // AEROBATIC — fast + aggressive: aft CG, high cadence/ferocity.
-        return {  12.f, 40.f, 65.f, 60.f, -6.f, 0.f, 1.3f, 45.f, 90.f };
-    case 3:  // CALM — gentle beginner: forward CG, soft stroke.
-        return { -20.f, 24.f, 40.f, 45.f,  1.f,  3.f, 1.3f, 30.f, 60.f };
+        return {  12.f, 40.f, 65.f, 60.f, -6.f, 0.f, -2.3f, 1.3f, 45.f, 90.f };
+    case 3:  // CALM — gentle beginner: forward CG, soft stroke, much elevator.
+        return { -20.f, 24.f, 40.f, 45.f,  1.f,  3.f, 11.f, 1.3f, 30.f, 60.f };
     default: // CRUISE — balanced reference.
-        return {   0.f, 32.f, 50.f, 50.f, -4.f, 0.f, 1.3f, 30.f, 60.f };
+        return {   0.f, 32.f, 50.f, 50.f, -4.f, 0.f, -2.3f, 1.3f, 30.f, 60.f };
     }
 }
 
@@ -344,6 +345,7 @@ FORCEINLINE void ApplyFlightProfile(B2F_TuningConfig& T, float& CgOffsetMm, int3
     T.return_ferocity = P.ReturnFerocity;
     T.glide_angle_deg = P.GlideAngleDeg;
     T.flap_centre_deg = P.FlapCentreDeg;
+    T.tail_elevator_angle_deg = P.TailElevatorAngleDeg;
     T.battery_capacity_ah = P.BatteryCapacityAh;
     T.battery_c_rating = P.BatteryCRating;
     T.battery_burst_c_rating = P.BatteryBurstCRating;

@@ -42,6 +42,15 @@ void ABorn2FlapUIBridge::BeginPlay()
     Renderer->OnComponentAction.AddDynamic(this, &ABorn2FlapUIBridge::HandleAction);
 
 #if PLATFORM_IOS || PLATFORM_ANDROID
+    // The engine's DefaultVirtualJoysticks mount at real viewport z-order 0.
+    // UMG's AddToViewport adds +10 before forwarding, so the default z-order 0
+    // would land at real +10 — ABOVE the touch sticks — and the Brain's full-
+    // bleed root Overlay would swallow their touches (flight sticks + walk/run
+    // gestures both die). Mount BELOW the sticks (real -10) so the joysticks
+    // sit on top of the info UI and stay tappable. The menu is unaffected: it
+    // sets bShowMouseCursor=true (sticks hidden) while open.
+    Renderer->ViewportZOrder = -20;
+
     // iOS/Android: the Ruby Brain runs IN-PROCESS via mruby (no subprocess, no
     // files — see Born2FlapMrubyHost). The Brain is the single UI host; the
     // native C++ fallback is DEPRECATED and must never be the primary path.
@@ -128,6 +137,28 @@ void ABorn2FlapUIBridge::BeginPlay()
 void ABorn2FlapUIBridge::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+
+#if PLATFORM_IOS || PLATFORM_ANDROID
+    // The single Brain UI host layers differently per surface: the modal menu
+    // (frontend or in-level F10) must sit ABOVE the virtual joysticks so it
+    // stays tappable/scrollable, while the in-flight cockpit must sit BELOW the
+    // sticks so they keep receiving touches. Same RootHost, two z-orders — flip
+    // it whenever the menu/flight mode changes (idempotent, cheap).
+    if (Renderer)
+    {
+        const ABorn2FlapGameMode* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
+        const ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(GetWorld(), 0));
+        // Any modal surface — frontend/in-level menu, the F8 POI overlay, or the
+        // flight settings panel — owns the whole screen and must sit ABOVE the
+        // virtual joysticks so its buttons stay tappable. Only the plain in-flight
+        // cockpit sits BELOW the sticks (real -10) so the sticks keep receiving
+        // touches.
+        const bool bMenuSurface = (GM && (GM->IsMenuMode() || GM->IsMenuOpen()))
+            || (Bird && (Bird->IsPoiOverlayOpen() || Bird->IsFlightSettingsOpen()));
+        Renderer->SetViewportZOrder(bMenuSurface ? 0 : -20);
+    }
+#endif
+
     // UI readouts run on a fixed cadence independent of render FPS. The
     // in-process mruby Brain is far heavier than the desktop file-tail path
     // (JSON parse + full brain tick + possible reconcile per call), so iOS

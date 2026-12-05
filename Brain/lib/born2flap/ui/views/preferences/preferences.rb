@@ -14,7 +14,8 @@ module Born2Flap
             mouse_gains: [1, -1, 1], control_expo: 65, speed_modifier: 0.5,
             flight_safety: 1, replay_spirits: true, frontend: false,
             # SIMULATION (solver accuracy vs. cost) — persisted in C++ [Simulation].
-            solver_tolerance: 50, solver_iterations: 15, solver_rate: 1,
+            solver_tolerance: 50, solver_iterations: 15, solver_rate: 120, wake_hz: 60,
+            aero_detail: 2, wake_model: 2,
             # AUDIO tab: on-foot pilot footsteps (0..1).
             footstep_volume: 1,
             # MOBILE twin-stick layout + VISUAL extras (ported from native menu).

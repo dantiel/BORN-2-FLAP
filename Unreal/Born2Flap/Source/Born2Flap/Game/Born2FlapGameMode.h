@@ -42,6 +42,7 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     bool IsVoidLevel() const { return bVoidLevel; }
     bool IsAirportLevel() const { return bAirportLevel; }
     bool IsMenuOpen() const { return bMenuOpen; }
+    bool IsMenuMode() const { return bMenuMode; }
     bool IsWater(double X,double Y) const;
     double WaterHeight() const;
     FVector WindAt(const FVector& P,double Time) const;

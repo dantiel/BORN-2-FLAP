@@ -2,6 +2,43 @@
 // Units: centimetres, seconds. z is relative to the Gerstner ocean surface.
 struct B2FSurfProfile
 {
+    float Ground(float X,float D)
+    {
+        float dune=max(20,40+50*sin(X*.00029+1.2)+30*sin(X*.00091+4.1)
+            +15*sin(X*.0023+.7)+8*sin(X*.0047+2.9));
+        if(D<0) return dune*saturate(-D/2500)-50*pow(saturate((D+2500)/2500),2);
+        return max(-300,-50-.04*D);
+    }
+    // Leading edge, coverage envelope, and normalized swash age. The same
+    // front drives geometry, secondary foam and the sand's inundation history.
+    float3 Runup(float X,float T,float Wave)
+    {
+        float phase=frac((T*640+Wave*2200+160*sin(X*.0005)-5300)/6600)*6600;
+        float u=saturate(phase/2900);
+        // Fast arrival, long drainage: the same sheet remains alive through
+        // the next offshore cycle instead of snapping off at the phase wrap.
+        float angle=u<.32 ? u/.32*1.5707963 : 1.5707963+(u-.32)/.68*1.5707963;
+        float reach=800-2000*sin(angle);
+        reach+=90*sin(X*.0021+Wave*2.3)*sin(u*3.141593);
+        float active=smoothstep(0,.065,u)*(1-smoothstep(.88,1,u));
+        return float3(reach,active,u);
+    }
+    float WetHistory(float X,float D,float T)
+    {
+        float wet=0;
+        // Three analytic most-recent run-up peaks replace sixty historical
+        // samples per shaded sand pixel. Include the current front as it arrives.
+        for(int w=0;w<3;++w)
+        {
+            float phase=frac((T*640+w*2200+160*sin(X*.0005)-5300)/6600)*6600;
+            float sincePeak=frac((phase-.32*2900)/6600)*6600/640;
+            float peak=-1200+90*sin(X*.0021+w*2.3)*sin(.32*3.141593);
+            wet=max(wet,smoothstep(-120,100,D-peak)*exp(-sincePeak/18));
+            float3 r=Runup(X,T,float(w));
+            wet=max(wet,smoothstep(-120,100,D-r.x)*r.y);
+        }
+        return saturate(wet);
+    }
     float3 Sample(float X,float T,float Wave,float V,float Strength)
     {
         float Front=6100-fmod(T*640+Wave*2200+160*sin(X*.0005),6600);
@@ -28,7 +65,14 @@ struct B2FSurfProfile
             Z=lerp(H*(1-Q),H-95*(1-cos(Q*4.3982297)),Curl)
                 +70*abs(Claw)*BuildUp*Curl*Q+55*abs(Jag)*Q*BuildUp;
         }
-        return float3(Y,max(-20,Z)+2,Growth*Collapse*Curl*Strength);
+        float3 r=Runup(X,T,Wave);
+        float flatten=max(1-smoothstep(100,800,Front),(1-step(.9999,r.z))*smoothstep(4400,5000,Front));
+        float washY=r.x+(1-V)*1400;
+        float thickness=2+12*sin(V*3.141593)*r.y;
+        float washZ=max(0,Ground(X,washY)+50)+thickness;
+        Y=lerp(Y,washY,flatten);
+        Z=lerp(max(-20,Z)+2,washZ,flatten);
+        return float3(Y,Z,Growth*Collapse*Curl*Strength*(1-flatten));
     }
 };
 B2FSurfProfile Surf;

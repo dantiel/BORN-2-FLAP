@@ -3,7 +3,7 @@
 -- anchors. Pressure memory stores elastic energy; relaxation only removes it.
 module Born2Flap.Math.LiftField
   ( PressureField(..), emptyPressureField, advancePressureField, transportVector
-  , dotVector, unitVector
+  , rotationParams, rotateByParams, dotVector, unitVector
   ) where
 
 import Born2Flap.Math.Types (Vec3(..))
@@ -33,19 +33,39 @@ cross (Vec3 a b c) (Vec3 d e f) = Vec3 (b*f-c*e) (c*d-a*f) (a*e-b*d)
 
 unitVector :: Vec3 -> Vec3
 unitVector v = scale (1 / max 1e-12 (sqrt (dotVector v v))) v
+{-# INLINE unitVector #-}
 
--- | Exact rotation into the next body basis. An air-frame vector must turn
--- OPPOSITE the body; Euler transport would grow its norm and stored energy.
-transportVector :: Double -> Vec3 -> Vec3 -> Vec3
-transportVector dt omega v
-  | speed < 1e-12 = v
-  | otherwise = add (scale (cos angle) v)
-      (add (scale (-sin angle) (cross axis v))
-           (scale ((1-cos angle)*dotVector axis v) axis))
+-- | Loop-invariant rotation parameters (cos, sin, axis) for a fixed @dt@ and
+-- @omega@. Exposed so bulk wake transport computes them ONCE per step instead
+-- of once per transported corner (the previous transportVector recomputed
+-- sqrt/cos/sin 4 x vortices times per step for identical inputs).
+rotationParams :: Double -> Vec3 -> (Double, Double, Vec3)
+rotationParams dt omega
+  | speed < 1e-12 = (1, 0, Vec3 0 0 0)
+  | otherwise = (cos angle, sin angle, axis)
  where
   speed = sqrt (dotVector omega omega)
   axis = scale (1/speed) omega
   angle = dt*speed
+{-# INLINE rotationParams #-}
+
+-- | Rodrigues rotation by precomputed (cos, sin, axis). The degenerate case
+-- (cos==1 && sin==0) returns the vector unchanged, matching transportVector.
+rotateByParams :: Double -> Double -> Vec3 -> Vec3 -> Vec3
+rotateByParams cosA sinA axis v
+  | cosA == 1 && sinA == 0 = v
+  | otherwise = add (scale cosA v)
+      (add (scale (-sinA) (cross axis v))
+           (scale ((1-cosA)*dotVector axis v) axis))
+{-# INLINE rotateByParams #-}
+
+-- | Exact rotation into the next body basis. An air-frame vector must turn
+-- OPPOSITE the body; Euler transport would grow its norm and stored energy.
+transportVector :: Double -> Vec3 -> Vec3 -> Vec3
+transportVector dt omega v =
+  let (cosA, sinA, axis) = rotationParams dt omega
+  in rotateByParams cosA sinA axis v
+{-# INLINE transportVector #-}
 
 -- | Backward Euler Maxwell element. The patch convects with the local wind:
 -- its normal offset integrates the supplied relative surface/air velocity.

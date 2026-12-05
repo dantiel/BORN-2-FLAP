@@ -209,9 +209,9 @@ data FlightProfile = FlightProfile
 -- inactive until the flight desk raises it.
 defaultFlightProfiles :: [FlightProfile]
 defaultFlightProfiles =
-  [ FlightProfile 30 50 (-4) (-2.3) 40 60 50 60 0 0 0 0 0 0 0 0 0 0
-  , FlightProfile 62 42 (-4) (-2.3) 40 60 50 60 0 0 0 0 0 0 0 0 0 0
-  , FlightProfile 70 50   2  (-2.3) 40 60 50 60 0 0 0 0 0 0 0 0 0 0
+  [ FlightProfile 30 50 (-4) (-2.3) 40 60 50 60 0 0 0 0 0 0 0 60 0 0
+  , FlightProfile 62 42 (-4) (-2.3) 40 60 50 60 0 0 0 0 0 0 0 60 0 0
+  , FlightProfile 70 50   2  (-2.3) 40 60 50 60 0 0 0 0 0 0 0 60 0 0
   ]
 
 -- ── Runtime mixer params ───────────────────────────────────────────

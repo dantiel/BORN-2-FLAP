@@ -26,6 +26,8 @@
 #include "UnrealClient.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
+#include "Engine/TextureRenderTargetVolume.h"
+#include "Rendering/Born2FlapWindField.h"
 #include "Rendering/Born2FlapGraphics.h"
 #include "Water/Born2FlapSurf.h"
 #include "Audio/Born2FlapSoundscape.h"
@@ -454,6 +456,22 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
     {
         const FVector Center=Camera->GetCameraLocation();
         UpdateMist(Center,DeltaSeconds);
+        // Live GPU wind field: bake the SAME atmospheric wind the flight
+        // physics + foliage sway sample into a divergence-free curl-noise
+        // volume. Consumer/visual layer only — no physics readback; the CPU
+        // flight authority (Born2FlapWind::Sample) stays untouched.
+        {
+            Born2FlapWindField::FParams WF;
+            WF.Origin = Center;
+            WF.Extent = FVector(20000.0);
+            WF.Size = FIntVector(64);
+            WF.Time = float(Time);
+            WF.Speed = float(Flow.Size());
+            WF.Gust = W.Gust;
+            WF.BaseDir = Flow.IsNearlyZero(1.e-6) ? FVector(1.0, 0.0, 0.0) : Flow.GetSafeNormal();
+            WindFieldTarget = Born2FlapWindField::EnsureTarget(WindFieldTarget.Get(), WF.Size);
+            Born2FlapWindField::Update(WindFieldTarget.Get(), WF);
+        }
 #if PLATFORM_IOS || PLATFORM_ANDROID
         if (MobileSkyDome)
             MobileSkyDome->SetActorLocation(Center);

@@ -149,6 +149,10 @@ def surface(m, diffuse, normal, roughness, node, custom, mpc=None,
     else:
         wetness = custom(m, HLSL + 'return float2(1.0 - smoothstep(-70.0, -5.0, P.z), 0.0);', {'P': p}, 2)
 
+    if mpc is not None:
+        from swash_wetness import with_swash_history
+        wetness.set_editor_property('code',with_swash_history(wetness.get_editor_property('code')))
+
     # --- Colour: authored albedo + cavity shadow + wet tint + caustics ------- #
     colour = custom(m, HLSL + _RELIEF + '''
 float2 q = relief.displaced(P.xy, C, RELAMP);
@@ -248,4 +252,9 @@ return lerp(r, r * WETRSCALE, W.x);
                         'WET': node(m, 'Constant', r=0.38),
                         'W': wetness}, 1)
 
+    from swash_wetness import with_wet_response
+    for expression in (colour,detail,rough):
+        expression.set_editor_property('code',with_wet_response(expression.get_editor_property('code')))
+    from water_render_clock import use_render_clock
+    use_render_clock(m)
     return colour, detail, rough

@@ -31,7 +31,14 @@ class FBorn2FlapWindFieldCS : public FGlobalShader
 
     static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
     {
-        return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+        // Compute shaders + RWTexture3D are supported on ES3.1 (Android Vulkan /
+        // GLES3.1). This shader runs UNCONDITIONALLY on mobile — Born2FlapWeather::
+        // UpdateSurfaces() dispatches it every tick with no platform gate — so a
+        // SM5-only gate omits the SF_VULKAN_ES31_ANDROID permutation and the
+        // TShaderMapRef<> constructor's check(Shader.IsValid()) hard-crashes the
+        // process at level load. ES3_1 is the correct threshold (it also covers
+        // SM5/SM6 desktops, since those are >= ES3_1).
+        return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::ES3_1);
     }
 };
 

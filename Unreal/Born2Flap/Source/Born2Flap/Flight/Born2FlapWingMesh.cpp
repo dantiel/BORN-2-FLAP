@@ -101,8 +101,8 @@ double SampleStationField(const B2F_WingSection* Shape, int32 Count, double Stat
 }
 // Render the solved deformation at its actual scale in either load direction.
 // Signed bend and camber follow local pressure, including inverted flight.
-constexpr double AeroBendVisualGain     = 1.0;
-constexpr double AeroBendDownVisualGain = 1.0;
+constexpr double AeroBendVisualGain     = 1.15;
+constexpr double AeroBendDownVisualGain = 1.15;
 constexpr double AeroTwistVisualGain    = 1.0;
 constexpr double KestrelMeshScale = 0.55; // authored at 100 cm half-span → 55 cm to match the 0.55 m physics half-span
 // Wrist articulation of the articulated common kestrel (Design 7), as a fraction

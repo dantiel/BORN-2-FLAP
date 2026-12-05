@@ -71,7 +71,14 @@ EOF
     -o "$OUT_DIR/born2flap_math_wasm.o"
 
 # Stub __register_frame/__deregister_frame (libgcc FDE registration) which the
-# NDK no longer ships but wasmtime's Cranelift JIT references.
+# NDK no longer ships but wasmtime's Cranelift JIT references. These are only
+# consulted when unwinding THROUGH a JIT'd frame during a Rust panic; wasm traps
+# are handled by wasmtime's setjmp/longjmp path (not the unwinder), so a no-op
+# stub is safe and keeps the static link self-contained on Android. (Do NOT link
+# the real libunwind.a here: its UnwindLevel1-gcc-ext.o also defines _Unwind_*
+# query functions that duplicate libc++_shared.so -> ld.lld duplicate-symbol
+# error, and a static __register_frame cannot hook into the shared unwinder's
+# dynamic-FDE list anyway.)
 "$CLANG" -O2 -fno-strict-aliasing \
     -c "$REPO_ROOT/Native/src/wasmtime_unwind_stub.c" \
     -o "$OUT_DIR/wasmtime_unwind_stub.o"

@@ -101,7 +101,15 @@ struct FMenuSettings
     // step frequency. These are global app settings, not bird-specific tuning.
     double SolverTolerance = 1e-5;
     int32 SolverMaxIterations = 15;
-    int32 SolverRateHz = 120;
+    int32 SolverRateHz =
+#if PLATFORM_ANDROID || PLATFORM_IOS
+        60;
+#else
+        120;
+#endif
+    double WakeShedHz = 60.0;  // free-wake vortex-loop emission rate [Hz] (15..60)
+    int32 AeroDetail = 2;      // unsteady aero fidelity tier (0 steady · 1 unsteady · 2 full)
+    int32 WakeModel = 2;       // free-wake fidelity tier (0 off · 1 coarse · 2 full)
     bool bReplaySpirits = true;
     // Aerobatic reward toasts ("Handcatch!", "Looping!", ...) on the HUD hint
     // banner. One master toggle gates every trick call-out (default on).
