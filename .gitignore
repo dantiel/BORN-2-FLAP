@@ -57,6 +57,9 @@ MathCore/**/*_stub.h
 Tools/umg_host_test
 Tools/umg_transport_test
 Tools/effects_render
+Tools/effects_render.png
+Tools/_wsmoke/h2
+Tools/_wsmoke/wasm3_harness
 *.bmp
 
 # Python tool generated outputs
@@ -153,6 +156,14 @@ $null
 /MathCore/scratch_*
 /MathCore/diffroll_out.txt
 /MathCore/probe_authority.hs
+
+# MathCore compiled binaries and probe build outputs (regenerate via cabal/stack)
+/MathCore/*.exe
+/MathCore/*.prof
+/MathCore/*.dll
+
+# Android Brain build work directory (transient .o objects + vendored onigmo copy)
+/ThirdParty/.androidbrain-work/
 
 # One-off analysis scripts
 /Tools/tmp_*.py
