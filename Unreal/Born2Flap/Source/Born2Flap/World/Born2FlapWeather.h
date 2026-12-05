@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "World/Born2FlapWind.h"
 #include "Born2FlapWeather.generated.h"
 
 struct FBorn2FlapWeather
@@ -92,7 +93,7 @@ namespace Born2FlapWeather
     FBorn2FlapConditions Load(const FString& Level);
     void Save(const FString& Level, const FBorn2FlapConditions& Conditions);
     FString TravelOptions(const FString& Level, const FBorn2FlapConditions& Conditions);
-    FVector Wind(const FString& Level, const FBorn2FlapConditions& Conditions, const FVector& P, double Time);
+    FVector Wind(const FString& Level, const FBorn2FlapConditions& Conditions, const FVector& P, double Time, Born2FlapWind::FWaveSampler Waves = nullptr);
     float Exposure(const FBorn2FlapConditions& Conditions);
     // The level's base wind heading in degrees (used as the "auto" direction
     // default and by the menu to label the wind-direction override).

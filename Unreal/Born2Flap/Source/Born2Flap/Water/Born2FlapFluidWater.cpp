@@ -230,17 +230,26 @@ void ABorn2FlapFluidWater::Tick(float DeltaSeconds)
 
     if (FParse::Param(FCommandLine::Get(),TEXT("B2FFluidReview")))
     {
+        const bool bSeaMotion=FParse::Param(FCommandLine::Get(),TEXT("B2FSeaMotion"));
         ReviewTime += DeltaSeconds;
         if (!ReviewCamera)
         {
-            const FVector Location(0,12500,1400), Target(0,10500,0);
+            const FVector Location=bSeaMotion?FVector(0,24000,3000):FVector(0,12500,1400), Target=bSeaMotion?FVector(0,29000,-50):FVector(0,10500,0);
             ReviewCamera=GetWorld()->SpawnActor<ACameraActor>(Location,(Target-Location).Rotation());
             if(auto* PC=UGameplayStatics::GetPlayerController(this,0)) { PC->SetViewTarget(ReviewCamera); PC->ConsoleCommand(TEXT("showhud")); PC->ConsoleCommand(TEXT("r.MotionBlurQuality 0")); }
         }
-        if(ReviewTime>(ReviewShot<3?15.f+ReviewShot*10.f:37.f) && ReviewShot<4)
+        if(ReviewTime>(bSeaMotion?8.f+ReviewShot*.15f:(ReviewShot<3?15.f+ReviewShot*10.f:37.f)) && ReviewShot<(bSeaMotion?16:4))
         {
-            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("FluidReview_%d.png"),ReviewShot),false,false);
-            if(auto Controller=FluidComponent->GetSystemInstanceController())
+            // FString::Printf's format string is consteval-checked: a runtime
+            // ternary of two literals is not a constant expression, so pick the
+            // format first and Printf in each branch.
+            const FString ShotFile = bSeaMotion
+                ? FString::Printf(TEXT("SeaMotion_%02d.png"), ReviewShot)
+                : FString::Printf(TEXT("FluidReview_%d.png"), ReviewShot);
+            const FString ShotPath=FPaths::ProjectDir()/TEXT("Saved")/ShotFile;
+            FScreenshotRequest::RequestScreenshot(ShotPath,false,false);
+            if(bSeaMotion) UE_LOG(LogTemp,Display,TEXT("SEA_MOTION shot=%d world=%.6f path=%s"),ReviewShot,GetWorld()->GetTimeSeconds(),*ShotPath);
+            if(!bSeaMotion) if(auto Controller=FluidComponent->GetSystemInstanceController())
                 if(auto* Instance=Controller->GetSystemInstance_Unsafe())
                 {
                     for(const auto& E:Instance->GetEmitters())
@@ -270,18 +279,18 @@ void ABorn2FlapFluidWater::Tick(float DeltaSeconds)
                     PC->ConsoleCommand(TEXT("profilegpu"));
                 }
             ++ReviewShot;
-            if(ReviewShot==1)
+            if(ReviewShot==1 && !bSeaMotion)
             {
                 const FVector Location(0,18000,5500),Target(0,13000,-50);
                 ReviewCamera->SetActorLocationAndRotation(Location,(Target-Location).Rotation());
             }
-            if(ReviewShot==2)
+            if(ReviewShot==2 && !bSeaMotion)
             {
                 const FVector Location(1000,13000,1000),Target(0,11200,-50);
                 ReviewCamera->SetActorLocationAndRotation(Location,(Target-Location).Rotation());
             }
         }
-        if(ReviewTime>58) { UE_LOG(LogTemp,Display,TEXT("FLUID_REVIEW_DONE")); FGenericPlatformMisc::RequestExit(false); }
+        if(ReviewTime>(bSeaMotion?12.f:58.f)) { UE_LOG(LogTemp,Display,TEXT("FLUID_REVIEW_DONE")); FGenericPlatformMisc::RequestExit(false); }
     }
 
     if (APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0))

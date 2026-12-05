@@ -150,7 +150,13 @@ void PullBytes(WasmPtr p, void* out, size_t bytes) {
 }
 bool LoadWasm() {
     if (GEngine || kBorn2FlapMathWasmLen == 0) return false;
-    GEngine = wasm_engine_new(); if (!GEngine) return false;
+    wasm_config_t* config = wasm_config_new(); if (!config) return false;
+    // Cranelift opt-level SPEED_AND_SIZE (2) applies the most JIT optimization
+    // (GVN, loop transforms, etc.) vs the SPEED (1) default. The GHC-wasm
+    // wake/vortex solver is compute-bound, so this is a measurable win. Compile
+    // happens once at load; the 3.7 MB module still compiles in a few seconds.
+    wasmtime_config_cranelift_opt_level_set(config, WASMTIME_OPT_LEVEL_SPEED_AND_SIZE);
+    GEngine = wasm_engine_new_with_config(config); if (!GEngine) return false;
     GStore = wasmtime_store_new(GEngine, nullptr, nullptr); if (!GStore) return false;
     GContext = wasmtime_store_context(GStore);
     wasmtime_error_t* err = wasmtime_module_new(GEngine, kBorn2FlapMathWasm, kBorn2FlapMathWasmLen, &GModule);

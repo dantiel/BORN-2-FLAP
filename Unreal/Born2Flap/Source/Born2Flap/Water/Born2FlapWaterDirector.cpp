@@ -26,6 +26,14 @@
 #include "NiagaraSystem.h"
 #include "Water/Born2FlapSurf.h"
 
+FOceanParameters AShiomoriWaterDirector::CachedOcean;
+
+double AShiomoriWaterDirector::SampleWaveHeightStatic(double X, double Y, double Time)
+{
+    return CachedOcean.OceanLevel
+        + CachedOcean.SampleWaveHeightFast(FVector2D((float)X, (float)Y), (float)Time);
+}
+
 AShiomoriWaterDirector::AShiomoriWaterDirector()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -258,6 +266,7 @@ void AShiomoriWaterDirector::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     TimeSeconds = GetWorld()->GetTimeSeconds();
+    CachedOcean = Parameters;   // publish the live ocean for world-less wind queries
 
     // Age pooled rock-burst components; force-deactivate overstayers so the
     // pool always has a free slot for the next crest-over-rock impact.

@@ -258,4 +258,61 @@ FVector GroundReflection(const FVector& P, const FVector& Wind, FHeightSampler H
     // tangential component rides the slope, the mirrored normal component bounces.
     return (Tangential * 0.55 + (Wind - N * (2.0 * Wn)) * 0.45 * IntoSurface) * Fall;
 }
+
+double WaveDraft(const FVector& P, const FVector& Wind, FWaveSampler Waves, double Time)
+{
+    // The moving water surface is an impenetrable boundary just like terrain:
+    // horizontal wind hitting a wave face is deflected vertically (w = ∇H · v),
+    // strongest at the surface and decaying upward. Metres internally.
+    if (!Waves) return 0.0;
+    const double W = FMath::Sqrt(Wind.X * Wind.X + Wind.Y * Wind.Y);
+    if (W < 0.25) return 0.0;
+    const double H = Waves(P.X, P.Y, Time);       // cm, animated surface
+    const double h = (P.Z - H) / 100.0;           // metres above surface
+    if (h < 0.0 || h > 40.0) return 0.0;          // underwater or out of reach
+    const double S = 300.0;                       // cm probe width
+    const double gx = (Waves(P.X + S, P.Y, Time) - Waves(P.X - S, P.Y, Time)) / (2.0 * S);
+    const double gy = (Waves(P.X, P.Y + S, Time) - Waves(P.X, P.Y - S, Time)) / (2.0 * S);
+    const double wSurface = gx * Wind.X + gy * Wind.Y;   // m/s, signed
+    const double Decay = FMath::Exp(-h / 8.0);           // ~8 m shear layer
+    return FMath::Clamp(wSurface * 3.0 * Decay, -6.0, 6.0);
+}
+
+FVector WaveVortices(const FVector& P, const FVector& Wind, FWaveSampler Waves, double Time)
+{
+    // Mirror EdgeVortices, but the "obstacle" is a wave crest: the sharpest
+    // upwind crest sheds an alternating Kármán street whose phase advances
+    // with time and advects downwind. Metres internally.
+    const double W = FMath::Sqrt(Wind.X * Wind.X + Wind.Y * Wind.Y);
+    if (W < 0.5 || !Waves) return FVector::ZeroVector;
+    const FVector2D Dir = FVector2D(Wind.X, Wind.Y).GetSafeNormal();
+    const FVector2D Nrm(-Dir.Y, Dir.X);
+    const double X = P.X / 100.0, Y = P.Y / 100.0, Z = P.Z / 100.0;
+
+    double BestSlope = 0.0, BestD = 0.0, BestTop = 0.0;
+    for (double D : { 2.0, 4.0, 8.0, 16.0, 32.0, 64.0 })
+    {
+        const double Qx = X - Dir.X * D, Qy = Y - Dir.Y * D;
+        const double S = 300.0;   // cm probe width
+        const double Hx = Waves(Qx * 100.0 + S, Qy * 100.0, Time) - Waves(Qx * 100.0 - S, Qy * 100.0, Time);
+        const double Hy = Waves(Qx * 100.0, Qy * 100.0 + S, Time) - Waves(Qx * 100.0, Qy * 100.0 - S, Time);
+        const double Slope = FMath::Sqrt(Hx * Hx + Hy * Hy) / (2.0 * S);
+        if (Slope > BestSlope) { BestSlope = Slope; BestD = D; BestTop = Waves(Qx * 100.0, Qy * 100.0, Time) / 100.0; }
+    }
+    if (BestSlope < 0.02) return FVector::ZeroVector;   // no crest (open/glassy water)
+
+    const double CrestSize = FMath::Clamp(BestSlope * 40.0, 2.0, 40.0);
+    const double Freq = 0.20 * W / CrestSize;
+    const double Uadv = 0.8 * W;
+    const double Phase = Freq * (Time - BestD / Uadv);
+    const double WakeLen = FMath::Max(15.0, CrestSize * 8.0);
+    const double Decay = FMath::Exp(-BestD / WakeLen) * FMath::Exp(-FMath::Max(0.0, Z - BestTop) / 12.0);
+    const double A = FMath::Clamp(0.6 * W * BestSlope * Decay, 0.0, 3.5);
+
+    FVector V;
+    V.X = Dir.X * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.X * (A * FMath::Sin(Phase));
+    V.Y = Dir.Y * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.Y * (A * FMath::Sin(Phase));
+    V.Z = 0.5 * A * FMath::Cos(Phase) * Decay;
+    return V;
+}
 }

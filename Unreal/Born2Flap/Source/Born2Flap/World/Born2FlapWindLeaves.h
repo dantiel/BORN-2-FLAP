@@ -57,6 +57,12 @@ private:
         float TumbleFreq = 1.2f;   // flip rate, cycles/sec
         int32 MeshIdx = 0;         // 0 → Leaves, 1 → Leaves2 (per-level leaf type)
         int32 InstanceIdx = 0;     // component-local instance index (fixed at spawn)
+        // Independent turbulence: each leaf occasionally kicks its own heading a
+        // little, so the sky reads as a loose flurry of individuals rather than
+        // one rigid sheet sliding on the wind. Steer decays back to zero between
+        // nudges; NudgeTimer is the countdown to the next random kick.
+        double NudgeTimer = 0.0;
+        FVector Steer = FVector::ZeroVector;   // cm/s random steering
     };
     struct FBlade
     {

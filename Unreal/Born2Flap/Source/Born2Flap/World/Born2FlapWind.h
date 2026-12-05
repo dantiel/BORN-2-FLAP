@@ -57,4 +57,23 @@ namespace Born2FlapWind
     // component is suppressed and the horizontal wind follows the local slope,
     // decaying through a thin shear layer. Zero far from the surface.
     FVector GroundReflection(const FVector& P, const FVector& Wind, FHeightSampler Height);
+
+    // Wave surface sampler: world X,Y (centimetres) + time (seconds) -> the
+    // animated water-surface height in centimetres (OceanLevel + Gerstner
+    // displacement). Provided by the water director; nullptr on levels with no
+    // ocean. Unlike FHeightSampler (static terrain) this is time-dependent, so
+    // the wind sees the actual moving waves, not a frozen waterline.
+    using FWaveSampler = double (*)(double X, double Y, double Time);
+
+    // Wave-slope up/down draft [m/s, +Z]: horizontal wind rides the moving wave
+    // surface (the no-penetration boundary condition) — updraft on the windward
+    // face, downdraft on the leeward face — decaying above the surface. Zero
+    // over land, underwater, calm, or when no ocean sampler is present.
+    double WaveDraft(const FVector& P, const FVector& Wind, FWaveSampler Waves, double Time);
+
+    // Wave-crest vortex street [m/s]: alternating Kármán vortices shed from wave
+    // crests, mirroring EdgeVortices but driven by the animated Gerstner surface.
+    // A bird crossing the wake feels a coherent transverse push that flips sign
+    // each half period. Zero over land, calm, or far from any crest.
+    FVector WaveVortices(const FVector& P, const FVector& Wind, FWaveSampler Waves, double Time);
 }

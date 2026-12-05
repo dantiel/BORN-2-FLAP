@@ -10,16 +10,38 @@
 // Curl of a scalar potential is exactly divergence-free (∇·v = 0), which is the
 // mathematical definition of incompressible turbulence — physically correct
 // gusts, not the scalar Perlin wobble of the legacy field.
+//
+// Ocean-wave coupling: the SAME Gerstner spectrum that animates the visible
+// Shiomori sea (Born2FlapWater.cpp / create_shiomori_map.py) is re-sampled here
+// so the wind RECOGNISES the wave shape. A wave face deflects the horizontal
+// wind vertically — updraft on the windward face, downdraft on the leeward
+// face (the no-penetration boundary condition w = ∇H · v_horizontal), decaying
+// with height above the surface. A surface shear layer additionally slows the
+// horizontal wind near the water (friction), recovering to free-stream speed
+// over a boundary-layer thickness. Units match the volume (Unreal cm + m/s).
 
 #include "/Engine/Private/Common.ush"
 
-float3 WindFieldOrigin;      // world origin of the volume (metres)
-float3 WindFieldCellSize;    // voxel size (metres)
+float3 WindFieldOrigin;      // world origin of the volume (cm)
+float3 WindFieldCellSize;    // voxel size (cm)
 float  WindFieldTime;        // seconds
 float  WindFieldSpeed;       // base wind speed (m/s)
 float  WindFieldGust;        // gust/turbulence magnitude (m/s)
 float3 WindFieldBaseDir;     // prevailing wind direction (unit length)
-RWTexture3D<float4> WindFieldOutput;   // RGB = velocity (m/s), A = turbulence magnitude
+
+// Ocean-wave coupling (mirrors FOceanParameters; units in cm, dir in degrees).
+float  WindWaveEnabled;      // 0 = off, 1 = on
+float  WindOceanLevel;       // still-water surface Z (cm)
+float  WindSwellAmplitude;   // dominant swell amplitude (cm)
+float  WindSwellLength;      // dominant swell wavelength (cm)
+float  WindSwellSpeed;       // swell phase speed (cm/s)
+float  WindPrimaryDirDeg;    // primary wave travel direction (degrees)
+float  WindSeaState;         // 0..6
+float  WindWaveDecay;        // draft decay height above the surface (cm)
+float  WindShearLayer;       // surface-layer thickness for the shear profile (cm)
+float  WindShearStrength;    // 0..1 — horizontal wind reduction at the surface
+
+RWTexture3D<float4> WindFieldOutput;   // RGB = velocity (m/s), A = disturbance magnitude
 
 // Deterministic hash → [0,1).
 float Hash13(float3 p)
@@ -73,15 +95,102 @@ float3 CurlNoise(float3 p)
     return float3(x, y, z) / (2.0 * e);
 }
 
+// ---------------------------------------------------------------------------
+// Gerstner spectrum — mirrors Born2FlapWater.cpp (de-harmonised 16 components).
+// Kept in lock-step with the visible sea so the wind drafts EXACTLY the waves
+// the player sees.
+// ---------------------------------------------------------------------------
+static const float GLenF[16]  = { 1.0, 0.5, 0.33, 0.22, 0.151, 0.107, 0.079, 0.059, 0.045, 0.034, 0.0265, 0.0205, 0.016, 0.0125, 0.0098, 0.0076 };
+static const float GAmpF[16]  = { 1.00, 0.42, 0.30, 0.21, 0.15, 0.105, 0.075, 0.054, 0.038, 0.027, 0.019, 0.0135, 0.0095, 0.0067, 0.0047, 0.0033 };
+static const float GDirOff[16] = { 0.0, -8.0, 12.0, -20.0, 28.0, -35.0, 45.0, -55.0, 65.0, -50.0, 40.0, -30.0, 50.0, -60.0, 22.0, -15.0 };
+static const float GPhase[16] = { 0.0, 1.7, 3.1, 4.4, 5.7, 1.1, 2.4, 3.7, 5.0, 0.6, 1.9, 3.2, 4.5, 5.8, 0.9, 2.2 };
+
+float2 OceanWaveDir(float Deg)
+{
+    float R = Deg * 0.01745329252;
+    return float2(cos(R), sin(R));
+}
+
+// Analytic coastline (Born2FlapSurf::Shore) — masks waves off the land.
+float ShoreX(float X)
+{
+    return 10000.0 + 520.0 * sin(X * 0.00030 + 1.7) + 300.0 * sin(X * 0.00105 + 4.2)
+        + 160.0 * sin(X * 0.0024 + 0.6) + 85.0 * sin(X * 0.0056 + 2.3) + 45.0 * sin(X * 0.013 + 5.1);
+}
+
+// Wave height H (cm) above OceanLevel at world XY (cm) at time T, plus its
+// horizontal gradient (dH/dx, dH/dy) — dimensionless (cm/cm). Mirrors
+// FOceanParameters::SampleWaveHeight including the shore smoothstep mask.
+float GerstnerHeight(float2 P, float Time, out float2 Grad)
+{
+    float AmpScale = lerp(0.35, 1.6, clamp(WindSeaState, 0.0, 6.0) / 6.0);
+    float Wl = max(1.0, WindSwellLength);
+    float Cs = max(0.0, WindSwellSpeed);
+    float H = 0.0;
+    float Gx = 0.0;
+    float Gy = 0.0;
+    for (int i = 0; i < 16; ++i)
+    {
+        float L = Wl * GLenF[i];
+        float A = WindSwellAmplitude * GAmpF[i] * AmpScale;
+        if (A <= 0.0 || L <= 0.0) continue;
+        float2 D = OceanWaveDir(WindPrimaryDirDeg + GDirOff[i]);
+        float K = 6.28318530718 / L;
+        float Omega = 6.28318530718 * Cs / (Wl * sqrt(GLenF[i]));
+        float Ph = K * dot(P, D) - Omega * Time + GPhase[i];
+        H  += A * cos(Ph);
+        Gx += -A * sin(Ph) * K * D.x;
+        Gy += -A * sin(Ph) * K * D.y;
+    }
+    float Mask = smoothstep(100.0, 3000.0, P.y - ShoreX(P.x));
+    H  *= Mask;
+    Gx *= Mask;
+    Gy *= Mask;
+    Grad = float2(Gx, Gy);
+    return H;
+}
+
 [numthreads(4,4,4)]
 void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
 {
     float3 world = WindFieldOrigin + (float3(DTid) + 0.5) * WindFieldCellSize;
+
     // Two octaves of time-advected turbulence: a large eddy scale + fine detail.
     float3 p = world * 0.03;
     float3 turb = CurlNoise(p + float3(0.0, 0.0, WindFieldTime * 0.35));
     float3 turb2 = CurlNoise(p * 2.7 + float3(WindFieldTime * 0.6, 0.0, 0.0));
     float3 turbulence = turb + 0.5 * turb2;
     float3 wind = WindFieldBaseDir * WindFieldSpeed + turbulence * WindFieldGust;
-    WindFieldOutput[DTid] = float4(wind, length(turbulence));
+
+    float wWave = 0.0;   // wave-induced vertical draft (m/s)
+    float shear = 1.0;   // surface-layer horizontal wind multiplier
+
+    if (WindWaveEnabled > 0.5)
+    {
+        // Cheap rejection: the wave coupling lives only in a thin band around
+        // the water surface; the bulk of the 64³ volume skips the Gerstner sum.
+        float AmpScale = lerp(0.35, 1.6, clamp(WindSeaState, 0.0, 6.0) / 6.0);
+        float Band = WindSwellAmplitude * 4.0 * AmpScale + WindWaveDecay + 50.0;
+        if (abs(world.z - WindOceanLevel) <= Band)
+        {
+            float2 GradH;
+            float H = GerstnerHeight(world.xy, WindFieldTime, GradH);
+            float HeightAbove = world.z - (WindOceanLevel + H);
+
+            // No-penetration: the horizontal wind rides the wave slope into a
+            // vertical draft, strongest at the surface and decaying upward.
+            float wSurface = dot(GradH, wind.xy);   // >0 windward (up), <0 leeward (down)
+            float AboveSurface = saturate(sign(HeightAbove + 1.0));
+            wWave = wSurface * exp(-max(HeightAbove, 0.0) / max(WindWaveDecay, 1.0)) * AboveSurface;
+
+            // Surface shear: horizontal wind slowed by friction near the water,
+            // recovering to free-stream speed over the boundary layer.
+            shear = lerp(WindShearStrength, 1.0, saturate(max(HeightAbove, 0.0) / max(WindShearLayer, 1.0)));
+        }
+    }
+
+    wind.xy *= shear;
+    wind.z += wWave;
+
+    WindFieldOutput[DTid] = float4(wind, length(turbulence) + abs(wWave));
 }

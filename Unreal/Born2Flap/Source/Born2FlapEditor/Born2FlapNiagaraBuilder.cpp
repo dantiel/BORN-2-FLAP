@@ -176,6 +176,10 @@ namespace
         // Link a second spawn AddVelocity to User.Wind (the live atmospheric wind
         // set per-tick by ABorn2FlapWeather) so precipitation drifts with wind.
         bool bWind = false;
+        // Align the sprite's up-axis to Particles.Velocity so rain streaks slant
+        // with the live wind (down + drift) instead of drawing as vertical
+        // billboards that ignore the horizontal wind component.
+        bool bVelocityAligned = false;
         // Particle tint (Particles.Color via the Color module). The soft sprite
         // material multiplies particle colour, so teal droplets and white foam
         // puffs need no per-system materials.
@@ -225,6 +229,10 @@ namespace
         // Link a second spawn AddVelocity to User.Wind so rain/snow drift with the
         // live atmospheric wind (horizontal cm/s, set per-tick by ABorn2FlapWeather).
         bool bWind = false;
+        // Align the sprite's up-axis to Particles.Velocity so rain streaks slant
+        // with the live wind (down + drift) instead of drawing as vertical
+        // billboards that ignore the horizontal wind component.
+        bool bVelocityAligned = false;
         // Main-emitter particle tint (water-coloured spray etc.).
         FLinearColor ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
         bool bSetColor = false;
@@ -262,6 +270,10 @@ namespace
         // (the exact asset the editor assigns when a sprite renderer is added
         // by hand) so rain, snow and the insect swarm render as soft points.
         SpriteRenderer->Material = LoadObject<UMaterialInterface>(nullptr, *S.SpriteMaterialPath);
+        if (S.bVelocityAligned)
+        {
+            SpriteRenderer->Alignment = ENiagaraSpriteAlignment::VelocityAligned;
+        }
         Emitter->AddRenderer(SpriteRenderer, Data->Version.VersionGuid);
 
         UNiagaraScript* EmitterUpdate = Data->EmitterUpdateScriptProps.Script;
@@ -483,6 +495,7 @@ namespace
         Main.ConeSpeed = S.ConeSpeed;
         Main.bLocalSpace = S.bLocalSpace;
         Main.bWind = S.bWind;
+        Main.bVelocityAligned = S.bVelocityAligned;
         Main.ParticleColor = S.ParticleColor;
         Main.bSetColor = S.bSetColor;
 
@@ -552,15 +565,19 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.bGravity = true;
         S.Gravity = FVector3f(0, 0, -400.0f);
         S.bWind = true;
+        S.bVelocityAligned = true;
         BuildSystem(TEXT("/Game/Weather/NS_Rain"), S);
     }
 
     {
         FBuildSpec S;
         S.AssetName = TEXT("NS_Snow");
-        S.SpriteSize = 14.0f;
-        S.Lifetime = 4.0f;
-        S.SpawnRate = 1200.0f;
+        // Six-armed crystalline flake material (M_Snowflake) instead of the soft
+        // dot — a soft-edged 6-fold star reads as real snow, not a round grain.
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_Snowflake");
+        S.SpriteSize = 16.0f;
+        S.Lifetime = 4.5f;
+        S.SpawnRate = 1100.0f;
         S.Velocity = FVector3f(0, 0, -180.0f);
         S.BoxSize = FVector3f(2400, 2400, 1800);
         S.BoxOffset = FVector3f(0, 0, 900);
@@ -568,7 +585,15 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.Gravity = FVector3f(0, 0, -60.0f);
         S.bDrag = true;
         S.Drag = 0.5f;
+        // Gentle curl-noise flutter: snowflakes wobble as they fall rather than
+        // dropping on a straight line.
+        S.bCurlNoise = true;
+        S.NoiseStrength = 60.0f;
         S.bWind = true;
+        // Explicit white: the Color-module default renders dark on some tiers,
+        // which read as floating ash. Pin flakes to bright white.
+        S.ParticleColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        S.bSetColor = true;
         BuildSystem(TEXT("/Game/Weather/NS_Snow"), S);
     }
 

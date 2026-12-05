@@ -26,6 +26,16 @@ class FBorn2FlapWindFieldCS : public FGlobalShader
         SHADER_PARAMETER(float, WindFieldSpeed)
         SHADER_PARAMETER(float, WindFieldGust)
         SHADER_PARAMETER(FVector3f, WindFieldBaseDir)
+        SHADER_PARAMETER(float, WindWaveEnabled)
+        SHADER_PARAMETER(float, WindOceanLevel)
+        SHADER_PARAMETER(float, WindSwellAmplitude)
+        SHADER_PARAMETER(float, WindSwellLength)
+        SHADER_PARAMETER(float, WindSwellSpeed)
+        SHADER_PARAMETER(float, WindPrimaryDirDeg)
+        SHADER_PARAMETER(float, WindSeaState)
+        SHADER_PARAMETER(float, WindWaveDecay)
+        SHADER_PARAMETER(float, WindShearLayer)
+        SHADER_PARAMETER(float, WindShearStrength)
         SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float4>, WindFieldOutput)
     END_SHADER_PARAMETER_STRUCT()
 
@@ -55,6 +65,21 @@ namespace Born2FlapWindField
         float Speed = 2.5;                      // base wind m/s
         float Gust = 2.0;                       // turbulence m/s
         FVector BaseDir = FVector(1.0, 0.0, 0.0); // prevailing direction (unit)
+
+        // Ocean-wave coupling: the Gerstner spectrum (mirrors FOceanParameters)
+        // that the GPU re-samples to turn wave slopes into up/down drafts and a
+        // near-surface shear layer. Units are Unreal cm (matching the volume and
+        // Born2FlapWater). Leave bWaveCoupling false when the level has no ocean.
+        bool bWaveCoupling = false;
+        float OceanLevel = -50.0f;              // still-water Z (cm)
+        float SwellAmplitude = 44.0f;           // cm
+        float SwellLength = 4000.0f;            // cm
+        float SwellSpeed = 530.0f;              // cm/s
+        float PrimaryWaveDirection = 270.0f;    // degrees
+        float SeaState = 3.0f;                  // 0..6
+        float WaveDecay = 800.0f;               // cm — draft decay above surface
+        float ShearLayer = 400.0f;              // cm — surface shear thickness
+        float ShearStrength = 0.6f;             // 0..1 — wind reduction at surface
     };
 
     // Game-thread entry: recreate the volume target if its resolution changed

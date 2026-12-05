@@ -30,6 +30,7 @@
 #include "Rendering/Born2FlapWindField.h"
 #include "Rendering/Born2FlapGraphics.h"
 #include "Water/Born2FlapSurf.h"
+#include "Water/Born2FlapWaterDirector.h"
 #include "Audio/Born2FlapSoundscape.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "Misc/Paths.h"
@@ -89,8 +90,12 @@ void ABorn2FlapWeather::Apply()
     const FRotator SunRotation(-(D.Elevation+Ssn.SunElevation),D.Yaw+Ssn.SunAzimuth+WorldAzimuth,0);
     const FVector SunDirection=-SunRotation.Vector();
     SunDirectionWS=SunDirection;
+    // Winter twilight is frosty (pale pink/violet) rather than the warm amber of
+    // spring/summer/autumn; winter daylight is a crisp cool blue-white. This is
+    // the spectral signature that reads as "winter light".
+    const bool bWinter = Conditions.Season == TEXT("winter");
     const FLinearColor BaseLight=D.Night ? FLinearColor(.52f,.67f,1.f) :
-        ((D.Id==TEXT("dawn") || D.Id==TEXT("sunset")) ? FLinearColor(1.f,.64f,.36f) : FLinearColor(1.f,.94f,.84f));
+        ((D.Id==TEXT("dawn") || D.Id==TEXT("sunset")) ? (bWinter ? FLinearColor(.82f,.68f,.92f) : FLinearColor(1.f,.64f,.36f)) : (bWinter ? FLinearColor(.88f,.94f,1.f) : FLinearColor(1.f,.94f,.84f)));
     const FLinearColor LightColor(BaseLight.R*Ssn.LightTint.R,BaseLight.G*Ssn.LightTint.G,BaseLight.B*Ssn.LightTint.B);
     // Hard direct shadows must never swallow sheltered ground — on any level.
     // The sun is photometric (70-100 klux) while the skylight is a small
@@ -141,7 +146,7 @@ void ABorn2FlapWeather::Apply()
         {
             bFogFound=true;
             Fog->SetFogDensity(FMath::Max(0.f,W.Fog+Ssn.FogBias));
-            Fog->SetFogHeightFalloff(W.Id==TEXT("mist") ? .12f : .25f);
+            Fog->SetFogHeightFalloff(W.Id==TEXT("mist") ? .08f : .25f);
             Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.08f,.12f,.23f) : (Level==TEXT("Yunsha") && Conditions.Season==TEXT("dry") ? FLinearColor(.67f,.49f,.30f) : FLinearColor(.57f,.66f,.73f)));
             Fog->SetVolumetricFog(true);
         }
@@ -469,6 +474,19 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
             WF.Speed = float(Flow.Size());
             WF.Gust = W.Gust;
             WF.BaseDir = Flow.IsNearlyZero(1.e-6) ? FVector(1.0, 0.0, 0.0) : Flow.GetSafeNormal();
+            // Ocean-wave coupling: hand the GPU the SAME Gerstner spectrum the
+            // visible sea uses, so the wind drafts + shears off the real waves.
+            if (AShiomoriWaterDirector* Dir = AShiomoriWaterDirector::Get(GetWorld()))
+            {
+                const FOceanParameters O = Dir->GetParameters();
+                WF.bWaveCoupling = true;
+                WF.OceanLevel = O.OceanLevel;
+                WF.SwellAmplitude = O.SwellAmplitude;
+                WF.SwellLength = O.SwellLength;
+                WF.SwellSpeed = O.SwellSpeed;
+                WF.PrimaryWaveDirection = O.PrimaryWaveDirection;
+                WF.SeaState = O.SeaState;
+            }
             WindFieldTarget = Born2FlapWindField::EnsureTarget(WindFieldTarget.Get(), WF.Size);
             Born2FlapWindField::Update(WindFieldTarget.Get(), WF);
         }

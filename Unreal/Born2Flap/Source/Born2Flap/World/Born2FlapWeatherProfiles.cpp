@@ -13,7 +13,7 @@ const TArray<FBorn2FlapWeather>& Profiles()
         {TEXT("sunny"),TEXT("Sunny"),3.0f,.65f,.65f,.08f,.001f,1.f},
         {TEXT("cloudy"),TEXT("Cloudy"),4.4f,1.1f,.20f,.72f,.004f,.45f},
         {TEXT("rain"),TEXT("Gentle rain"),4.9f,1.25f,.05f,.92f,.009f,.28f,true},
-        {TEXT("mist"),TEXT("Mist"),.9f,.22f,.02f,.35f,.045f,.45f},
+        {TEXT("mist"),TEXT("Mist"),.9f,.22f,.02f,.35f,.10f,.45f},
         {TEXT("snow"),TEXT("Light snow"),2.3f,.65f,.02f,.85f,.015f,.40f,false,true},
         {TEXT("parhelion"),TEXT("Parhelion"),4.1f,.3f,.35f,.12f,.0008f,1.f,false,false,true}
     };
@@ -47,7 +47,7 @@ const TArray<FBorn2FlapSeason>& Seasons()
         { TEXT("spring"), TEXT("Spring"), -12.f,  4.f, 1.05f, FLinearColor(1.00f,.97f,.88f), 1.10f, -.002f,  .15f, 1.35f,  .85f,  .55f, FLinearColor(.55f,.85f,.32f), TEXT("mist"),   0.00f, TEXT("spring"), 0.55f, 1.05f, .90f, 1.15f, .95f,  0.f },
         { TEXT("summer"), TEXT("Summer"),   8.f, 12.f, 1.20f, FLinearColor(1.00f,.91f,.76f), 1.20f,  .000f,  .30f, 1.65f, 1.00f,  .40f, FLinearColor(.18f,.62f,.22f), TEXT("sunny"),  0.00f, TEXT("summer"), 0.15f, .80f, .70f, .60f, 1.50f,  0.f },
         { TEXT("autumn"), TEXT("Autumn"),  15.f, -3.f, 1.00f, FLinearColor(1.00f,.84f,.62f), 1.00f,  .004f,  0.0f,  .80f, 1.85f, 1.60f, FLinearColor(.78f,.45f,.15f), TEXT("mist"),   0.00f, TEXT("autumn"), 0.70f, 1.35f, 1.50f, 1.50f, .80f, 12.f },
-        { TEXT("winter"), TEXT("Winter"), -20.f,-16.f,  .60f, FLinearColor(.72f,.83f,1.00f),  .80f,  .004f, -.25f,  .22f,  .18f,  .10f, FLinearColor(.62f,.60f,.58f), TEXT("snow"),   1.00f, TEXT("winter"), 0.40f, 1.45f, 1.20f, .50f, .30f, -18.f },
+        { TEXT("winter"), TEXT("Winter"), -20.f, -7.f,  .85f, FLinearColor(.80f,.88f,1.00f),  1.00f,  .004f, -.05f,  .55f,  .45f,  .10f, FLinearColor(.62f,.60f,.58f), TEXT("snow"),   1.00f, TEXT("winter"), 0.40f, 1.45f, 1.20f, .50f, .30f, -18.f },
         { TEXT("dry"), TEXT("Dry"), 0.f, 6.f, 1.15f, FLinearColor(1.f,.91f,.76f), .9f, .001f, .1f, 0.f, 0.f, 0.f, FLinearColor(.7f,.6f,.3f), TEXT("sunny"), 0.f, TEXT("dry"), 0.08f, 1.10f, 1.35f, 1.30f, 1.60f,  0.f },
         { TEXT("monsoon"), TEXT("Monsoon"), 0.f, -3.f, .6f, FLinearColor(.72f,.79f,1.f), .8f, .009f, -.2f, .1f, .1f, 0.f, FLinearColor(.4f,.6f,.2f), TEXT("rain"), 0.f, TEXT("monsoon"), 0.85f, 1.50f, 1.60f, 1.10f, .40f, 25.f },
         { TEXT("cool"), TEXT("Cool"), -12.f, -12.f, .75f, FLinearColor(.83f,.9f,1.f), 1.f, -.001f, 0.f, 0.f, 0.f, 0.f, FLinearColor(.5f,.6f,.3f), TEXT("sunny"), 0.f, TEXT("cool"), 0.60f, .70f, .60f, .80f, .60f,  0.f },
@@ -177,7 +177,7 @@ float DefaultWindDirection(const FString& Level)
     return Level==TEXT("Shiomori") ? -85.f : (Level==TEXT("Training") ? 15.f : 35.f);
 }
 
-FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P,double Time)
+FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P,double Time,Born2FlapWind::FWaveSampler Waves)
 {
     const auto& W=Profile(C.Weather);
     const auto& D=DayTime(C.Time);
@@ -231,6 +231,15 @@ FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P
         Result+=Born2FlapWind::GroundReflection(P,Result,Height);
         Result+=Born2FlapWind::EdgeVortices(P,Result,Height,Time);
         Result+=Born2FlapWind::Downburst(P,Time,GustLevel);
+        // Wave coupling: the animated Gerstner surface (not static terrain) sheds
+        // up/down drafts on its slopes and an alternating Kármán street off its
+        // crests — the sea mirrors the land's obstacle wind. Waves-only: nullptr
+        // on landlocked levels (Training/Yunsha/Valley have no ocean director).
+        if (Waves)
+        {
+            Result.Z += Born2FlapWind::WaveDraft(P, Result, Waves, Time);
+            Result += Born2FlapWind::WaveVortices(P, Result, Waves, Time);
+        }
     }
     return Result;
 }

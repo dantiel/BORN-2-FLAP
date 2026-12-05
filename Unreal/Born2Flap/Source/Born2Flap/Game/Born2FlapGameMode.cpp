@@ -468,7 +468,16 @@ bool ABorn2FlapGameMode::IsWater(double X, double Y) const
 double ABorn2FlapGameMode::WaterHeight() const { return bDesertLevel ? 0 : bCoastLevel ? -50 : ABorn2FlapValley::WaterHeight; }
 FVector ABorn2FlapGameMode::WindAt(const FVector& P,double Time) const
 {
-    return Born2FlapWeather::Wind(GetLevelId(),Conditions,P,Time);
+    // On the coast the analytic wind field also rides the live ocean surface:
+    // the water director publishes a static Gerstner sampler so wave slopes
+    // produce up/down drafts and crests shed a Kármán street, exactly like the
+    // land's EdgeVortices. Nullptr on landlocked levels — the wave terms no-op.
+    Born2FlapWind::FWaveSampler Waves = nullptr;
+    if (AShiomoriWaterDirector* Dir = AShiomoriWaterDirector::Get(GetWorld()))
+    {
+        Waves = &AShiomoriWaterDirector::SampleWaveHeightStatic;
+    }
+    return Born2FlapWeather::Wind(GetLevelId(),Conditions,P,Time,Waves);
 }
 void ABorn2FlapGameMode::ApplyConditionsLive(const FBorn2FlapConditions& NewConditions)
 {
@@ -697,14 +706,26 @@ void ABorn2FlapGameMode::BeginPlay()
     Light->SetLightColor(FLinearColor(1, .92f, .79f));
     Light->SetAtmosphereSunLight(true);
     Light->SetDynamicShadowDistanceMovableLight(bNatureLevel ? 90000 : 20000);
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
+    // USkyAtmosphereComponent is SM5-only: on mobile it renders nothing (black
+    // sky) and UE logs "On mobile the SkyAtmosphere needs a mesh with material
+    // tagged as IsSky...". Skip it on mobile — the movable SkyLight below still
+    // gives ambient and the directional sun still lights the scene.
     auto *Atmosphere = World->SpawnActor<AActor>();
     auto *Air = NewObject<USkyAtmosphereComponent>(Atmosphere);
     Atmosphere->SetRootComponent(Air);
     Air->RegisterComponent();
+#endif
     auto *Sky = World->SpawnActor<ASkyLight>();
     Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
     Sky->GetLightComponent()->SetRealTimeCapture(true);
     Sky->GetLightComponent()->SetIntensity(1.f);
+#if PLATFORM_ANDROID || PLATFORM_IOS
+    // No SkyAtmosphere on mobile, so tint the ambient instead of leaving a
+    // black lower hemisphere (the sky itself still needs a mobile sky-dome
+    // material, but this keeps the scene from going pitch-dark).
+    Sky->GetLightComponent()->SetLowerHemisphereColor(FLinearColor(0.25f, 0.45f, 0.75f));
+#endif
     auto *Fog = World->SpawnActor<AExponentialHeightFog>();
     Fog->GetComponent()->SetFogDensity(bNatureLevel ? .007f : .003f);
     Fog->GetComponent()->SetFogInscatteringColor(FLinearColor(.55f, .72f, .85f));

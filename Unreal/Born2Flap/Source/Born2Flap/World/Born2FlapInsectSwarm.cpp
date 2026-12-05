@@ -105,7 +105,7 @@ float ABorn2FlapInsectSwarm::WeatherActivity(EInsectType Type) const
     // the delicate wings drop out. Clamped so a species never explodes past ~1.6×.
     const FSpecies* S = Species(Type);
     float A = 1.0f;
-    if (Weather.Snow) A *= 0.03f;
+    if (Weather.Snow) A *= 0.35f;
     else if (Weather.Rain) A *= S->RainTol;
     const float Bright = bIsNight ? 0.0f : FMath::Clamp(Weather.Sunlight, 0.0f, 1.0f);
     A *= FMath::Lerp(S->NightAct, S->SunAct, Bright);
@@ -120,17 +120,18 @@ float ABorn2FlapInsectSwarm::SeasonActivity(EInsectType Type) const
 {
     // Which season each species favours. Spring: butterflies explode and mantids
     // stir. Summer: dragonflies and bummer bugs rule. Autumn: moths surge, the
-    // rest thin. Winter: a near-bare sky — only a few hardy moths persist.
+    // rest thin. Winter thins the crowd but keeps a hardy, visible few so the
+    // sky never reads as dead (the player should still catch insects about).
     const FString& Id = Season.Id;
     const bool Spring = Id == TEXT("spring"), Summer = Id == TEXT("summer");
     const bool Autumn = Id == TEXT("autumn"), Winter = Id == TEXT("winter");
     switch (Type)
     {
-    case EInsectType::Butterfly:  return Spring ? 1.6f : (Summer ? 1.4f : (Autumn ? .60f : .05f));
-    case EInsectType::Dragonfly:  return Summer ? 1.6f : (Spring ? .60f : (Autumn ? .90f : .00f));
-    case EInsectType::LunarMoth:  return Autumn ? 1.4f : (Summer ? 1.2f : (Spring ? .50f : .20f));
-    case EInsectType::Mantis:     return Summer ? 1.2f : (Autumn ? 1.0f : (Spring ? .40f : .00f));
-    case EInsectType::BummerBug:  return Summer ? 1.5f : (Autumn ? .90f : (Spring ? .60f : .05f));
+    case EInsectType::Butterfly:  return Spring ? 1.6f : (Summer ? 1.4f : (Autumn ? .60f : .40f));
+    case EInsectType::Dragonfly:  return Summer ? 1.6f : (Spring ? .60f : (Autumn ? .90f : .20f));
+    case EInsectType::LunarMoth:  return Autumn ? 1.4f : (Summer ? 1.2f : (Spring ? .50f : .70f));
+    case EInsectType::Mantis:     return Summer ? 1.2f : (Autumn ? 1.0f : (Spring ? .40f : .20f));
+    case EInsectType::BummerBug:  return Summer ? 1.5f : (Autumn ? .90f : (Spring ? .60f : .30f));
     default:                      return 1.0f;
     }
 }

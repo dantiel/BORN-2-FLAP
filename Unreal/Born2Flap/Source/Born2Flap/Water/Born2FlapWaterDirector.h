@@ -42,6 +42,13 @@ public:
     UFUNCTION(BlueprintPure, Category = "Water")
     FOceanParameters GetParameters() const { return Parameters; }
 
+    // Static snapshot of the live ocean parameters, published every Tick so
+    // world-less consumers (the analytic wind field) can sample the SAME
+    // Gerstner surface the visible sea uses. Null-safe: returns still-water
+    // height (OceanLevel) when no director has ever ticked.
+    static double SampleWaveHeightStatic(double X, double Y, double Time);
+    static FOceanParameters CachedOcean;
+
     // Central accessor (spawned once by ABorn2FlapGameMode on coast levels).
     static AShiomoriWaterDirector* Get(const UWorld* World);
 

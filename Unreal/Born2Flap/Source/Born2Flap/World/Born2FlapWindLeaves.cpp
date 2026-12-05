@@ -45,6 +45,7 @@ FRotator GrainBillboard(const FVector& Pos, const FVector& Cam)
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
+#include "UObject/UObjectIterator.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
@@ -232,19 +233,49 @@ void ABorn2FlapWindLeaves::ScanTrees()
 {
     TreePositions.Reset();
     TreeHeights.Reset();
+
+    const auto IsTreeMesh = [](const UStaticMesh* Mesh) -> bool
+    {
+        if (!Mesh) return false;
+        const FString MeshName = Mesh->GetName();
+        return MeshName.Contains(TEXT("Fir")) || MeshName.Contains(TEXT("Tree"))
+            || MeshName.Contains(TEXT("Autumn")) || MeshName.Contains(TEXT("Deadwood"))
+            || MeshName.Contains(TEXT("Jacaranda"));
+    };
+    const auto AddTree = [this](const FVector& Loc, const UStaticMesh* Mesh, const FVector& Scale)
+    {
+        const FBox B = Mesh->GetBounds().GetBox();
+        const float H = (B.Max.Z - B.Min.Z) * Scale.Z;
+        TreePositions.Add(Loc);
+        TreeHeights.Add(FMath::Max(H, 60.0f));
+    };
+
+    // Individually placed tree actors.
     for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
     {
         UStaticMeshComponent* SMC = It->GetStaticMeshComponent();
         if (!SMC || !SMC->GetStaticMesh()) continue;
-        const FString MeshName = SMC->GetStaticMesh()->GetName();
-        if (!MeshName.Contains(TEXT("Fir")) && !MeshName.Contains(TEXT("Tree"))
-            && !MeshName.Contains(TEXT("Autumn")) && !MeshName.Contains(TEXT("Deadwood"))
-            && !MeshName.Contains(TEXT("Jacaranda")))
-            continue;
-        const FBox B = SMC->GetStaticMesh()->GetBounds().GetBox();
-        const float H = (B.Max.Z - B.Min.Z) * It->GetActorScale3D().Z;
-        TreePositions.Add(It->GetActorLocation());
-        TreeHeights.Add(FMath::Max(H, 60.0f));
+        if (!IsTreeMesh(SMC->GetStaticMesh())) continue;
+        AddTree(It->GetActorLocation(), SMC->GetStaticMesh(), It->GetActorScale3D());
+    }
+
+    // Instanced woodland — the coast/valley trees are authored as ISM components
+    // (PlantWoodland et al.), not as AStaticMeshActors. Without scanning these the
+    // canopy list stays empty and leaves fall back to spawning in a camera-centred
+    // ring, which reads as one rigid swarm glued to the pilot. Each instance is a
+    // real canopy, so shed leaves actually burst from the groves.
+    for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
+    {
+        if (!It->IsValidLowLevel()) continue;
+        if (It->GetWorld() != GetWorld()) continue;
+        if (!IsTreeMesh(It->GetStaticMesh())) continue;
+        const int32 Count = It->GetInstanceCount();
+        for (int32 I = 0; I < Count; ++I)
+        {
+            FTransform T;
+            if (!It->GetInstanceTransform(I, T, true)) continue;
+            AddTree(T.GetLocation(), It->GetStaticMesh(), T.GetScale3D());
+        }
     }
 }
 
@@ -295,6 +326,21 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
             const FVector Wind = WeatherWind(this, L.Pos, Time) * 100.0;  // m/s → cm/s
             L.Vel = FMath::VInterpTo(L.Vel, Wind, DeltaSeconds, 1.5f);
 
+            // Independent turbulence — the "free flurry" fix. Each leaf carries
+            // its own random steering that nudges its heading every fraction of a
+            // second and then decays, so two leaves riding the same coherent wind
+            // field still peel apart, wander and cross paths instead of sliding
+            // along as one rigid connected sheet.
+            L.NudgeTimer -= DeltaSeconds;
+            if (L.NudgeTimer <= 0.0)
+            {
+                L.NudgeTimer = FMath::FRandRange(0.35, 1.6);
+                const double A = FMath::FRandRange(0.0, 2.0 * PI);
+                const double K = FMath::FRandRange(80.0, 320.0);
+                L.Steer = FVector(FMath::Cos(A), FMath::Sin(A), FMath::FRandRange(-0.45, 0.45)) * K;
+            }
+            L.Steer = FMath::VInterpTo(L.Steer, FVector::ZeroVector, DeltaSeconds, 1.15f);
+
             // Realistic flutter — three coupled motions, each with its own
             // per-leaf rhythm (Phase/Freq/Amp set at spawn):
             //   Sway   — lateral zigzag while sinking (the leaf side-slips).
@@ -306,10 +352,11 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
             const double W = 2.0 * PI;
             const double Sway  = FMath::Sin(Time * L.SwayFreq * W + L.Phase) * L.SwayAmp;
             const double Glide = FMath::Sin(Time * L.GlideFreq * W + L.Phase) * L.GlideAmp;
-            L.Pos += (L.Vel + FVector(Sway, Sway * 0.6, -80.0 + Glide)) * DeltaSeconds;
+            L.Pos += (L.Vel + L.Steer + FVector(Sway, Sway * 0.6, -80.0 + Glide)) * DeltaSeconds;
             L.Rot += L.Spin * DeltaSeconds;
             L.Rot.Pitch += FMath::Sin(Time * L.TumbleFreq * W + L.Phase) * 120.0f * DeltaSeconds;
             L.Rot.Roll  += FMath::Cos(Time * L.TumbleFreq * W * 0.8 + L.Phase) * 90.0f * DeltaSeconds;
+            L.Rot.Yaw   += FMath::Sin(Time * L.SwayFreq * W * 0.6 + L.Phase) * 60.0f * DeltaSeconds;
             L.Life -= DeltaSeconds;
 
             const double Ground = WeatherGround(this, L.Pos.X, L.Pos.Y);
@@ -483,16 +530,25 @@ ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnLeaf(FRandomStream& R, co
 {
     FLeaf L;
     FVector At;
-    if (TreePositions.Num() > 0)
+    // Collect canopies within the visible radius so leaves visibly shed from
+    // trees the player can actually see. When the player is over open water or
+    // beach with no grove nearby, fall back to a camera-centred ring so the sky
+    // never goes empty.
+    TArray<int32> NearTrees;
+    for (int32 I = 0; I < TreePositions.Num(); ++I)
+        if (FVector::Dist2D(TreePositions[I], Cam) < 8000.0)
+            NearTrees.Add(I);
+
+    if (NearTrees.Num() > 0)
     {
-        // Shed from a real canopy: spawn at the crown of a random tree and let
+        // Shed from a real canopy: spawn at the crown of a nearby tree and let
         // the field carry it away, so leaves cluster where the groves stand.
-        const int32 T = R.RandRange(0, TreePositions.Num() - 1);
+        const int32 T = NearTrees[R.RandRange(0, NearTrees.Num() - 1)];
         const FVector& P = TreePositions[T];
         const float H = TreeHeights[T];
         const double A = R.FRandRange(0.0, 2.0 * PI);
-        const double Rad = R.FRandRange(0.0, FMath::Max(220.0f, H * 0.75f));
-        At = P + FVector(FMath::Cos(A) * Rad, FMath::Sin(A) * Rad, H * R.FRandRange(0.25, 0.95));
+        const double Rad = R.FRandRange(0.0, FMath::Max(240.0f, H * 0.6f));
+        At = P + FVector(FMath::Cos(A) * Rad, FMath::Sin(A) * Rad, H * R.FRandRange(0.30, 0.98));
     }
     else
     {
@@ -504,9 +560,13 @@ ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnLeaf(FRandomStream& R, co
     const FVector Wind = WeatherWind(this,L.Pos, GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) * 100.0;
     L.Vel = Wind;
     L.Rot = FRotator(R.FRandRange(0.0, 360.0), R.FRandRange(0.0, 360.0), R.FRandRange(0.0, 360.0));
-    L.Spin = FRotator(R.FRandRange(-120.0, 120.0), R.FRandRange(-180.0, 180.0), R.FRandRange(-120.0, 120.0));
+    L.Spin = FRotator(R.FRandRange(-160.0, 160.0), R.FRandRange(-240.0, 240.0), R.FRandRange(-160.0, 160.0));
     L.Scale = R.FRandRange(0.22f, 0.55f);
     L.Life = R.FRandRange(8.0, 22.0);
+    // Per-leaf turbulence: a first nudge lands almost immediately so no leaf
+    // sits in lock-step with the wind, then the cadence wanders from there.
+    L.NudgeTimer = R.FRandRange(0.15, 0.8);
+    L.Steer = FVector::ZeroVector;
     // Per-leaf flutter rhythm: a deterministic cadence drawn once at spawn so
     // no two leaves sway, glide, or flip in lock-step. Frequencies are low
     // (sub-2 Hz) and amplitudes gentle — the read is a leaf catching air, not a

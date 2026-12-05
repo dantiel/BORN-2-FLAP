@@ -30,6 +30,16 @@ static void DispatchCS(FRDGBuilder& GraphBuilder, FRDGTextureRef OutputTexture, 
     PassParameters->WindFieldSpeed = Params.Speed;
     PassParameters->WindFieldGust = Params.Gust;
     PassParameters->WindFieldBaseDir = FVector3f(Dir3);
+    PassParameters->WindWaveEnabled = Params.bWaveCoupling ? 1.0f : 0.0f;
+    PassParameters->WindOceanLevel = Params.OceanLevel;
+    PassParameters->WindSwellAmplitude = Params.SwellAmplitude;
+    PassParameters->WindSwellLength = Params.SwellLength;
+    PassParameters->WindSwellSpeed = Params.SwellSpeed;
+    PassParameters->WindPrimaryDirDeg = Params.PrimaryWaveDirection;
+    PassParameters->WindSeaState = Params.SeaState;
+    PassParameters->WindWaveDecay = Params.WaveDecay;
+    PassParameters->WindShearLayer = Params.ShearLayer;
+    PassParameters->WindShearStrength = Params.ShearStrength;
     PassParameters->WindFieldOutput = GraphBuilder.CreateUAV(OutputTexture);
 
     const FIntVector GroupCount(

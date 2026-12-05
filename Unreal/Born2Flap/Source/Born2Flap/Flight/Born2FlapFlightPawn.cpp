@@ -91,6 +91,24 @@ ABorn2FlapFlightPawn::ABorn2FlapFlightPawn()
 {
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
+#if PLATFORM_ANDROID || PLATFORM_IOS
+    // Mobile can't sustain the full free-wake Biot–Savart (O(vortices×strips),
+    // ~968 loops/tick) + unsteady aero at interactive rates. Default mobile to
+    // the tier-1 levers (coarse wake, unsteady aero) so it's playable out of
+    // the box; users can still raise them in the flight desk / app settings.
+    // Desktop keeps full fidelity (2/2). A saved preference overrides this on
+    // load, so a user's explicit choice always wins.
+    AeroDetail = 1;
+    WakeModel  = 1;
+    // Also drop the wake emission rate + lifespan: at the 60 Hz / 1.0 s
+    // desktop defaults the free-wake keeps ~60 vortex loops alive and the
+    // O(vortices×strips) Biot–Savart pass saturates the game thread (the
+    // flight desk becomes unresponsive while the solver hogs the tick).
+    // 30 Hz / 0.5 s keeps ~15 loops — 4× less wake work — while still
+    // looking like a live wake. A saved preference overrides these on load.
+    WakeShedHz = 30.0;
+    WakeLifespanSeconds = 0.5;
+#endif
     Body = CreateDefaultSubobject<UBoxComponent>(TEXT("FlightBody"));
     SetRootComponent(Body);
     Body->SetBoxExtent(FVector(21, 1.5, 1.5)); // narrow load-bearing fuselage, cm
