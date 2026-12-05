@@ -1821,6 +1821,17 @@ void ABorn2FlapFlightPawn::LaunchFlight()
     ChaseOrbitYaw = 0.f; ChaseOrbitPitch = -12.f;
     GroundLookYaw = 0.f; GroundLookPitch = 0.f;
     GroundZoom = 1.f; ChaseArmLength = 480.f;
+    // The throw wind-up borrowed ActorOrbitYaw/Pitch to rotate the over-the-
+    // shoulder follow camera toward the aim (ThrowAimYaw - ThrowBaseYaw). Once
+    // the bird launches that offset is stale: clear it so the follow camera
+    // re-anchors on the bird instead of staying rotated away by the throw
+    // direction. Follow OFF keeps its absolute framing (ReCenterOnThrownBird
+    // swings it back on its own), so only the follow path is cleared.
+    if (bAutoFollowBird)
+    {
+        ActorOrbitYaw = 0.f;
+        ActorOrbitPitch = 0.f;
+    }
     WingSweepPrev.Reset();
     WingWaterDepthPrev.Reset();
     Body->SetWorldLocationAndRotation(LaunchPos, Heading, false, nullptr,
