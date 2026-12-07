@@ -1114,6 +1114,90 @@ void ABorn2FlapFlightPawn::OnBodyHit(UPrimitiveComponent *HitComponent, AActor *
                *GetNameSafe(OtherActor), *GetNameSafe(OtherComponent), *NormalImpulse.ToString(),
                *Hit.ImpactPoint.ToString());
 }
+namespace
+{
+    // Camera-facing additive ribbon: append a glowing, semi-transparent band
+    // along a polyline, billboarded toward CamPos. Colour rides the vertex
+    // colour (an additive unlit material), so each segment encodes its own
+    // tint/intensity without a per-ribbon material instance.
+    void AppendRibbon(TArray<FVector>& Verts, TArray<FLinearColor>& Colors, TArray<int32>& Tris,
+        const TArray<FVector>& Pts, const FLinearColor& Col, float Width, const FVector& CamPos)
+    {
+        if (Pts.Num() < 2) return;
+        const int32 First = Verts.Num();
+        for (int32 I = 0; I < Pts.Num(); ++I)
+        {
+            FVector Dir;
+            if (I == 0) Dir = Pts[1] - Pts[0];
+            else if (I == Pts.Num() - 1) Dir = Pts[I] - Pts[I - 1];
+            else Dir = Pts[I + 1] - Pts[I - 1];
+            FVector ToCam = CamPos - Pts[I];
+            FVector Right = FVector::CrossProduct(Dir, ToCam).GetSafeNormal();
+            if (Right.IsNearlyZero()) Right = FVector::CrossProduct(Dir, FVector::UpVector).GetSafeNormal();
+            Right *= Width * 0.5f;
+            Verts.Add(Pts[I] - Right);
+            Verts.Add(Pts[I] + Right);
+            Colors.Add(Col);
+            Colors.Add(Col);
+        }
+        for (int32 I = 1; I < Pts.Num(); ++I)
+        {
+            const int32 A = First + (I - 1) * 2;
+            const int32 B = First + I * 2;
+            Tris.Add(A);     Tris.Add(A + 1); Tris.Add(B);
+            Tris.Add(A + 1); Tris.Add(B + 1); Tris.Add(B);
+        }
+    }
+
+    // Filled additive quad (two triangles) — the soft "cloud" patch used for
+    // each free-wake vortex loop (a closed 4-corner quad read back from the DLL).
+    void AppendQuad(TArray<FVector>& Verts, TArray<FLinearColor>& Colors, TArray<int32>& Tris,
+        const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FLinearColor& Col)
+    {
+        const int32 Base = Verts.Num();
+        Verts.Add(A); Verts.Add(B); Verts.Add(C); Verts.Add(D);
+        Colors.Add(Col); Colors.Add(Col); Colors.Add(Col); Colors.Add(Col);
+        Tris.Add(Base);     Tris.Add(Base + 1); Tris.Add(Base + 2);
+        Tris.Add(Base);     Tris.Add(Base + 2); Tris.Add(Base + 3);
+    }
+}
+
+UMaterialInterface* ABorn2FlapFlightPawn::EnsureDebugRibbonMaterial()
+{
+    if (DebugRibbonMaterial) return DebugRibbonMaterial;
+    // Runtime additive unlit material whose EmissiveColour is driven by the
+    // procedural mesh's per-vertex colour (speed/tint + intensity). Additive
+    // blending gives the glowing, depth-tested-off "holographic" overlay look
+    // with no opacity node — vertex-colour intensity IS the transparency.
+    UMaterial* Mat = NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
+    Mat->BlendMode = BLEND_Additive;
+    Mat->SetShadingModel(MSM_Unlit);
+    Mat->TwoSided = true;
+    Mat->bDisableDepthTest = true;
+    UMaterialExpressionVertexColor* VC = NewObject<UMaterialExpressionVertexColor>(Mat);
+    Mat->GetExpressionCollection().AddExpression(VC);
+    Mat->EmissiveColor.Expression = VC;
+    Mat->PostEditChange();
+    DebugRibbonMaterial = Mat;
+    return DebugRibbonMaterial;
+}
+
+UProceduralMeshComponent* ABorn2FlapFlightPawn::EnsureDebugRibbonMesh()
+{
+    if (!DebugRibbonMesh)
+    {
+        DebugRibbonMesh = NewObject<UProceduralMeshComponent>(this, TEXT("DebugRibbonMesh"));
+        DebugRibbonMesh->RegisterComponent();
+        DebugRibbonMesh->AttachToComponent(RootComponent, FAttachmentTransformRules::KeepRelativeTransform);
+        DebugRibbonMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        DebugRibbonMesh->SetCastShadow(false);
+        DebugRibbonMesh->SetVisibility(false);
+    }
+    if (DebugRibbonMesh->GetMaterial(0) != EnsureDebugRibbonMaterial())
+        DebugRibbonMesh->SetMaterial(0, EnsureDebugRibbonMaterial());
+    return DebugRibbonMesh;
+}
+
 void ABorn2FlapFlightPawn::EmitSandBurst(const FVector& WorldPos, float Strength)
 {
     if (!WindLeavesActor.IsValid())
@@ -4106,6 +4190,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // the user leaves F5 view 3 (or turns vectors off entirely).
     if (WakeNiagaraComp && WakeNiagaraComp->IsActive() && !(bVectors && VectorView == 3))
         WakeNiagaraComp->Deactivate();
+    // The GPU ribbon overlay (wind field + free wake) is visible only in the
+    // two F5 views that rebuild it; hide it the moment the user leaves them.
+    if (DebugRibbonMesh && DebugRibbonMesh->IsVisible() && !(bVectors && (VectorView == 3 || VectorView == 4)))
+        DebugRibbonMesh->SetVisibility(false);
     if (bVectors && VectorView <= 2)
     {
         // Force arrows begin at the actual deformed strip, never at a common
@@ -4294,28 +4382,37 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         const FVector Origin = Body->GetComponentLocation();
         const auto WorldVector = [&Q](const double* V) { return Q.RotateVector(FVector(V[0], V[1], V[2])); };
 
-        // Vortex loop ribbons: shed circulation. Each loop is a closed
-        // 4-corner quad in body frame, coloured by Γ sign and faded with age.
+        // Vortex loop "cloud": shed circulation. Each loop is a closed 4-corner
+        // quad in body frame, rendered as a filled additive patch (soft glowing
+        // cloud) through the GPU ribbon mesh — one batched draw call instead of
+        // per-line DrawDebugLine. Colour rides the vertex colour (Γ sign),
+        // intensity fades with loop age.
         constexpr uint32 MaxLoops = 4096;
         static double LoopData[MaxLoops * B2F_WAKE_LOOP_DOUBLES];
         const int32 LoopCount = MathBridge ? MathBridge->ReadWakeLoops(LoopData, MaxLoops) : 0;
-        if (LoopCount > 0)
         {
-            for (int32 L = 0; L < LoopCount; ++L)
+            TArray<FVector> Verts; TArray<FLinearColor> Colors; TArray<int32> Tris;
+            if (LoopCount > 0)
             {
-                const double* Loop = LoopData + size_t(L) * B2F_WAKE_LOOP_DOUBLES;
-                FVector Corners[4];
-                for (int32 C = 0; C < 4; ++C)
-                    Corners[C] = Origin + WorldVector(Loop + C * 3) * 100.0;
-                const double Gamma = Loop[12];
-                const double Age = Loop[13];
-                const float Fade = FMath::Clamp(1.f - float(Age) / 1.5f, 0.f, 1.f);
-                const FColor LoopColor = Gamma >= 0.0 ? FColor(255, 70, 70) : FColor(70, 120, 255);
-                for (int32 C = 0; C < 4; ++C)
-                    DrawDebugLine(GetWorld(), Corners[C], Corners[(C + 1) % 4], LoopColor, false, 0.05f, 0, 3.f * Fade + 0.4f);
-                const FVector Dir = Corners[1] - Corners[0];
-                if (!Dir.IsNearlyZero())
-                    DrawDebugDirectionalArrow(GetWorld(), Corners[0], Corners[0] + Dir.GetSafeNormal() * 14.f * Fade, 3.f, LoopColor, false, 0.f, 0, 1.4f);
+                Verts.Reserve(LoopCount * 4); Colors.Reserve(LoopCount * 4); Tris.Reserve(LoopCount * 6);
+                for (int32 L = 0; L < LoopCount; ++L)
+                {
+                    const double* Loop = LoopData + size_t(L) * B2F_WAKE_LOOP_DOUBLES;
+                    FVector Corners[4];
+                    for (int32 C = 0; C < 4; ++C)
+                        Corners[C] = Origin + WorldVector(Loop + C * 3) * 100.0;
+                    const double Gamma = Loop[12];
+                    const double Age = Loop[13];
+                    const float Fade = FMath::Clamp(1.f - float(Age) / 1.5f, 0.f, 1.f);
+                    const FLinearColor LoopCol = (Gamma >= 0.0
+                        ? FLinearColor(1.0f, 0.27f, 0.27f) : FLinearColor(0.27f, 0.47f, 1.0f)) * (0.34f * Fade + 0.06f);
+                    AppendQuad(Verts, Colors, Tris, Corners[0], Corners[1], Corners[2], Corners[3], LoopCol);
+                }
+            }
+            if (UProceduralMeshComponent* Ribbon = EnsureDebugRibbonMesh())
+            {
+                Ribbon->CreateMeshSection_LinearColor(0, Verts, Tris, TArray<FVector>(), TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
+                Ribbon->SetVisibility(LoopCount > 0);
             }
         }
 
@@ -4420,31 +4517,53 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         if (T - LastWindTrace >= TraceInterval)
         {
             LastWindTrace = T;
-            const float LineLife = float(TraceInterval) * 1.6f; // persist past the next recompute
             const auto SampleWind = [&](const FVector& Pos) -> FVector
             {
                 return WindMode ? WindMode->WindAt(Pos, T) : Born2FlapWind::Sample(Pos, T); // m/s
             };
+            // GPU ribbons: each streamline is a camera-facing additive band
+            // (semi-transparent 3D ribbon) batched into ONE procedural-mesh draw
+            // call — replacing the per-segment DrawDebugLine immediate-mode path.
+            // Colour encodes mean speed (blue→yellow), intensity is the additive
+            // alpha; the bands curl/bunch around thermals and Kármán streets.
+            TArray<FVector> Verts; TArray<FLinearColor> Colors; TArray<int32> Tris;
+            Verts.Reserve(SeedX * SeedY * SeedZ * (Steps + 1) * 2);
+            const FVector CamPos = Camera ? Camera->GetComponentLocation() : C;
             for (int32 sz = 0; sz < SeedZ; ++sz)
             for (int32 sx = 0; sx < SeedX; ++sx)
             for (int32 sy = 0; sy < SeedY; ++sy)
             {
+                TArray<FVector> Pts;
+                Pts.Reserve(Steps + 1);
                 FVector TracePos(
                     C.X - SpanX * 0.5 + SpanX * sx / FMath::Max(1, SeedX - 1),
                     C.Y - SpanY * 0.5 + SpanY * sy / FMath::Max(1, SeedY - 1),
                     C.Z - SpanZ * 0.5 + SpanZ * sz / FMath::Max(1, SeedZ - 1));
-                FVector Prev = TracePos;
+                Pts.Add(TracePos);
+                double SumSpeed = 0.0;
+                int32 Samples = 0;
                 for (int32 s = 0; s < Steps; ++s)
                 {
                     const FVector WindVec = SampleWind(TracePos);
                     const double Speed = WindVec.Size();
                     if (Speed < 0.02) break;
                     TracePos += (WindVec / Speed) * StepLen;
-                    const float Norm = FMath::Clamp(float(Speed) / 8.0, 0.f, 1.f);
-                    const FColor Col(uint8(60 + Norm * 175.f), uint8(140 + Norm * 80.f), uint8(255 - Norm * 170.f));
-                    DrawDebugLine(GetWorld(), Prev, TracePos, Col, false, LineLife, 0, 1.1f);
-                    Prev = TracePos;
+                    Pts.Add(TracePos);
+                    SumSpeed += Speed;
+                    ++Samples;
                 }
+                if (Pts.Num() < 2) continue;
+                const float Norm = Samples > 0 ? FMath::Clamp(float(SumSpeed / Samples) / 8.0, 0.f, 1.f) : 0.f;
+                const FLinearColor Base(
+                    (60.f + Norm * 175.f) / 255.f,
+                    (140.f + Norm * 80.f) / 255.f,
+                    (255.f - Norm * 170.f) / 255.f);
+                AppendRibbon(Verts, Colors, Tris, Pts, Base * 0.55f, 22.0f, CamPos);
+            }
+            if (UProceduralMeshComponent* Ribbon = EnsureDebugRibbonMesh())
+            {
+                Ribbon->CreateMeshSection_LinearColor(0, Verts, Tris, TArray<FVector>(), TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
+                Ribbon->SetVisibility(Verts.Num() > 0);
             }
         }
         VectorLegend = TEXT("F5 4/4 | WIND FIELD | Streamlines = ambient wind (mean + gusts + thermals + edge/wave vortices + downburst + ground reflection)");

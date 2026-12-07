@@ -18,6 +18,7 @@ class UStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
+class UMaterialInterface;
 class USceneComponent;
 class USpringArmComponent;
 class UCameraComponent;
