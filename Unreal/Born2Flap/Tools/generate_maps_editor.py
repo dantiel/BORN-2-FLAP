@@ -51,7 +51,7 @@ def inspect_world(request):
         assert sum('YunshaPaifang' in tags(a) for a in actors)==1
         assert sum('YunshaOasisPlanting' in tags(a) for a in actors)==5
         assert sum('YunshaBonsai' in tags(a) for a in actors)==36
-        assert sum('YunshaGarden' in tags(a) for a in actors)==4
+        assert sum('YunshaGarden' in tags(a) for a in actors)==9
         assert sum('YunshaExcavation' in tags(a) for a in actors)==1
         fossils=[a for a in actors if 'YunshaFossil' in tags(a)]
         assert len(fossils)==28
