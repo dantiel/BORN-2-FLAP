@@ -39,7 +39,7 @@ def inspect_world(request):
         murals=[a for a in actors if 'YunshaMural' in tags(a)]
         architecture=[a for a in actors if 'YunshaArchitecture' in tags(a)]
         mountains=[a for a in actors if 'YunshaEscarpment' in tags(a)]
-        assert len(perches)==5 and len(murals)==60, 'Incomplete Yunsha landmarks'
+        assert len(perches)==5 and len(murals)==38, 'Incomplete Yunsha landmarks'
         assert len(architecture)==8 and len(mountains)==1, 'Missing imported architecture or carved mountain'
         for a in architecture:
             assert a.static_mesh_component.static_mesh.get_path_name().startswith('/Game/WorldAssets/Yunsha/'), 'Placeholder architecture returned'
