@@ -11,7 +11,7 @@ $TestRoot = Join-Path (Split-Path $Package) ('smoke-' + [guid]::NewGuid().ToStri
 New-Item -ItemType Directory -Path $TestRoot | Out-Null
 $Results = @()
 foreach ($Flag in @('B2FRavenFlightTest', 'B2FDesktopInputTest')) {
-    $Arguments = @('/Game/Ravenstonefield/Maps/RAVENSTONEFIELD', '-unattended', '-nosplash',
+    $Arguments = @('/Game/Shiomori/Maps/SHIOMORI', '-unattended', '-nosplash',
         '-nosound', '-benchmark', '-fps=60', "-$Flag", ('-UserDir="' + $TestRoot + '"'))
     if ($Render) { $Arguments += @('-RenderOffscreen', '-ResX=1280', '-ResY=720') }
     else { $Arguments += '-nullrhi' }
