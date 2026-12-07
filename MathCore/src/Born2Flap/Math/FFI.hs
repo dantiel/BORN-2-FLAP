@@ -674,7 +674,7 @@ b2f_math_get_wing_forces contextPointer capacity leftPointer rightPointer
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 b2f_math_abi_version :: IO Word32
-b2f_math_abi_version = pure 32
+b2f_math_abi_version = pure 33
 
 b2f_math_runtime_init :: IO Int32
 b2f_math_runtime_init = pure 1
@@ -1161,10 +1161,15 @@ b2f_math_step_firmware_vehicle contextPointer pilotPointer bodyPointer outputPoi
                          (fwcServo context) (fwcBattery context) (fwcModel context) backModel
                          (bodyDelta body) (bodyVel body) (bodyRates body)
                          (bodyGroundClearance body) (bodyUp body) (fwcState context)
-      if outputFlags output /= 0
+      let Vec3 fx fy fz = totalForceN output
+          Vec3 mx my mz = totalMomentNm output
+          finiteOut = all (\v -> not (isNaN v || isInfinite v)) [fx, fy, fz, mx, my, mz]
+      if outputFlags output /= 0 || not finiteOut
         then pure 0
         else do
           -- Force/marshal before committing: an exception must not poison the context.
+          -- A non-finite force/moment (a divergent strip or degenerate hinge) must
+          -- never reach the host — return 0 (no impulse) and keep the last good state.
           pokeFwOutput outputPointer output nextState
           writeIORef contextRef context { fwcState = nextState }
           pure 1
@@ -1181,10 +1186,10 @@ peekConfig pointer = do
 
 peekPilot :: Ptr () -> IO PilotInput
 peekPilot pointer = do
-  values <- mapM (peekElemOff (castPtr pointer :: Ptr CDouble)) [0 .. 5]
+  values <- mapM (peekElemOff (castPtr pointer :: Ptr CDouble)) [0 .. 6]
   case map (\(CDouble value) -> value) values of
-    [throttle, roll, pitch, yaw, speedMod, coupled] ->
-      pure (PilotInput throttle roll pitch yaw (clampRange 0 1 speedMod) (coupled >= 0.5))
+    [throttle, roll, pitch, yaw, speedMod, phaseMod, coupled] ->
+      pure (PilotInput throttle roll pitch yaw (clampRange 0 1 speedMod) (clampRange 0 1 phaseMod) (coupled >= 0.5))
     _ -> pure defaultPilotInput
 
 data BodyState = BodyState

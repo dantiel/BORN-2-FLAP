@@ -51,7 +51,7 @@ main = do
   forM_ [-30,-15,0,15,30] $ \common -> forM_ [-2.3,0,2.3] $ \i -> do
     let params=defaultFirmwareParams {fwProfile=(fwProfile defaultFirmwareParams)
           {profGlideAngleDeg= -common,profTailElevatorAngleDeg=i,profAileronScale=100}}
-        pilot=pilotToRc(PilotInput 0 (-bank/glideAileronMaxDeg) 0 0 0.5 True)
+        pilot=pilotToRc(PilotInput 0 (-bank/glideAileronMaxDeg) 0 0 0.5 0.5 True)
         initial=defaultFirmwareVehicleState {fvServoLeft=ServoState(common+bank) 0,
           fvServoRight=ServoState(common-bank) 0, fvMassFrame=Just(0,iy,iz)}
         (out,next)=stepFirmwareVehicleWithMassInertia mass ix True pilot params

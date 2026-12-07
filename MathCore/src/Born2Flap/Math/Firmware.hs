@@ -50,12 +50,13 @@ data RcChannels = RcChannels
   , rcArm      :: !Double   -- ^ > 992 = armed
   , rcFreq     :: !Double   -- ^ CH6 flap-frequency modulator
   , rcProfile  :: !Double   -- ^ flight-profile selector (multi-position)
+  , rcPhaseMod :: !Double   -- ^ CH7 front↔back phase-shift modulator (four-wing)
   } deriving stock (Eq, Show)
 
 defaultRcChannels :: RcChannels
 defaultRcChannels = RcChannels
   { rcAileron = 992, rcElevator = 992, rcThrottle = 172, rcRudder = 992
-  , rcArm = 1811, rcFreq = 1500, rcProfile = 992
+  , rcArm = 1811, rcFreq = 1500, rcProfile = 992, rcPhaseMod = 992
   }
 
 crsfRawMin, crsfRawMax :: Double
@@ -87,15 +88,16 @@ data PilotInput = PilotInput
   , piPitch    :: !Double   -- ^ -1..1 elevator (pitch)
   , piYaw      :: !Double   -- ^ -1..1 rudder (yaw)
   , piSpeedMod :: !Double   -- ^ 0..1 flapping speed modifier (base frequency)
+  , piPhaseMod :: !Double   -- ^ 0..1 front↔back phase-shift modifier (four-wing)
   , piCoupled  :: !Bool     -- ^ throttle-coupled (True) vs independent (False)
   } deriving stock (Eq, Show)
 
 defaultPilotInput :: PilotInput
-defaultPilotInput = PilotInput 0 0 0 0 0.5 True
+defaultPilotInput = PilotInput 0 0 0 0 0.5 0.5 True
 
 -- | Legacy four-channel constructor: neutral speed modifier + coupled throttle.
 pilot4 :: Double -> Double -> Double -> Double -> PilotInput
-pilot4 t r p y = PilotInput t r p y 0.5 True
+pilot4 t r p y = PilotInput t r p y 0.5 0.5 True
 
 pilotToRc :: PilotInput -> RcChannels
 pilotToRc pilot = RcChannels
@@ -106,6 +108,7 @@ pilotToRc pilot = RcChannels
   , rcArm      = 1811
   , rcFreq     = normToRaw (clamp (-1) 1 (piSpeedMod pilot * 2 - 1))
   , rcProfile  = 992
+  , rcPhaseMod = normToRaw (clamp (-1) 1 (piPhaseMod pilot * 2 - 1))
   }
 
 -- ── Constants (OrnithopterConfig.h) ────────────────────────────────
@@ -454,6 +457,12 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
       -- Speed modifier (0..1): scales the base frequency AND, in independent
       -- mode, is the frequency command. Mouse wheel / RC CH6 drive it.
       speedMod01 = clamp 0 1 (crsfToNorm (rcFreq rc) * 0.5 + 0.5)
+      -- Phase-shift modifier (four-wing): RC CH7 scales the base front↔back
+      -- wing-beat phase shift. Neutral (0.5) = full knob value (1.0x); full
+      -- down (0) = in-phase; full up (1) = double the knob (2x). A two-wing
+      -- bird has no back pair and ignores this channel.
+      phaseMod01 = clamp 0 1 (crsfToNorm (rcPhaseMod rc) * 0.5 + 0.5)
+      phaseScale = 2 * phaseMod01
       throttlePct = clamp 0 1 ((throttleUsF - flapThresholdUs) / (crsfRawMax - flapThresholdUs))
       coupling = if coupled then 100 else 0
       -- Coupled throttle spools cadence up early, then primarily grows travel.
@@ -612,7 +621,7 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
       -- cadence at a shifted phase (a second physical oscillator, not a
       -- re-shaped wave), which is exactly the dragonfly's front/back counter-
       -- beat.
-      backPhase = phase + fwPhaseShiftDeg params * pi / 180
+      backPhase = phase + fwPhaseShiftDeg params * phaseScale * pi / 180
       backScale = fwBackStrokeScale params * 0.01
       backAmpL = amplitudeL * backScale
       backAmpR = amplitudeR * backScale

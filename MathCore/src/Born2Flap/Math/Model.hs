@@ -425,27 +425,33 @@ duneWing = defaultBirdWing
           structure = shapeStructure defaultBirdWing f
       in ShapeStation f le ch (negate (2.0 * f)) 0 profile structure
 
--- | Front wing pair: mounted FORWARD (+x) with a back-swept, nose-down servo
--- hinge and the wing itself swept further back + pitched up on the arm.
+-- | Front wing pair: mounted FORWARD (+x). POSITIVE horizontal servo mount
+-- (back-swept flap axis) + NEGATIVE horizontal wing mount (wing pitched forward
+-- of the arm), so the neutral sweep = 12° - 8° = +4° (barely back-swept) while
+-- the flap HINGE stays strongly back-swept. Vertical: nose-down servo + nose-up
+-- wing incidence → -2° net incidence.
 duneFrontWing :: WingShape
 duneFrontWing = duneWing
   { wsMountX = 0.085
-  , wsMountAngleDeg = 12   -- horizontal servo mount: back-sweep + (nose-high drag rudder)
+  , wsMountAngleDeg = 12   -- horizontal servo mount: back-sweep + (flap axis yawed aft)
   , wsServoPitchDeg = -8   -- vertical servo mount: hinge nose-down
-  , wsArmAngleDeg = 8      -- horizontal wing mount: wing swept further back
+  , wsArmAngleDeg = -8     -- horizontal wing mount: wing forward of the arm (negative yaw)
   , wsWingPitchDeg = 6     -- vertical wing mount: wing incidence nose-up
   }
 
--- | Back wing pair: mounted AFT (-x) with a forward-swept, nose-up servo hinge
--- — the counter-rotating "tail rotor" of the dragonfly, opposite phase to the
--- front pair.
+-- | Back wing pair: mounted AFT (-x), the MIRROR of the front pair. NEGATIVE
+-- horizontal servo mount (forward-swept flap axis) + POSITIVE horizontal wing
+-- mount (wing swept aft of the arm), neutral sweep = -12° + 8° = -4°. Vertical
+-- is mirrored too (+8° servo / -6° wing → +2° net). The two pairs therefore
+-- flap on OPPOSITE hinge axes yet sit mirror-symmetric at zero stroke — a true
+-- dragonfly X-wing, not the old -22° forward-stretched hind wing.
 duneBackWing :: WingShape
 duneBackWing = duneWing
   { wsMountX = -0.115
-  , wsMountAngleDeg = -14  -- horizontal servo mount: forward-sweep (mirrors front)
-  , wsServoPitchDeg = 6    -- vertical servo mount: hinge nose-up
-  , wsArmAngleDeg = -8     -- horizontal wing mount: wing forward of the arm
-  , wsWingPitchDeg = 4     -- vertical wing mount
+  , wsMountAngleDeg = -12  -- horizontal servo mount: forward-sweep (mirrors front axis)
+  , wsServoPitchDeg = 8    -- vertical servo mount: hinge nose-up (mirrors front)
+  , wsArmAngleDeg = 8      -- horizontal wing mount: wing swept aft of the arm (mirrors front)
+  , wsWingPitchDeg = -6    -- vertical wing mount: incidence nose-down (mirrors front)
   }
 
 -- | The canonical "dune" model the host selects: carries the FRONT pair outline

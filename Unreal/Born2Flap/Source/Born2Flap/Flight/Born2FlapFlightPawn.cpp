@@ -27,6 +27,7 @@
 #include "InputCoreTypes.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "UI/Born2FlapI18n.h"
@@ -40,6 +41,8 @@
 #include "Input/Born2FlapKeybinds.h"
 #include "Game/Born2FlapGameMode.h"
 #include "ProceduralMeshComponent.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionVertexColor.h"
 #include "World/Born2FlapValley.h"
 #include "World/Born2FlapWind.h"
 #include "World/Born2FlapWindLeaves.h"
@@ -61,14 +64,17 @@ constexpr double MathDt = 1.0 / 120.0;
 // Matches aetherMantaMountAngleDeg in MathCore/src/Born2Flap/Math/Model.hs.
 constexpr float MantaMountSweepDeg = 13.0f;
 // Dune four-wing mount geometry (mirrors duneFrontWing / duneBackWing in
-// MathCore/src/Born2Flap/Math/Model.hs): the front pair sweeps BACK 20° and
-// pitches nose-down 2°, the back pair sweeps FORWARD 22° and pitches nose-up
-// 10° — the counter-rotating helicopter-dragonfly look. The mount X positions
-// live in Born2FlapRavenCrow.cpp (BuildDune).
-constexpr float DuneFrontSweepDeg = 20.0f;   // wsMountAngleDeg 12 + wsArmAngleDeg 8
+// MathCore/src/Born2Flap/Math/Model.hs): each pair mounts its servo hinge on a
+// strongly yawed axis (±12° horizontal / ∓8° vertical) yet its wing is pitched
+// back the OTHER way on the arm, so the neutral sweep is only ±4° and the net
+// incidence ∓2°. The front and back hinges therefore flap on OPPOSITE axes but
+// the four wings sit mirror-symmetric at zero stroke — a true dragonfly X-wing,
+// not the old 20°/-22° forward-stretched hind wing. Mount X positions live in
+// Born2FlapRavenCrow.cpp (BuildDune).
+constexpr float DuneFrontSweepDeg = 4.0f;    // wsMountAngleDeg 12 + wsArmAngleDeg -8
 constexpr float DuneFrontPitchDeg = -2.0f;   // wsServoPitchDeg -8 + wsWingPitchDeg 6
-constexpr float DuneBackSweepDeg = -22.0f;   // wsMountAngleDeg -14 + wsArmAngleDeg -8
-constexpr float DuneBackPitchDeg = 10.0f;    // wsServoPitchDeg 6 + wsWingPitchDeg 4
+constexpr float DuneBackSweepDeg = -4.0f;    // wsMountAngleDeg -12 + wsArmAngleDeg 8
+constexpr float DuneBackPitchDeg = 2.0f;     // wsServoPitchDeg 8 + wsWingPitchDeg -6
 bool Finite(const FVector &V)
 {
     return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
@@ -569,6 +575,26 @@ void ABorn2FlapFlightPawn::ApplyTuning()
                 Props.total_mass_kg, Props.fuselage_mass_kg, Props.wing_mass_kg, Props.tail_mass_kg, *Tensor.ToString(),
                 *(Body->GetInertiaTensor() / 10000.0).ToString());
         }
+
+        // Defensive minimum-inertia floor: a degenerate tensor (a bad dry tensor
+        // falling through to a thin-shell geometric inertia) turns a 0.001 Nm
+        // aero torque into thousands of °/s of tumble and re-trips the safety
+        // reset every tick (the Android 15 fps killer). Clamp each axis to a sane
+        // floor so the body can never spin faster than the solver can stabilise.
+        {
+            const FVector CurI = Body->GetInertiaTensor() / 10000.0; // kg·m²
+            const double Floor = 1e-4; // kg·m² — below a kestrel's real inertia, above degenerate
+            const bool bDegenerate = CurI.ContainsNaN() || CurI.X < Floor || CurI.Y < Floor || CurI.Z < Floor;
+            if (bDegenerate)
+            {
+                const FVector SafeI(FMath::Max(CurI.X, Floor), FMath::Max(CurI.Y, Floor), FMath::Max(CurI.Z, Floor));
+                FPhysicsCommand::ExecuteWrite(Body->GetBodyInstance()->ActorHandle, [&](const FPhysicsActorHandle& Actor)
+                {
+                    FPhysicsInterface::SetMassSpaceInertiaTensor_AssumesLocked(Actor, SafeI * 10000.0);
+                });
+                UE_LOG(LogTemp, Warning, TEXT("FlightComponentMass inertia floored %s -> %s (kg·m²)"), *CurI.ToString(), *SafeI.ToString());
+            }
+        }
     }
 }
 void ABorn2FlapFlightPawn::ApplyBodyMass()
@@ -685,7 +711,26 @@ void ABorn2FlapFlightPawn::BeginPlay()
     if (SkyDome)
     {
         if (auto* SkyMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_MobileSky")))
-            SkyDome->SetMaterial(0, SkyMat);
+        {
+            // M_MobileSky is authored in LDR; under the photometric sun the
+            // auto-exposure crushes it to black (same root cause as the foam/surf
+            // black). Re-drive the gradient in HDR via a MID so it reads as a
+            // bright blue sky instead of a black void.
+            if (auto* SkyMID = UMaterialInstanceDynamic::Create(SkyMat, SkyDome))
+            {
+                SkyMID->SetVectorParameterValue(TEXT("SkyZenith"),  FLinearColor(2000.f, 6800.f, 16400.f));
+                SkyMID->SetVectorParameterValue(TEXT("SkyHorizon"), FLinearColor(12400.f, 15600.f, 18800.f));
+                SkyDome->SetMaterial(0, SkyMID);
+            }
+            else
+            {
+                SkyDome->SetMaterial(0, SkyMat);
+            }
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("FlightSky: /Game/Birds/M_MobileSky missing — run fix_kestrel_sky.py, sky stays black"));
+        }
         SkyDome->SetVisibility(true);
     }
 #else
@@ -951,8 +996,10 @@ void ABorn2FlapFlightPawn::ResetFlight(bool bSafety)
     bFlying = bReturning = false;
     bWaterborne = false;
     const double SavedSpeedModifier = Desktop.speedModifier;
+    const double SavedPhaseModifier = Desktop.phaseModifier;
     Desktop = {};
     Desktop.speedModifier = SavedSpeedModifier;
+    Desktop.phaseModifier = SavedPhaseModifier;
     Throttle = RollInput = YawInput = PitchInput = LeftFlap = RightFlap = 0;
     LastThrottle = LastRoll = LastPitch = LastYaw = 0;
     bStripStatsValid = false;
@@ -2236,6 +2283,7 @@ bool ABorn2FlapFlightPawn::StepMath(float DeltaSeconds)
     Pilot.pitch = PitchInput;
     Pilot.yaw = YawInput;
     Pilot.speed_mod = Desktop.speedModifier;
+    Pilot.phase_mod = Desktop.phaseModifier;
     Pilot.throttle_mode = bCoupledThrottle ? 1.0 : 0.0;
     B2F_BodyState State{};
     State.delta_time_s = MathDt;
@@ -2831,8 +2879,8 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             const float TouchThrottle = LatchedThrottle;
             Effort = TouchThrottle;
             WDown  = TouchThrottle > 0.05f;
-            Steer  = YawX;
-            Roll   = RollX;
+            Steer  = YawX  * (bMobileInvertYaw  ? -1.f : 1.f);
+            Roll   = RollX * (bMobileInvertRoll ? -1.f : 1.f);
             Pitch  = PitchY * (bMobileInvertPitch ? -1.f : 1.f);
             // Hand-launch on throttle-up while grounded (there is no Space bar).
             if (TouchThrottle < 0.25f)
@@ -3806,6 +3854,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         PitchInput = Channels[2];
         YawInput = Channels[3];
         Desktop.speedModifier = FMath::Clamp(double(Channels[4]) * 0.5 + 0.5, 0.0, 1.0);
+        Desktop.phaseModifier = FMath::Clamp(double(Channels[5]) * 0.5 + 0.5, 0.0, 1.0);
         Desktop.keyboard = {};
         Desktop.mouseRoll = Desktop.mousePitch = Desktop.mouseYaw = 0;
     }
@@ -3827,6 +3876,12 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         LastPitch = PitchInput;
         LastYaw = YawInput;
     }
+    // Mirror the final flight controls into the 6-channel RC abstraction so the
+    // F3 panel's GAS/ROLL/PITCH/YAW meters show the touch/desktop inputs even
+    // without a physical transmitter (virtual channels are only read while the
+    // radio is disconnected; a live transmitter always wins).
+    if (RcController)
+        RcController->SetVirtualChannels(Throttle, RollInput, PitchInput, YawInput, Desktop.speedModifier, Desktop.phaseModifier);
     if(FParse::Param(FCommandLine::Get(),TEXT("B2FAudioTest"))) Throttle=WorldTime<3 ? 0.f : .72f;
     if (StepMath(Dt))
     {

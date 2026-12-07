@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define B2F_MATH_ABI_VERSION 32u
+#define B2F_MATH_ABI_VERSION 33u
 
 typedef struct B2F_MathContext B2F_MathContext;
 
@@ -68,6 +68,7 @@ typedef struct B2F_PilotInput {
     double pitch;         /* -1..1 elevator */
     double yaw;           /* -1..1 rudder */
     double speed_mod;     /* 0..1 flapping speed modifier (base frequency) */
+    double phase_mod;     /* 0..1 front<->back phase-shift modifier (four-wing; neutral 0.5) */
     double throttle_mode; /* 0 = independent, 1 = coupled */
 } B2F_PilotInput;
 

@@ -32,13 +32,14 @@ module Born2Flap
           pitch = by_name.fetch("PITCH", 0.0)
           yaw   = by_name.fetch("YAW", 0.0)
           speed = by_name.fetch("SPEED", 0.0)
+          phase = by_name.fetch("PHASE", 0.0)
 
           {
             page: (locals[:rc_page] || 0).to_i.clamp(0, 2),
             tabs: TABS.map { |k| I18n.t(k, lang: lang) },
             left_stick:  { x: clamp1(yaw), y: clamp1(gas * 2.0 - 1.0), title: I18n.t("rc.left_stick", lang: lang),  vert: I18n.t("rc.throttle", lang: lang), horiz: I18n.t("rc.yaw", lang: lang) },
             right_stick: { x: clamp1(roll), y: clamp1(pitch),       title: I18n.t("rc.right_stick", lang: lang), vert: I18n.t("rc.pitch", lang: lang),   horiz: I18n.t("rc.roll", lang: lang) },
-            channel_rows: channel_rows(gas, roll, pitch, yaw, speed, lang),
+            channel_rows: channel_rows(gas, roll, pitch, yaw, speed, phase, lang),
             rc_device: (locals[:rc_device] || "").to_s,
             rc_status: (locals[:rc_status] || "").to_s,
             rc_instruction: (locals[:rc_instruction] || "").to_s,
@@ -68,13 +69,14 @@ module Born2Flap
           pct.zero? ? "0%" : format("%+d%%", pct)
         end
 
-        def channel_rows(gas, roll, pitch, yaw, speed, lang)
+        def channel_rows(gas, roll, pitch, yaw, speed, phase, lang)
           [
             { label: I18n.t("rc.throttle", lang: lang), value: gas.clamp(0.0, 1.0), readout: "#{(gas.clamp(0.0, 1.0) * 100.0).round}%", tone: "accent" },
             { label: I18n.t("rc.roll", lang: lang),     value: centred(roll),      readout: signed_pct(roll),  tone: "info" },
             { label: I18n.t("rc.pitch", lang: lang),    value: centred(pitch),     readout: signed_pct(pitch), tone: "info" },
             { label: I18n.t("rc.yaw", lang: lang),      value: centred(yaw),       readout: signed_pct(yaw),   tone: "info" },
-            { label: I18n.t("rc.speed", lang: lang),    value: centred(speed),     readout: signed_pct(speed), tone: "warn" }
+            { label: I18n.t("rc.speed", lang: lang),    value: centred(speed),     readout: signed_pct(speed), tone: "warn" },
+            { label: I18n.t("rc.phase", lang: lang),    value: centred(phase),     readout: signed_pct(phase), tone: "warn" }
           ]
         end
       end

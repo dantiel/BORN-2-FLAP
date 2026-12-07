@@ -210,6 +210,11 @@ FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P
     else if(Level==TEXT("Yunsha"))
     {
         Result=ABorn2FlapYunsha::SoaringWind(P,Time,C,Result);
+        // The desert's dunes, canyon walls and mesas now deflect wind exactly
+        // like the coast and valley: windward lift piles air up the upwind
+        // face, lee draft spills a rotor down the sheltered side.
+        Result.Z+=Born2FlapWind::WindwardLift(P,Result,&ABorn2FlapYunsha::GroundHeight);
+        Result.Z+=Born2FlapWind::LeeDraft(P,Result,&ABorn2FlapYunsha::GroundHeight);
     }
     else if(Level!=TEXT("Training"))
     {
@@ -221,13 +226,14 @@ FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P
         Result.Z+=Born2FlapWind::LeeDraft(P,Result,&ABorn2FlapValley::TopHeight);
     }
     // Surface-reflected wind, building-edge vortex shedding and gusty downbursts
-    // ride on top of the base field. They live on the levels with an analytic
-    // obstacle-top sampler (coast + valley); the desert's SoaringWind already
-    // composes its own soaring field and the training field stays calm.
-    if(Level!=TEXT("Training") && Level!=TEXT("Yunsha"))
+    // ride on top of the base field on every level with an analytic obstacle-top
+    // sampler (coast, valley and now the desert). The training field stays calm.
+    if(Level!=TEXT("Training"))
     {
         const double GustLevel=FMath::Clamp(GustMag/4.0,0.0,1.0);
-        const Born2FlapWind::FHeightSampler Height=Level==TEXT("Shiomori") ? &Born2FlapBay::TopHeight : &ABorn2FlapValley::TopHeight;
+        const Born2FlapWind::FHeightSampler Height = Level==TEXT("Shiomori") ? &Born2FlapBay::TopHeight
+                                                 : Level==TEXT("Yunsha") ? &ABorn2FlapYunsha::GroundHeight
+                                                 : &ABorn2FlapValley::TopHeight;
         Result+=Born2FlapWind::GroundReflection(P,Result,Height);
         Result+=Born2FlapWind::EdgeVortices(P,Result,Height,Time);
         Result+=Born2FlapWind::Downburst(P,Time,GustLevel);

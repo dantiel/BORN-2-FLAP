@@ -439,7 +439,7 @@ runClosed label throttle0 stickRamp stickHold seconds perCycle = do
       loop n sim acc | n <= 0 = pure (Just sim)
                      | otherwise =
         let t = sT sim
-            pilot = PilotInput throttle0 (rollAt t) 0 0 0.5 True
+            pilot = PilotInput throttle0 (rollAt t) 0 0 0.5 0.5 True
             (sim', out) = stepSim dt pilot sim
             flags = outputFlags out
         in if flags /= 0 || not (allFinite sim')
@@ -587,7 +587,7 @@ partBodyFollow = do
       loop n sim | n <= 0 = pure ()
                  | otherwise =
         let t = sT sim
-            pilot = PilotInput 0 (rollAt t) 0 0 0.5 True
+            pilot = PilotInput 0 (rollAt t) 0 0 0.5 0.5 True
             (sim', out) = stepSim dt pilot sim
             aL = servoAngleDeg (fvServoLeft (sFv sim'))
             aR = servoAngleDeg (fvServoRight (sFv sim'))

@@ -31,7 +31,7 @@ main = do
         , fwVerticalMountIncidenceDeg = 0, fwProfile = prof }
       servo = servoFromNominal "kestrel-game" 750 1.332 20
       battery = defaultBatterySpec
-      pilot = PilotInput 0.72 0 0 0 0.56 True
+      pilot = PilotInput 0.72 0 0 0 0.56 0.5 True
       rc = pilotToRc pilot
       dt = 1.0 / 240.0
       go i st

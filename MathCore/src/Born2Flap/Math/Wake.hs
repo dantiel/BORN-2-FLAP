@@ -286,9 +286,9 @@ rotateWake rotate wake=wake {wakeVortices=map(\v->v {vortexCorners=map rotate(vo
 -- its near field opposes startup and can assist the following reversal.
 -- Close the loop downstream: this is a compact near-wake approximation,
 -- not a free-wake panel solver or an additional steady induced-drag model.
-advanceWake :: Double -> Vec3 -> Vec3 -> Double -> Vec3 -> Vec3
+advanceWake :: Double -> Vec3 -> Vec3 -> Double -> Vec3 -> Vec3 -> Vec3 -> Vec3
             -> [WakeSection] -> [WakeSection] -> Wake -> Wake
-advanceWake dt originVelocity bodyRates halfSpan leftWind rightWind leftSections rightSections old =
+advanceWake dt originVelocity bodyRates halfSpan leftWind rightWind leftSpanDrift rightSpanDrift leftSections rightSections old =
   let shedHz=wakeShedHz old
       life=wakeLifespan old
       elapsed=wakeClock old+dt
@@ -305,7 +305,8 @@ advanceWake dt originVelocity bodyRates halfSpan leftWind rightWind leftSections
         in Vortex [a,b,G.add b aft,G.add a aft] (wakeGamma section-oldGamma) (0.15*c) 0 (sideOf i)
       fresh=if emit then filter ((>1e-7).abs.vortexGamma)(zipWith3 shed [0..] sections previous) else []
       sideWind side=if side<0 then leftWind else if side>0 then rightWind else Vec3 0 0 0
-      drift side=G.sub originVelocity (sideWind side)
+      spanDrift side=if side<0 then leftSpanDrift else if side>0 then rightSpanDrift else Vec3 0 0 0
+      drift side=G.sub (G.sub originVelocity (sideWind side)) (spanDrift side)
       -- Loop-invariant rotation: dt and bodyRates are constant across every
       -- corner of every loop this step, so cos/sin/axis are computed once.
       (cosA, sinA, rotAxis) = rotationParams dt bodyRates

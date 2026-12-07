@@ -147,7 +147,7 @@ runToss label v0 om0 seconds script = do
                  | otherwise = do
         let t = sT sim
             (_,thr,roll,pitch,yaw) = last [p | p@(s,_,_,_,_) <- script, s <= t]
-            (sim', out) = stepSim dt (PilotInput thr roll pitch yaw 0.5 True) zeroVec sim
+            (sim', out) = stepSim dt (PilotInput thr roll pitch yaw 0.5 0.5 True) zeroVec sim
             bodyUp = quatInvRot (sQuat sim') (Vec3 0 0 1)
             bankDeg = asin (max (-1) (min 1 (y bodyUp))) * 180 / pi
             pitchDeg = asin (max (-1) (min 1 (negate (x bodyUp)))) * 180 / pi

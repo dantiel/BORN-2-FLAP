@@ -252,24 +252,27 @@ leSuctionRecovery :: Double
 leSuctionRecovery = 0.3
 
 -- | Strength 0..1 of ground effect at a strip height @h@ above the surface,
--- normalised by the total wingspan @b@. 1 on the deck, ~0.08 by one span, so
+-- normalised by the total wingspan @b@. 1 on the deck, ~0.135 by one span, so
 -- the effect lives on the scale the wing actually spans. EMPIRICAL span-scaled
 -- decay, not a universal law: the image-wing model below uses it to raise the
 -- effective aspect ratio, so lift-slope gain and induced-drag relief stay
--- consistent through the SAME downwash cancellation.
+-- consistent through the SAME downwash cancellation. The 2.0 decay keeps the
+-- effect felt out to ~0.75-1 span (Prandtl image model dies by one span).
 groundEffectFactor :: Double -> Double -> Double
 groundEffectFactor h b
   | b <= 0.01 = 0
   | h <= 0    = 1
-  | otherwise = exp (-2.5 * h / b)
+  | otherwise = exp (-2.0 * h / b)
 
 -- Image-wing aspect-ratio gain: the reflected wing extends the effective
 -- aspect ratio. Lift slope rises toward the 2D value AND the induced-drag
--- factor drops through that same effective AR â€” no free lift multiplier.
--- Strength 0.5 is a documented empirical calibration (classic image estimates
--- bracket 0.3..0.8 for h/b â‰² 0.5); thick separated wakes weaken the image.
+-- factor drops through that same effective AR — no free lift multiplier.
+-- Strength 0.75 (was 0.5): the classic Prandtl image model gives an effective
+-- aspect ratio approaching 2x on the deck, so 0.75 gives a realistic ~43%
+-- induced-drag relief at h=0 and ~31% at quarter-span, without the divergence
+-- of the raw image model; thick separated wakes weaken the image.
 groundEffectAspectGain :: Double
-groundEffectAspectGain = 0.5
+groundEffectAspectGain = 0.75
 
 data VehicleInput = VehicleInput
   { stepSeconds :: !Double
@@ -727,7 +730,14 @@ stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates 
         else clamp 0 1 target
       levStatic = clamp 0 1 ((abs alphaEff - 0.85 * stallAngle) / (0.15 * stallAngle))
       levDynamic = clamp 0 1 (abs (sgChord sg * alphaRate) / (1.5 * max 0.5 safeSpeed))
-      levTarget = clamp 0 1 (max levStatic levDynamic)
+      -- Wake-driven LEV: the shed vortex sheet's UPWASH (wake flow toward the
+      -- suction side, i.e. negative normal component) rolls the leading-edge
+      -- shear layer into the vortex directly — distinct from the far-field
+      -- alpha path. Downwash (positive normal comp) does NOT feed it, so steady
+      -- still-air flight (pure self-downwash) stays on the alpha/rate LEV only;
+      -- the upstroke re-encounter and the inside wing of a turn light it up.
+      levWake = clamp 0 1 (abs wakeNormalComp / (0.25 * max 0.5 safeSpeed))
+      levTarget = clamp 0 1 (max levStatic (max levDynamic levWake))
       levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.020 else 0.060)
       lev = if wagnerOn
         then clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
@@ -1022,7 +1032,10 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- stroke leaves a vortex that re-energises the next one.
       levStatic = clamp 0 1 ((abs alphaEff - 0.85 * stallAngle) / (0.15 * stallAngle))
       levDynamic = clamp 0 1 (abs (chord * alphaRate) / (1.5 * max 0.5 safeSpeed))
-      levTarget = clamp 0 1 (max levStatic levDynamic)
+      -- Wake-driven LEV (mirrors stepStripMotion): the shed vortex sheet's
+      -- UPWASH (negative normal component) feeds the LEV directly.
+      levWake = clamp 0 1 (abs (dotVector (stripWakeVelocity old) normal) / (0.25 * max 0.5 safeSpeed))
+      levTarget = clamp 0 1 (max levStatic (max levDynamic levWake))
       levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.020 else 0.060)
       lev = clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
       -- Finite-aspect-ratio lift slope (Helmbold): a 3D wing of aspect ratio

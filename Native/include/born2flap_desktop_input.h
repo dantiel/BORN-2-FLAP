@@ -9,6 +9,7 @@ struct DesktopInput
     static constexpr double MouseTravel = 1800.0; // pixels from centre to full stick
     RcKeyboard keyboard;
     double speedModifier = 0.5; // 0..1 flapping speed modifier (mouse wheel / RC CH6)
+    double phaseModifier = 0.5; // 0..1 front<->back phase-shift modifier (RC CH7; neutral 0.5)
     double mouseRoll = 0, mousePitch = 0, mouseYaw = 0;
     bool previousMuteYaw = false, previousMuteRoll = false;
     double throttle = 0, roll = 0, pitch = 0, yaw = 0;

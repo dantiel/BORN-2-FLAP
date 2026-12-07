@@ -95,11 +95,14 @@ struct FMenuSettings
     // which on-screen stick carries each channel (0 = left, 1 = right). Pitch is
     // always on the non-throttle stick; yaw is always on the non-roll stick.
     bool bMobileInvertPitch = false;
-    int32 MobileThrottleStick = 0;   // 0 left · 1 right (Mode-2 default)
+    bool bMobileInvertRoll  = false;
+    bool bMobileInvertYaw   = false;
+    int32 MobileThrottleStick = 0;   // 0 left ?? 1 right (Mode-2 default)
     int32 MobileRollStick = 1;       // 0 left · 1 right (Mode-2 default)
     FVector MouseGains = FVector(1.f, -1.f, 1.f);
     float ControlExpo = 0.65f;
     float SpeedModifier = 0.5f;
+    float PhaseModifier = 0.5f;
     // Solver accuracy/effort (see ABorn2FlapFlightPawn setters). Tolerance is
     // the Newton residual max-abs norm in physical units; rate is the implicit
     // step frequency. These are global app settings, not bird-specific tuning.

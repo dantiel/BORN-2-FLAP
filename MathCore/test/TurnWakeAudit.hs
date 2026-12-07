@@ -53,7 +53,7 @@ run rollYaw bank r throttle wm n =
              , fvWakeModel = wm
              , fvWake = emptyWake }
       step (o,s) = stepFirmwareVehicleWithMassInertia 0.050 ix False
-                     (defaultRcChannels { rcThrottle = throttle, rcFreq = 1500, rcRudder = 1500, rcAileron = 1500 })
+                     (defaultRcChannels { rcThrottle = throttle, rcFreq = 1500, rcRudder = 992, rcAileron = 992 })
                      defaultFirmwareParams defaultServoSpec defaultBatterySpec kestrelModel dt
                      flow rates 1000 bodyUp s
       trace = take n (drop 1 (iterate step (VehicleOutput zeroVec zeroVec 0 0 (-1) 0, s0)))

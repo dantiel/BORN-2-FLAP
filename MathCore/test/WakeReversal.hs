@@ -59,11 +59,11 @@ main=do
     check "symmetric coupled mass" (and[abs(wet!!i!!j-wet!!j!!i)<1e-12|i<-[0..11],j<-[0..11]])
     check "positive kinetic energy" (and[quadratic[sin(fromIntegral(i*k)+0.4)|i<-[1..12::Int]]>0|k<-[1..24::Int]])
   let section g=WakeSection (Vec3 (-0.15) 0 0) (Vec3 0 1 0) (Vec3 1 0 0) 0.4 0.2 g
-      seeded=advanceWake (1/60) zeroVec zeroVec 0.55 zeroVec zeroVec [section 0.5] [] emptyWake
+      seeded=advanceWake (1/60) zeroVec zeroVec 0.55 zeroVec zeroVec zeroVec zeroVec [section 0.5] [] emptyWake
       query=Vec3 0 0 0
       flow=wakeVelocity seeded query
-      held=iterate(advanceWake (1/60) zeroVec zeroVec 0.55 zeroVec zeroVec [section 0.5] [])seeded!!20
-      escaped=iterate(advanceWake (1/60)(Vec3 15 0 0)zeroVec 0.55 zeroVec zeroVec [section 0.5] [])seeded!!60
+      held=iterate(advanceWake (1/60) zeroVec zeroVec 0.55 zeroVec zeroVec zeroVec zeroVec [section 0.5] [])seeded!!20
+      escaped=iterate(advanceWake (1/60)(Vec3 15 0 0)zeroVec 0.55 zeroVec zeroVec zeroVec zeroVec [section 0.5] [])seeded!!60
       turn=G.rotateAxis 0.8 (Vec3 1 0 0)
   check "starting vortex opposes positive circulation startup" (vz flow<0)
   check "wake survives a stopped/reversing wing" (norm(wakeVelocity held query)>0.01)
@@ -82,8 +82,8 @@ main=do
         [] -> 0
         _  -> sum [a | v <- vs, Vec3 a _ _ <- vortexCorners v] / fromIntegral (4 * length vs)
       sideLoops side w = filter ((== side) . vortexSide) (wakeVortices w)
-      tailwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 2 0 0) (Vec3 (-2) 0 0) [ls 0.5] [ls 0.5] emptyWake
-      headwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 (-2) 0 0) (Vec3 2 0 0) [ls 0.5] [ls 0.5] emptyWake
+      tailwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 2 0 0) (Vec3 (-2) 0 0) zeroVec zeroVec [ls 0.5] [ls 0.5] emptyWake
+      headwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 (-2) 0 0) (Vec3 2 0 0) zeroVec zeroVec [ls 0.5] [ls 0.5] emptyWake
   check "per-wing drift tags left and right loops" (length (sideLoops (-1) tailwind) == 1 && length (sideLoops 1 tailwind) == 1)
   check "tailwinded wing's wake recedes less" (meanX (sideLoops (-1) tailwind) > meanX (sideLoops 1 tailwind))
   check "per-wing drift mirrors with the wind" (meanX (sideLoops (-1) headwind) < meanX (sideLoops 1 headwind))

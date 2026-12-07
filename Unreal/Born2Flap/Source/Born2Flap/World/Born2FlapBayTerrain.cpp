@@ -22,6 +22,27 @@ bool Contains(double X,double Y)
     if(AX<=75000.0 && Y>=-34000.0 && Y<-3000.0) return false;  // flat hinterland band
     return true;
 }
+double WestRidge(double X,double Y)
+{
+    // Low "clifflet" ridge on the west headland — the land tongue between the
+    // west-vegetation POI and the adapted-hotel campus. A few rolling crests
+    // (up to ~3 m) give the west strand its own soaring line, mirroring the
+    // wooded east headland. Fades at the beach end and before the campus
+    // terrace so the island-beach POI, the volcanic islet sightline and the
+    // university stay open. Born2FlapWind::WindwardLift reads this through
+    // TopHeight, so the ridge also produces genuine ridge lift in an onshore
+    // wind — a "beginning of cliffs" to ride, not a decorative wall.
+    if(X>-45200.0 || X<-61500.0) return 0.0;
+    const double MaskX=FMath::SmoothStep(-60500.,-57500.,X)*(1.0-FMath::SmoothStep(-47500.,-45200.,X));
+    const double MaskY=FMath::SmoothStep(3000.,4200.,Y)*(1.0-FMath::SmoothStep(15800.,17600.,Y));
+    if(MaskX<=0.0 || MaskY<=0.0) return 0.0;
+    // Crests run roughly along the shore (X); the cross-shore profile is a
+    // rounded top with a gentle seaward skirt centred on the land tongue.
+    const double Crest=FMath::Sin(X*.00033+1.4)+.55*FMath::Sin(X*.00085+4.3);
+    const double Cross=FMath::Exp(-FMath::Square((Y-9200.0)/2600.0));
+    const double Amp=.5+.5*FMath::Max(0.0,Crest);   // ~1.4 m .. 3.0 m crests
+    return 300.0*MaskX*MaskY*Cross*Amp;
+}
 double Height(double X,double Y)
 {
     if(Y<-3000)
@@ -55,7 +76,7 @@ double Height(double X,double Y)
     const double HillAmp=X<0?700.:900.;
     const double HeadlandTop=-50.+HillAmp+220*FMath::Sin(X*.000065+Y*.00011);
     const double Hill=FMath::Lerp(Base,HeadlandTop,Rise*Tip);
-    return EastShoreHeight(X,Y,CliffHeight(X,Y,FMath::Max(Base-6,FMath::Lerp(Base-6,Hill,Inland))));
+    return EastShoreHeight(X,Y,CliffHeight(X,Y,FMath::Max(Base-6,FMath::Lerp(Base-6,Hill,Inland)))) + WestRidge(X,Y);
 }
 double WindExposure(const FVector& P,const FVector& Direction)
 {
@@ -103,7 +124,7 @@ void ABorn2FlapBayTerrain::BeginPlay()
     for(TActorIterator<AActor> It(GetWorld());It;++It)
         if(It->ActorHasTag(TEXT("Distant mountains behind")) || It->ActorHasTag(TEXT("Distant mountains east")) || It->ActorHasTag(TEXT("Distant mountains west")))
         { It->SetActorHiddenInGame(true);It->SetActorEnableCollision(false); }
-    BuildLand();PlantWoodland();BuildCliffDetails();BuildEastShore();BuildEasternStation();
+    BuildLand();PlantWoodland();BuildCliffDetails();PlantWestHeadlandScrub();BuildEastShore();BuildEasternStation();
 }
 void ABorn2FlapBayTerrain::BuildLand()
 {
@@ -124,7 +145,8 @@ void ABorn2FlapBayTerrain::BuildLand()
         TArray<FVector> V,N;TArray<int32> T;TArray<FVector2D> UV;TArray<FLinearColor> C;
         const bool CliffTile=X>=-100000 && X<-40000 && Y>=20000;
         const bool EastTile=X>=40000 && X<120000 && Y>=0;
-        const int Grid=CliffTile?(Y==40000?400:100):EastTile?100:20;
+        const bool WestRidgeTile=X>=-62000 && X<-44000 && Y>=0 && Y<20000;
+        const int Grid=CliffTile?(Y==40000?400:100):EastTile?100:WestRidgeTile?100:20;
         const double Step=20000./Grid;
         for(int I=0;I<=Grid;++I) for(int J=0;J<=Grid;++J)
         {

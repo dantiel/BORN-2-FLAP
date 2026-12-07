@@ -933,11 +933,22 @@ void ABorn2FlapGameMode::PopulatePOIs()
     {
         AddPoi(TEXT("Lunya - the Jade Palace"), 13000.,-68500.);
         AddPoi(TEXT("Canyon Mouth - read the shimmer"), -12000.,-42000.);
-        AddPoi(TEXT("The Wind-Harp - come back at dusk"), FVector(-125000.,-54400.,6500.),0.f);
+        // The Wind-Harp's grotto is buried inside the escarpment; its POI now
+        // sits on the open flight-platform forum (the carved civic plateau).
+        AddPoi(TEXT("The Wind-Harp - come back at dusk"), FVector(-129500.,-9000.,13700.),0.f);
         AddPoi(TEXT("The Narrows"), 4500.,67000.);
         AddPoi(TEXT("Cloud-Forest - begin the climb"), -16000.,194000.);
         AddPoi(TEXT("The Dune Sea"), 18000.,-85000.);
         AddPoi(TEXT("The Bone Archive"),165000.,-21000.);
+        // Sandstone-pillar summits (the five flight-only Sky Temples): POIs on
+        // the pillar tops so a bird can spawn at the summit without the climb.
+        AddPoi(TEXT("The First Sky Temple"), FVector(-24000.,208600.,23110.),0.f);
+        AddPoi(TEXT("The Gilded Sky Temple"), FVector(28800.,244600.,32110.),0.f);
+        AddPoi(TEXT("The High Sky Temple"), FVector(-28800.,284200.,41110.),0.f);
+        AddPoi(TEXT("The Cloud Crown Temple"), FVector(24000.,325600.,50110.),0.f);
+        AddPoi(TEXT("The Wind's Summit"), FVector(-8800.,365200.,61110.),0.f);
+        // The crescent jade spring (oasis), on its dry eastern shore.
+        AddPoi(TEXT("The Oasis Spring"), 4000.,-47000.);
         return;
     }
     if (bCoastLevel)
@@ -1509,10 +1520,14 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     // MOBILE twin-stick layout (iOS/Android). Invert touch pitch + which
     // on-screen stick carries throttle/roll. Applied live to the pawn in-level,
     // otherwise persisted for the next spawn (same FlightPreferences.ini store).
-    if (Action == TEXT("mobile.invert.pitch") || Action == TEXT("mobile.throttle.stick") || Action == TEXT("mobile.roll.stick"))
+    if (Action == TEXT("mobile.invert.pitch") || Action == TEXT("mobile.invert.roll") || Action == TEXT("mobile.invert.yaw") || Action == TEXT("mobile.throttle.stick") || Action == TEXT("mobile.roll.stick"))
     {
         if (Action == TEXT("mobile.invert.pitch"))
             BrainPreferences.bMobileInvertPitch = !BrainPreferences.bMobileInvertPitch;
+        else if (Action == TEXT("mobile.invert.roll"))
+            BrainPreferences.bMobileInvertRoll = !BrainPreferences.bMobileInvertRoll;
+        else if (Action == TEXT("mobile.invert.yaw"))
+            BrainPreferences.bMobileInvertYaw = !BrainPreferences.bMobileInvertYaw;
         else if (Action == TEXT("mobile.throttle.stick"))
             BrainPreferences.MobileThrottleStick = FMath::Clamp(FMath::RoundToInt(Value), 0, 1);
         else
@@ -1520,6 +1535,8 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
         {
             Bird->SetMobileInvertPitch(BrainPreferences.bMobileInvertPitch);
+            Bird->SetMobileInvertRoll(BrainPreferences.bMobileInvertRoll);
+            Bird->SetMobileInvertYaw(BrainPreferences.bMobileInvertYaw);
             Bird->SetMobileThrottleStick(BrainPreferences.MobileThrottleStick);
             Bird->SetMobileRollStick(BrainPreferences.MobileRollStick);
         }
@@ -1633,6 +1650,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         else if(Action==TEXT("camera.freelook.invert")) S.bFreeLookInvert=Value>.5f;
         else if(Action==TEXT("control.expo")) S.ControlExpo=FMath::Clamp(Value/100.f,0.f,1.f);
         else if(Action==TEXT("mouse.speed")) S.SpeedModifier=Value;
+        else if(Action==TEXT("phase.modifier")) S.PhaseModifier=FMath::Clamp(Value,0.f,1.f);
         else if(Action==TEXT("simulation.tolerance")) S.SolverTolerance=FMath::Pow(10.0,FMath::Lerp(-7.0,-3.0,FMath::Clamp(Value/100.0,0.0,1.0)));
         else if(Action==TEXT("simulation.iterations")) S.SolverMaxIterations=FMath::Clamp(FMath::RoundToInt(Value),2,40);
         else if(Action==TEXT("simulation.rate")) S.SolverRateHz=FMath::Clamp(FMath::RoundToInt(Value),30,240);
@@ -1899,6 +1917,12 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     {
         if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
             Bird->SetSpeedModifier(Value);
+        return;
+    }
+    if (Action == TEXT("phase.modifier"))
+    {
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetPhaseModifier(Value);
         return;
     }
     // CONTROLS tab.
@@ -2440,6 +2464,7 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         Root->SetNumberField(TEXT("cg_offset_mm"), Settings.CgOffsetMm);
         Root->SetBoolField(TEXT("coupled_throttle"), Settings.bCoupledThrottle);
         Root->SetNumberField(TEXT("speed_modifier"), Settings.SpeedModifier);
+        Root->SetNumberField(TEXT("phase_modifier"), Settings.PhaseModifier);
         Root->SetNumberField(TEXT("flight_safety"), Settings.FlightSafety);
         Root->SetBoolField(TEXT("replay_spirits"), Settings.bReplaySpirits);
         Root->SetBoolField(TEXT("trick_toasts"), Settings.bShowTrickToasts);
@@ -2543,12 +2568,12 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         Root->SetBoolField(TEXT("rc_enabled"), Rc && Rc->IsEnabled());
         Root->SetNumberField(TEXT("rc_stage"), Rc ? Rc->GetStage() : -1);
         Root->SetStringField(TEXT("rc_notice"), Rc ? Rc->GetNotice() : TEXT(""));
-        static const TCHAR* ChannelNames[] = { TEXT("GAS"), TEXT("ROLL"), TEXT("PITCH"), TEXT("YAW"), TEXT("SPEED") };
+        static const TCHAR* ChannelNames[] = { TEXT("GAS"), TEXT("ROLL"), TEXT("PITCH"), TEXT("YAW"), TEXT("SPEED"), TEXT("PHASE") };
         TArray<TSharedPtr<FJsonValue>> ChArr;
         if (Rc)
         {
             const auto& Ch = Rc->GetChannels();
-            for (int32 I = 0; I < 5; ++I)
+            for (int32 I = 0; I < 6; ++I)
             {
                 TSharedPtr<FJsonObject> ChObj = MakeShareable(new FJsonObject());
                 ChObj->SetStringField(TEXT("name"), ChannelNames[I]);
@@ -2577,14 +2602,14 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
             }
         Root->SetArrayField(TEXT("rc_axes"), AxArr);
 
-        // Channel mappings (5 strings) for the readout.
+        // Channel mappings (6 strings) for the readout.
         TArray<TSharedPtr<FJsonValue>> MapArr;
         if (Rc)
-            for (int32 I = 0; I < 5; ++I)
+            for (int32 I = 0; I < 6; ++I)
                 MapArr.Add(MakeShareable(new FJsonValueString(Rc->GetMapping(I))));
         Root->SetArrayField(TEXT("rc_mappings"), MapArr);
         TArray<TSharedPtr<FJsonValue>> ChannelAxes;
-        if(Rc) for(int32 I=0;I<5;++I) ChannelAxes.Add(MakeShared<FJsonValueNumber>(Rc->GetChannelAxis(I)));
+        if(Rc) for(int32 I=0;I<6;++I) ChannelAxes.Add(MakeShared<FJsonValueNumber>(Rc->GetChannelAxis(I)));
         Root->SetArrayField(TEXT("rc_channel_axes"),ChannelAxes);
 
     Root->SetNumberField(TEXT("graphics_quality"),Born2FlapGraphics::LoadQuality());

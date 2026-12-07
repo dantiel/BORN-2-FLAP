@@ -207,12 +207,14 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     FVector2D GetMouseControl() const { return FVector2D(float(Desktop.mouseRoll), float(Desktop.mousePitch)); }
     FVector2D GetWingAngles() const { return FVector2D(LeftFlap, RightFlap); }
     float GetSpeedModifier() const { return float(Desktop.speedModifier); }
+    float GetPhaseModifier() const { return float(Desktop.phaseModifier); }
     bool IsThrottleCoupled() const { return bCoupledThrottle; }
     void ToggleThrottleMode() { bCoupledThrottle = !bCoupledThrottle; }
     // BIRD-tab knobs (further bird tuning): direct setters mirroring the
     // existing toggle/getter, so the settings surface can bind sliders/toggles.
     void SetThrottleCoupled(bool bOn) { bCoupledThrottle = bOn; }
     void SetSpeedModifier(float Value) { if (FMath::IsFinite(Value)) Desktop.speedModifier = FMath::Clamp((double)Value, 0.0, 1.0); }
+    void SetPhaseModifier(float Value) { if (FMath::IsFinite(Value)) Desktop.phaseModifier = FMath::Clamp((double)Value, 0.0, 1.0); }
     float GetFpvCameraAngle() const { return FpvCameraAngleDeg; }
     void SetFpvCameraAngle(float Deg) { if (FMath::IsFinite(Deg)) FpvCameraAngleDeg = FMath::Clamp(Deg, -45.f, 45.f); }
     // Camera motion-blur amount (0..1); 0 disables the pass. Applied to the
@@ -224,6 +226,10 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // Mobile twin-stick layout (see UpdateTouchGestures' virtual-stick block).
     bool  GetMobileInvertPitch() const { return bMobileInvertPitch; }
     void  SetMobileInvertPitch(bool bOn) { bMobileInvertPitch = bOn; }
+    bool  GetMobileInvertRoll() const { return bMobileInvertRoll; }
+    void  SetMobileInvertRoll(bool bOn) { bMobileInvertRoll = bOn; }
+    bool  GetMobileInvertYaw() const { return bMobileInvertYaw; }
+    void  SetMobileInvertYaw(bool bOn) { bMobileInvertYaw = bOn; }
     int32 GetMobileThrottleStick() const { return MobileThrottleStick; }
     void  SetMobileThrottleStick(int32 Side) { MobileThrottleStick = (Side == 1) ? 1 : 0; }
     int32 GetMobileRollStick() const { return MobileRollStick; }
@@ -586,6 +592,8 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // right), and whether touch pitch is inverted. Pitch lives on the non-
     // throttle stick, yaw on the non-roll stick (see the virtual-stick block).
     bool bMobileInvertPitch = false;
+    bool bMobileInvertRoll  = false;
+    bool bMobileInvertYaw   = false;
     int32 MobileThrottleStick = 0;   // Mode-2 default: throttle + yaw on left
     int32 MobileRollStick = 1;       // Mode-2 default: pitch + roll on right
     float LatchedThrottle = 0.f;     // bottom-zero throttle lever (holds on release)
@@ -675,6 +683,11 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void UpdateWaterDroplets(float DeltaSeconds);
     void EnterWaterborne();
     TWeakObjectPtr<ABorn2FlapWindLeaves> WindLeavesActor;
+    // F5 GPU ribbon overlay helpers (see DrawVectorOverlay view 3/4): lazily
+    // build the additive unlit vertex-colour material + the procedural mesh
+    // component they render through.
+    UMaterialInterface* EnsureDebugRibbonMaterial();
+    UProceduralMeshComponent* EnsureDebugRibbonMesh();
     TMap<UBorn2FlapWingMesh*, FVector> WingSweepPrev;
     double LastWingTouchTime = -1e30;
     bool bWingTouching = false;
@@ -736,6 +749,13 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // (absent from this engine) array function library — the remaining editor step.
     UPROPERTY(EditAnywhere, Category = "Debug") TObjectPtr<UNiagaraSystem> WakeNiagaraSystem;
     UPROPERTY(Transient) TObjectPtr<UNiagaraComponent> WakeNiagaraComp;
+    // F5 GPU ribbon overlay: translucent additive vertex-coloured procedural
+    // mesh replacing the per-line DrawDebugLine immediate-mode path for the
+    // wind-field (view 4) and free-wake (view 3) views. One batched draw call
+    // renders semi-transparent 3D bands/quads instead of hundreds of debug
+    // lines — the "better shader, GPU-accelerated" visualisation.
+    UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DebugRibbonMesh;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInterface> DebugRibbonMaterial;
     // Mesh Partition terrain cooks its collision bodies asynchronously at
     // runtime; until a blocking surface exists below the spawn the bird is
     // held (gravity off, velocities zeroed) so it cannot fall through the

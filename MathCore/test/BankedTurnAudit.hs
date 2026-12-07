@@ -36,7 +36,7 @@ main=do
         (ix,iy,iz)=airframeInertia kestrelModel 0.05 0
         params=defaultFirmwareParams {fwProfile=(fwProfile defaultFirmwareParams)
              {profGlideAngleDeg= -common,profTailElevatorAngleDeg= incidence,profAileronScale=100}}
-        pilot=pilotToRc(PilotInput 0 (-relative/glideAileronMaxDeg) 0 0 0.5 True)
+        pilot=pilotToRc(PilotInput 0 (-relative/glideAileronMaxDeg) 0 0 0.5 0.5 True)
         initial=defaultFirmwareVehicleState {fvServoLeft=ServoState(common+relative) 0,
            fvServoRight=ServoState(common-relative) 0,fvLeftStrips=left,fvRightStrips=right,fvMassFrame=Just(0,iy,iz)}
         (o,next)=stepFirmwareVehicleWithMassInertia 0.05 ix True pilot params defaultServoSpec defaultBatterySpec kestrelModel dt flow zeroVec 1000 up initial

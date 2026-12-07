@@ -253,3 +253,17 @@ executable born2flap-turn-wake-audit
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021
   ghc-options: -O1
+
+executable born2flap-flap-asym-probe
+  main-is: FlapAsymProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1
+
+executable born2flap-dune-quad-probe
+  main-is: DuneQuadProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1

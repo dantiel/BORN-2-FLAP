@@ -325,7 +325,7 @@ runYawHeld label yawStick seconds = do
               ++ " outMx " ++ f3 (c / nA) ++ " p* " ++ f3 (d / nA)
               ++ " s* " ++ f3 (e / nA) ++ " flapL/R " ++ f3 (f / nA) ++ "/" ++ f3 (g / nA))
         | otherwise =
-            let pilot = PilotInput 0.5 0 0 (yawAt t) 0.5 True
+            let pilot = PilotInput 0.5 0 0 (yawAt t) 0.5 0.5 True
                 rc = pilotToRc pilot
                 (out, st') = stepFirmwareVehicleWithMassInertia
                   massKg ixD True rc gameParams gameServo gameBattery kestrelModel
@@ -367,7 +367,7 @@ runYaw label yawStick seconds = do
         | n <= 0 = pure ()
         | otherwise =
             let t = sT sim
-                pilot = PilotInput 0.5 0 0 (yawAt t) 0.5 True
+                pilot = PilotInput 0.5 0 0 (yawAt t) 0.5 0.5 True
                 (sim', _) = stepSim dt pilot sim
                 st' = sFv sim'
                 aL = servoAngleDeg (fvServoLeft st')

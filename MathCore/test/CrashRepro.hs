@@ -1,4 +1,4 @@
-﻿{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 
 import Born2Flap.Math.Types ( Vec3(..) )
@@ -50,7 +50,7 @@ main = do
         , fwVerticalMountIncidenceDeg = 4
         , fwProfile = prof
         }
-      pilot = PilotInput 0.5 0 0 0 1.0 False
+      pilot = PilotInput 0.5 0 0 0 1.0 0.5 False
       rc = pilotToRc pilot
       dt = 0.001
       go i st

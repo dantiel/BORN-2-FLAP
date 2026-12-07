@@ -45,7 +45,7 @@ namespace Born2FlapPoi
         }
         else if (Level.Equals(TEXT("Yunsha"), ESearchCase::IgnoreCase))
         {
-            for(const TCHAR* Key:{TEXT("Lunya - the Jade Palace"),TEXT("Canyon Mouth - read the shimmer"),TEXT("The Wind-Harp - come back at dusk"),TEXT("The Narrows"),TEXT("Cloud-Forest - begin the climb"),TEXT("The Dune Sea"),TEXT("The Bone Archive")})
+            for(const TCHAR* Key:{TEXT("Lunya - the Jade Palace"),TEXT("Canyon Mouth - read the shimmer"),TEXT("The Wind-Harp - come back at dusk"),TEXT("The Narrows"),TEXT("Cloud-Forest - begin the climb"),TEXT("The Dune Sea"),TEXT("The Bone Archive"),TEXT("The First Sky Temple"),TEXT("The Gilded Sky Temple"),TEXT("The High Sky Temple"),TEXT("The Cloud Crown Temple"),TEXT("The Wind's Summit"),TEXT("The Oasis Spring")})
             { FBorn2FlapPoi P;P.Key=Key;Out.Add(P); }
         }
         else if (Level.Equals(TEXT("Training"), ESearchCase::IgnoreCase))

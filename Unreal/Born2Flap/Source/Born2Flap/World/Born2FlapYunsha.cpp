@@ -32,6 +32,10 @@ const FVector ThermalCentres[]={FVector(-12000,-42000,0),FVector(13000,55000,0),
 // 8.5 m/s to a gentle ~1 m/s. The oasis and sky-temple cores keep full lift
 // (the temple summits are flight-only and depend on it).
 const double ThermalGain[]={1.,.12,1.,1.,1.};
+// Sky-temple cloud-forest summits (create_yunsha_map.py peaks, post-transform):
+// the pillar-top fir/oak canopy is a porous windbreak for the soaring field.
+const FVector CloudPeaks[]={FVector(-25600,210200,23000),FVector(27200,246200,32000),FVector(-30400,285800,41000),FVector(22400,327200,50000),FVector(-10400,366800,61000)};
+const double CloudCanopyRadius[]={4300,4600,5000,4500,5800};
 }
 ABorn2FlapYunsha::ABorn2FlapYunsha()
 {
@@ -132,10 +136,21 @@ FVector ABorn2FlapYunsha::SoaringWind(const FVector& P,double Time,const FBorn2F
         const double Ring=.16*FMath::Exp(-FMath::Square((FMath::Sqrt(R2)-1.7)/.65));
         Ambient.Z+=8.5*ThermalGain[Ti++]*(Core-Ring)*Season*Sun*Thermal*(1-Smooth(65000,85000,Alt))*(.92+.08*FMath::Sin(Time*.09));
     }
-    // Direction-aware upwash on windward slopes, downdraft on lee slopes.
-    const double DX=(GroundHeight(P.X+600,P.Y)-GroundHeight(P.X-600,P.Y))/1200;
-    const double DY=(GroundHeight(P.X,P.Y+600)-GroundHeight(P.X,P.Y-600))/1200;
-    Ambient.Z+=FMath::Clamp((Ambient.X*DX+Ambient.Y*DY)*1.2,-4.,6.)*FMath::Exp(-Alt/6500);
+    // Terrain upwash/downdraft now lives in the shared WindwardLift/LeeDraft
+    // machinery (Born2FlapWeather::Wind, fed by GroundHeight). Here we add the
+    // cloud-forest canopy: a porous windbreak that mostly damps horizontal wind
+    // and sheds a gentle crown upwind over the sky-temple summits.
+    double Damp=0.0;
+    for(int I=0;I<5;++I)
+    {
+        const double R=CloudCanopyRadius[I]*0.75;
+        const double D2=FMath::Square(P.X-CloudPeaks[I].X)+FMath::Square(P.Y-CloudPeaks[I].Y);
+        const double Vert=FMath::Exp(-FMath::Square((P.Z-CloudPeaks[I].Z)/2500.));
+        Damp=FMath::Max(Damp,FMath::Exp(-D2/(R*R))*Vert);
+    }
+    Ambient.X*=1.0-0.5*Damp;
+    Ambient.Y*=1.0-0.5*Damp;
+    Ambient.Z+=0.8*Damp;
     // Constriction accelerates the existing wind (zero wind remains zero).
     const double Slot=FMath::Exp(-FMath::Square((P.Y-74000)/11000))*FMath::Exp(-FMath::Square((P.X-CanyonCentre(P.Y))/9000));
     Ambient.X*=1+1.8*Slot;Ambient.Y*=1+1.8*Slot;

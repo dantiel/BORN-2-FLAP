@@ -334,7 +334,7 @@ runGlideSweep label rampSecs holdStick seconds = do
       loop n sim | n <= 0 = pure ()
                  | otherwise =
         let t = sT sim
-            pilot = PilotInput 0 (rollAt t) 0 0 0.5 True
+            pilot = PilotInput 0 (rollAt t) 0 0 0.5 0.5 True
             (sim', out) = stepSim dt pilot sim
             st' = sFv sim'
             aL = servoAngleDeg (fvServoLeft st')

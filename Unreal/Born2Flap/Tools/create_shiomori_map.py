@@ -1526,6 +1526,24 @@ def _smoothstep(a, b, x):
     return t * t * (3.0 - 2.0 * t)
 
 
+def _west_ridge(x, y):
+    # Low "clifflet" ridge on the west headland — mirror of Born2FlapBay::WestRidge
+    # in Born2FlapBayTerrain.cpp (up to ~3 m crests, X in [-61500,-45200]). Kept
+    # in sync so any future build-time foliage on that land tongue roots on the
+    # same ground the runtime terrain raises; the campus (X~-71500) is east-west
+    # clear of it, so campus foliage is unaffected.
+    if x > -45200.0 or x < -61500.0:
+        return 0.0
+    mx = _smoothstep(-60500.0, -57500.0, x) * (1.0 - _smoothstep(-47500.0, -45200.0, x))
+    my = _smoothstep(3000.0, 4200.0, y) * (1.0 - _smoothstep(15800.0, 17600.0, y))
+    if mx <= 0.0 or my <= 0.0:
+        return 0.0
+    crest = math.sin(x * 0.00033 + 1.4) + 0.55 * math.sin(x * 0.00085 + 4.3)
+    cross = math.exp(-((y - 9200.0) / 2600.0) ** 2)
+    amp = 0.5 + 0.5 * max(0.0, crest)
+    return 300.0 * mx * my * cross * amp
+
+
 def headland_height(x, y):
     # Runtime enclosing headlands (Born2FlapBayTerrain.cpp Height). The baked
     # beach mesh stops at |x|=45000; beyond it the C++ actor raises these low
@@ -1552,7 +1570,7 @@ def headland_height(x, y):
     hill_amp = 700.0 if x < 0 else 900.0
     headland_top = -50.0 + hill_amp + 220.0 * math.sin(x * 0.000065 + y * 0.00011)
     hill = base + (headland_top - base) * (rise * tip)
-    return max(base - 6.0, (base - 6.0) + (hill - (base - 6.0)) * inland)
+    return max(base - 6.0, (base - 6.0) + (hill - (base - 6.0)) * inland) + _west_ridge(x, y)
 
 
 def make_beach():

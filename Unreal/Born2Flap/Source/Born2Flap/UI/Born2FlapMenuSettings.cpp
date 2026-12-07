@@ -270,6 +270,8 @@ void MenuSettingsLoad(FMenuSettings& Out)
     Out.FpvCameraAngleDeg = FMath::IsFinite(Cam) ? FMath::Clamp(Cam, -45.f, 45.f) : 0.f;
     Config.GetBool(TEXT("Flight"), TEXT("FreeLookInvert"), Out.bFreeLookInvert);
     Config.GetBool(TEXT("Mobile"), TEXT("InvertPitch"), Out.bMobileInvertPitch);
+    Config.GetBool(TEXT("Mobile"), TEXT("InvertRoll"), Out.bMobileInvertRoll);
+    Config.GetBool(TEXT("Mobile"), TEXT("InvertYaw"), Out.bMobileInvertYaw);
     int32 ThrottleStick = Out.MobileThrottleStick;
     Config.GetInt(TEXT("Mobile"), TEXT("ThrottleStick"), ThrottleStick);
     Out.MobileThrottleStick = (ThrottleStick == 0 || ThrottleStick == 1) ? ThrottleStick : 0;
@@ -303,6 +305,10 @@ void MenuSettingsLoad(FMenuSettings& Out)
     double SpeedMod = Out.SpeedModifier;
     Config.GetDouble(TEXT("Controls"), TEXT("SpeedModifier"), SpeedMod);
     Out.SpeedModifier = FMath::IsFinite(SpeedMod) ? FMath::Clamp((float)SpeedMod, 0.f, 1.f) : 0.5f;
+
+    double PhaseMod = Out.PhaseModifier;
+    Config.GetDouble(TEXT("Controls"), TEXT("PhaseModifier"), PhaseMod);
+    Out.PhaseModifier = FMath::IsFinite(PhaseMod) ? FMath::Clamp((float)PhaseMod, 0.f, 1.f) : 0.5f;
 
     double SolverTol = Out.SolverTolerance;
     Config.GetDouble(TEXT("Simulation"), TEXT("SolverTolerance"), SolverTol);
@@ -440,6 +446,8 @@ void MenuSettingsSave(const FMenuSettings& In)
     Config.SetFloat(TEXT("Flight"), TEXT("FpvCameraAngle"), In.FpvCameraAngleDeg);
     Config.SetBool(TEXT("Flight"), TEXT("FreeLookInvert"), In.bFreeLookInvert);
     Config.SetBool(TEXT("Mobile"), TEXT("InvertPitch"), In.bMobileInvertPitch);
+    Config.SetBool(TEXT("Mobile"), TEXT("InvertRoll"), In.bMobileInvertRoll);
+    Config.SetBool(TEXT("Mobile"), TEXT("InvertYaw"), In.bMobileInvertYaw);
     Config.SetInt64(TEXT("Mobile"), TEXT("ThrottleStick"), In.MobileThrottleStick);
     Config.SetInt64(TEXT("Mobile"), TEXT("RollStick"), In.MobileRollStick);
     Config.SetBool(TEXT("Flight"), TEXT("CoupledThrottle"), In.bCoupledThrottle);
@@ -451,6 +459,7 @@ void MenuSettingsSave(const FMenuSettings& In)
     Config.SetFloat(TEXT("Audio"), TEXT("WingbeatVolume"), In.WingbeatVolume);
     Config.SetFloat(TEXT("Audio"), TEXT("FootstepVolume"), In.FootstepVolume);
     Config.SetDouble(TEXT("Controls"), TEXT("SpeedModifier"), In.SpeedModifier);
+    Config.SetDouble(TEXT("Controls"), TEXT("PhaseModifier"), In.PhaseModifier);
     Config.SetDouble(TEXT("Simulation"), TEXT("SolverTolerance"), In.SolverTolerance);
     Config.SetInt64(TEXT("Simulation"), TEXT("SolverMaxIterations"), In.SolverMaxIterations);
     Config.SetInt64(TEXT("Simulation"), TEXT("SolverRateHz"), In.SolverRateHz);
@@ -517,11 +526,14 @@ void MenuSettingsFromPawn(const ABorn2FlapFlightPawn* Pawn, FMenuSettings& Out)
     Out.FpvCameraAngleDeg = Pawn->GetFpvCameraAngle();
     Out.bFreeLookInvert = Pawn->GetFreeLookInvert();
     Out.bMobileInvertPitch = Pawn->GetMobileInvertPitch();
+    Out.bMobileInvertRoll = Pawn->GetMobileInvertRoll();
+    Out.bMobileInvertYaw = Pawn->GetMobileInvertYaw();
     Out.MobileThrottleStick = Pawn->GetMobileThrottleStick();
     Out.MobileRollStick = Pawn->GetMobileRollStick();
     Out.MouseGains = Pawn->GetMouseGains();
     Out.ControlExpo = Pawn->GetControlExpo();
     Out.SpeedModifier = Pawn->GetSpeedModifier();
+    Out.PhaseModifier = Pawn->GetPhaseModifier();
     Out.SolverTolerance = Pawn->GetSolverTolerance();
     Out.SolverMaxIterations = Pawn->GetSolverMaxIterations();
     Out.SolverRateHz = Pawn->GetSolverRateHz();
@@ -554,12 +566,15 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
     Pawn->SetFpvCameraAngle(In.FpvCameraAngleDeg);
     Pawn->SetFreeLookInvert(In.bFreeLookInvert);
     Pawn->SetMobileInvertPitch(In.bMobileInvertPitch);
+    Pawn->SetMobileInvertRoll(In.bMobileInvertRoll);
+    Pawn->SetMobileInvertYaw(In.bMobileInvertYaw);
     Pawn->SetMobileThrottleStick(In.MobileThrottleStick);
     Pawn->SetMobileRollStick(In.MobileRollStick);
     for (int32 Axis = 0; Axis < 3; ++Axis)
         Pawn->SetMouseGain(Axis, In.MouseGains[Axis]);
     Pawn->SetControlExpo(In.ControlExpo);
     Pawn->SetSpeedModifier(In.SpeedModifier);
+    Pawn->SetPhaseModifier(In.PhaseModifier);
     Pawn->SetSolverTolerance(In.SolverTolerance);
     Pawn->SetSolverMaxIterations(In.SolverMaxIterations);
     Pawn->SetSolverRateHz(In.SolverRateHz);

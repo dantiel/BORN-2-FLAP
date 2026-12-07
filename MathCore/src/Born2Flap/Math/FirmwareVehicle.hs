@@ -225,7 +225,7 @@ stepFirmwareVehicleWithMassInertia totalMass hostInertia coupled rc params servo
   | not (finite totalMass) || totalMass <= 2*referenceWingMassKg || not (finite hostInertia) || hostInertia <= 0 = (zeroOutput 2, state)
   | not (finite dt) || dt <= 0 || dt > 0.05 = (zeroOutput 1, state)
   | not (all finite (components bodyVel ++ components bodyRates ++
-      [rcAileron rc, rcElevator rc, rcThrottle rc, rcRudder rc, rcArm rc, rcFreq rc, rcProfile rc])) =
+      [rcAileron rc, rcElevator rc, rcThrottle rc, rcRudder rc, rcArm rc, rcFreq rc, rcProfile rc, rcPhaseMod rc])) =
       (zeroOutput 2, state)
   | otherwise = case runSimulation transaction state of
       Left flag | dt > 1/7680 -> subdivide flag
@@ -1682,11 +1682,28 @@ meanWindDelta results =
     _  -> let n = fromIntegral (length results)
           in scaleVec (1/n) (foldl' addVec zeroVec (map (stripWindDelta . resultState) results))
 
+-- Mean spanwise JET velocity VECTOR over a wing: the FREESTREAM (body-origin
+-- velocity) projected on the (swept, twisted) span axis, averaged over strips.
+-- A swept wing deflects its freestream spanwise; this geometric jetstream
+-- convects the wing's own wake spanwise (inboard for back-sweep), so the wake
+-- trails a spanwise component instead of purely streamwise. Uses ONLY the
+-- freestream (no wake/flap feedback) so it stays mirror-symmetric.
+meanSpanDrift :: Vec3 -> [StripResult] -> Vec3
+meanSpanDrift originVelocity results =
+  case results of
+    [] -> zeroVec
+    _  -> let n = fromIntegral (length results)
+              dotv (Vec3 a b c) (Vec3 d e f) = a*d + b*e + c*f
+              spanVec r = let (_,_,spanAxis,_,_,_) = resultFrame r
+                          in scaleVec (dotv originVelocity spanAxis) spanAxis
+          in scaleVec (1/n) (foldl' addVec zeroVec (map spanVec results))
+
 advanceVehicleWake :: WingModel -> Double -> Vec3 -> Vec3 -> Double -> Wake
                    -> [StripResult] -> [StripResult] -> Wake
 advanceVehicleWake model dt originVelocity bodyRates spanM old leftResults rightResults =
   advanceWake dt originVelocity bodyRates spanM
     (meanWindDelta leftResults) (meanWindDelta rightResults)
+    (meanSpanDrift originVelocity leftResults) (meanSpanDrift originVelocity rightResults)
     (wakeSectionsForSide model (-1) spanM leftResults)
     (wakeSectionsForSide model 1 spanM rightResults)
     old

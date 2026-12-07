@@ -138,7 +138,7 @@ stepSim' params step pilot sim =
 pilotAt :: [(Double, Double, Double, Double, Double)] -> Double -> PilotInput
 pilotAt script t =
   let (_,thr,roll,pitch,yaw) = last [p | p@(s,_,_,_,_) <- script, s <= t]
-  in PilotInput thr roll pitch yaw 0.5 True
+  in PilotInput thr roll pitch yaw 0.5 0.5 True
 
 f3 :: Double -> String
 f3 v =

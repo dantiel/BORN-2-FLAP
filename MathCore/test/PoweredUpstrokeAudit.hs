@@ -36,7 +36,7 @@ main = do
         profThrottleSkewRateMix=100,profAileronSkewRateMix=100,profElevatorFerocityMix=100}
       params=defaultFirmwareParams {fwServoSpeedMs=60000/857.142883,fwFlapBaseFreqDh=32,
                    fwFlapCentreDeg= -7,fwProfile=profile}
-      rc=pilotToRc(PilotInput throttle 0 0 yaw 1 True)
+      rc=pilotToRc(PilotInput throttle 0 0 yaw 1 0.5 True)
       advance :: Int -> FirmwareVehicleState -> IO ()
       advance i state
         | fromIntegral i*dt>=seconds=pure ()

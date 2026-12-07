@@ -7,7 +7,7 @@ from pathlib import Path
 import unreal as u
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
-from yunsha_escarpment import caves,front
+from yunsha_escarpment import caves,front,dwelling_form
 
 OUT=HERE.parent/'Saved/AtlanteanReview'
 OUT.mkdir(parents=True,exist_ok=True)
@@ -42,17 +42,28 @@ def finish(error=None):
         if not hit or not hit.to_tuple()[0]:report['collision_errors'].append('No summit collision under '+name)
         elif abs(hit.to_tuple()[5].z-z)>=100:report['collision_errors'].append('Summit height mismatch '+name)
         u.log('ATLANTEAN_COLLISION '+name+' '+str(hit.to_tuple() if hit else None))
-    # Keep the canonical dwelling entry and its rear wall usable after reshaping.
+    # Exposed dwelling facade and its landing tread replace the old deep cave.
+    cy,cz,ry,rz,d=living[0]
+    rear,lip,reach=dwelling_form(cy,cz,ry,rz)
+    rear-=80000
     for name,start,end,expected in [
-        ('grotto open mouth',(-122000,-54400,6500),(-125000,-54400,6500),False),
-        ('grotto rear wall',(-125000,-54400,6500),(-128000,-54400,6500),True),
-        ('grotto floor',(-125000,-54400,6500),(-125000,-54400,4900),True),
+        ('dwelling clear approach',(rear+lip+1600,cy,cz+500),(rear+lip*.65,cy,cz+500),False),
+        ('dwelling carved rear face',(rear+lip*.65,cy,cz+500),(rear-400,cy,cz+500),True),
+        ('dwelling landing tread',(rear+lip*.55,cy,cz+400),(rear+lip*.55,cy,cz-400),True),
         ('forum clear arrival',(sites[0][1]+12000,-9000,sites[0][3]+1100),(sites[0][1]+600,-9000,sites[0][3]+1100),False)]:
         hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(*start),u.Vector(*end),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
         if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
         blocked=bool(hit and hit.to_tuple()[0])
         if blocked!=expected:report['collision_errors'].append(name)
         u.log('ATLANTEAN_CLEARANCE '+name+' blocked='+str(blocked))
+    # Every dwelling needs a real tread, not just a convincing silhouette.
+    for i,(cy,cz,ry,rz,d) in enumerate(living):
+        rear,lip,reach=dwelling_form(cy,cz,ry,rz)
+        px=rear-80000+lip*.55
+        hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(px,cy,cz+450),u.Vector(px,cy,cz-450),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
+        if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
+        if not hit or not hit.to_tuple()[0]:report['collision_errors'].append('Dwelling tread missing %02d'%i)
+    report['dwelling_treads_checked']=len(living)
     report['error']=error
     report['passed']=error is None and not report['collision_errors'] and len(report['captures'])==len(views)
     (OUT/'report.json').write_text(json.dumps(report,indent=2))

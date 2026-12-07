@@ -175,6 +175,7 @@
   "rc.live_axes": "LIVE AXES",
   "rc.next_device": "NEXT DEVICE",
   "rc.next_step": "NEXT STEP",
+  "rc.phase": "PHASE",
   "rc.pitch": "PITCH",
   "rc.right_stick": "RIGHT STICK",
   "rc.roll": "ROLL",

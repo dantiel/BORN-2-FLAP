@@ -31,6 +31,7 @@ private:
     void BuildLand();
     void PlantWoodland();
     void BuildCliffDetails();
+    void PlantWestHeadlandScrub();
     void BuildEastShore();
     void BuildEasternStation();
 };

@@ -26,7 +26,7 @@ struct FBorn2FlapRcPlatform
 };
 namespace
 {
-const TCHAR *ChannelNames[] = {TEXT("GAS"), TEXT("ROLL"), TEXT("PITCH"), TEXT("YAW"), TEXT("SPEED")};
+const TCHAR *ChannelNames[] = {TEXT("GAS"), TEXT("ROLL"), TEXT("PITCH"), TEXT("YAW"), TEXT("SPEED"), TEXT("PHASE")};
 
 // DirectInput GUIDs arrive as "{XXXXXXXX-…}" from StringFromGUID2. Braces are
 // legal in INI *values* (the exporter quotes them) but FConfigFile strips them
@@ -95,6 +95,16 @@ FBorn2FlapRcController::FBorn2FlapRcController()
     LoadCalibration();
 }
 FBorn2FlapRcController::~FBorn2FlapRcController() = default;
+void FBorn2FlapRcController::SetVirtualChannels(double Throttle, double Roll, double Pitch, double Yaw, double Speed, double Phase)
+{
+    VirtualChannels[0] = std::clamp(Throttle, 0.0, 1.0);
+    VirtualChannels[1] = std::clamp(Roll, -1.0, 1.0);
+    VirtualChannels[2] = std::clamp(Pitch, -1.0, 1.0);
+    VirtualChannels[3] = std::clamp(Yaw, -1.0, 1.0);
+    // Centred -1..1 like a physical knob (the pawn maps *2-1 the other way).
+    VirtualChannels[4] = std::clamp(Speed * 2.0 - 1.0, -1.0, 1.0);
+    VirtualChannels[5] = std::clamp(Phase * 2.0 - 1.0, -1.0, 1.0);
+}
 void FBorn2FlapRcController::LoadCalibration()
 {
     Calibration = {};
@@ -102,7 +112,7 @@ void FBorn2FlapRcController::LoadCalibration()
     FConfigFile Config;
     Config.Read(ConfigPath);
     const FString Section = DeviceSection(DeviceId);
-    for (int32 I = 0; I < 5; ++I)
+    for (int32 I = 0; I < 6; ++I)
     {
         auto &C = Calibration.channels[I];
         const FString Prefix = FString::Printf(TEXT("Channel%d"), I);
@@ -130,7 +140,7 @@ void FBorn2FlapRcController::SaveCalibration()
     SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
     SetCleanBool(Config, TEXT("Selection"), TEXT("Enabled"), bEnabled);
     const FString Section = DeviceSection(DeviceId);
-    for (int32 I = 0; I < 5; ++I)
+    for (int32 I = 0; I < 6; ++I)
     {
         const auto &C = Calibration.channels[I];
         const FString Prefix = FString::Printf(TEXT("Channel%d"), I);
@@ -213,12 +223,12 @@ void FBorn2FlapRcController::AdvanceCalibration()
         int32 Count = 0;
         for (int32 I = 0; I < 8; ++I)
             Count += Available[I] && High[I] - Low[I] >= .2;
-        if (Count < 5)
-            Notice = TEXT("Mindestens fuenf Achsen voll bewegen; dann WEITER.");
+        if (Count < 6)
+            Notice = TEXT("Mindestens sechs Achsen voll bewegen; dann WEITER.");
         else
             Stage = 2;
     }
-    else if (Stage >= 2 && Stage <= 6)
+    else if (Stage >= 2 && Stage <= 7)
     {
         int32 Best = -1;
         double Peak = .3, Second = 0;
@@ -252,7 +262,7 @@ void FBorn2FlapRcController::AdvanceCalibration()
             return;
         }
         ++Stage;
-        if (Stage == 7 && Calibration.Valid())
+        if (Stage == 8 && Calibration.Valid())
         {
             Stage = -1;
             bEnabled = true;
@@ -494,15 +504,15 @@ FString FBorn2FlapRcController::GetInstruction() const
         return LearnButton == 1 ? TEXT("Jetzt den Sender-Taster fuer HANDSTART druecken.")
                                 : TEXT("Jetzt den Sender-Taster fuer RESET druecken.");
     if (Stage == 0)
-        return TEXT("1/7  Gas ganz unten, alle anderen Knueppel neutral. WEITER.");
+        return TEXT("1/8  Gas ganz unten, alle anderen Knueppel neutral. WEITER.");
     if (Stage == 1)
-        return TEXT("2/7  Alle Knoepfe bis an beide Anschlaege bewegen. Danach WEITER.");
+        return TEXT("2/8  Alle Knoepfe bis an beide Anschlaege bewegen. Danach WEITER.");
     if (Stage >= 2)
     {
         const TCHAR *Actions[] = {TEXT("Gas auf VOLL"), TEXT("Roll nach RECHTS"),
                                   TEXT("Hoehenruder ZIEHEN (Nase hoch)"), TEXT("Seitenruder nach RECHTS"),
-                                  TEXT("Schlag-Geschwindigkeit auf VOLL")};
-        return FString::Printf(TEXT("%d/7  Nur %s halten. WEITER."), Stage + 1, Actions[Stage - 2]);
+                                  TEXT("Schlag-Geschwindigkeit auf VOLL"), TEXT("Phasen-Verschiebung auf VOLL")};
+        return FString::Printf(TEXT("%d/8  Nur %s halten. WEITER."), Stage + 1, Actions[Stage - 2]);
     }
     return TEXT("USB-Sender im Joystick-Modus verbinden; NEXT DEVICE waehlt das Geraet, QUICK SETUP kalibriert.");
 }
@@ -521,11 +531,11 @@ FString FBorn2FlapRcController::GetButtons() const
 }
 FString FBorn2FlapRcController::GetChannelName(int32 Channel) const
 {
-    return (Channel >= 0 && Channel < 5) ? FString(ChannelNames[Channel]) : FString();
+    return (Channel >= 0 && Channel < 6) ? FString(ChannelNames[Channel]) : FString();
 }
 void FBorn2FlapRcController::WriteChannel(int32 Channel)
 {
-    if (Channel < 0 || Channel >= 5)
+    if (Channel < 0 || Channel >= 6)
         return;
     const auto &C = Calibration.channels[Channel];
     const FString Prefix = FString::Printf(TEXT("Channel%d"), Channel);
@@ -543,7 +553,7 @@ void FBorn2FlapRcController::WriteChannel(int32 Channel)
 }
 void FBorn2FlapRcController::AssignChannelAxis(int32 Channel, int32 Axis)
 {
-    if (Channel < 0 || Channel >= 5)
+    if (Channel < 0 || Channel >= 6)
         return;
     if (Axis < 0 || Axis >= 8)
     {
@@ -553,7 +563,7 @@ void FBorn2FlapRcController::AssignChannelAxis(int32 Channel, int32 Axis)
         Notice = FString::Printf(TEXT("%s nicht zugeordnet."), *GetChannelName(Channel));
         return;
     }
-    for (int32 C = 0; C < 5; ++C)
+    for (int32 C = 0; C < 6; ++C)
         if (C != Channel && Calibration.channels[C].axis == Axis)
         {
             Notice = FString::Printf(TEXT("Achse %d ist schon %s zugeordnet."), Axis + 1, *GetChannelName(C));
@@ -581,11 +591,11 @@ void FBorn2FlapRcController::AssignChannelAxis(int32 Channel, int32 Axis)
         Notice = TEXT("Sender bereit.");
     }
     else
-        Notice = TEXT("Alle 5 Kanäle zuordnen — dann wird der Sender aktiv.");
+        Notice = TEXT("Alle 6 Kanäle zuordnen — dann wird der Sender aktiv.");
 }
 void FBorn2FlapRcController::ToggleChannelInvert(int32 Channel)
 {
-    if (Channel < 0 || Channel >= 5)
+    if (Channel < 0 || Channel >= 6)
         return;
     Calibration.channels[Channel].inverted = !Calibration.channels[Channel].inverted;
     WriteChannel(Channel);
@@ -599,7 +609,7 @@ void FBorn2FlapRcController::LearnChannelAxis(int32 Channel)
         Notice = TEXT("Kein Sender verbunden.");
         return;
     }
-    if (Channel < 0 || Channel >= 5)
+    if (Channel < 0 || Channel >= 6)
         return;
     // Pick the most-deflected, still-unassigned axis. The user holds the stick
     // for this channel at full deflection and clicks LEARN.
@@ -608,7 +618,7 @@ void FBorn2FlapRcController::LearnChannelAxis(int32 Channel)
     for (int32 Axis = 0; Axis < 8; ++Axis)
     {
         bool Used = false;
-        for (int32 C = 0; C < 5; ++C)
+        for (int32 C = 0; C < 6; ++C)
             if (C != Channel && Calibration.channels[C].axis == Axis)
                 Used = true;
         if (Used || !Available[Axis])

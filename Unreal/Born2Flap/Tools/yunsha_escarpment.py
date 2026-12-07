@@ -6,6 +6,7 @@ Only dwelling cells remain enclosed grottoes. Coordinates are centimetres.
 """
 import math
 import random
+from functools import lru_cache
 
 
 def smooth(a, b, x):
@@ -32,7 +33,9 @@ def erosion(y, z):
     bedding = 650*noise(y/6800,z/1800) + 380*noise(y/1900,z/6200)
     joint = -420*max(0,1-abs(noise(y/1300,4.7))*7)**2
     toe = 1400*(1-smooth(800,6500,z))
-    return bay+bedding+joint+toe+85*noise(y/480,z/350)+25*noise(y/150,z/170)
+    shoulder=smooth(6800,9000,abs(y+9000))*(1-smooth(13000,16500,abs(y+9000)))
+    weather=shoulder*(1100*noise(y/1900,z/2200)+450*noise(y/650,z/1200))
+    return bay+bedding+joint+toe+weather+125*noise(y/480,z/350)+45*noise(y/150,z/170)
 
 
 def front(y, z):
@@ -40,7 +43,14 @@ def front(y, z):
 
 
 def crown(y):
-    return 16000 + 3500 * noise(y / 6500, 7.1) + 1400 * noise(y / 1400, 3.4)
+    original = 16000 + 3500 * noise(y / 6500, 7.1) + 1400 * noise(y / 1400, 3.4)
+    distance = abs(y + 9000)
+    # A narrow high rear crest supports the reliefs, while low lateral shoulders
+    # reveal the elevated forum to the sky and surrounding temple terraces.
+    crest = 21400 + 450 * noise(y / 2300, 3.7) + 230 * noise(y / 620, 7.2)
+    shoulder = 15100 + 2800 * smooth(-10500, -7000, y) + 650 * noise(y / 1700, 1.8)
+    local = crest + (shoulder - crest) * smooth(7200, 10500, distance)
+    return local + (original - local) * smooth(13500, 18500, distance)
 
 
 def caves():
@@ -51,10 +61,10 @@ def caves():
     # Reserve civic voids FIRST so homes never collide with their vaults.
     temples = [(-48000, 3800, 2800, 2400, 5400),
                (-33000, 5400, 3600, 3000, 6500),
-               (-24000, 2800, 2400, 2000, 4800),
-               (5500, 5400, 3000, 2600, 5700),
+               (-24000, 5600, 2400, 2000, 4800),
+               (5500, 7200, 3000, 2600, 5700),
                (21000, 3200, 4000, 3200, 6800)]
-    forum = (-9000, 5300, 10000, 4700, 14000)
+    forum = (-9000, 13500, 10000, 4700, 14000)
     living = [(-54400, 5600, 1050, 1100, 3600)]
     attempts = 0
     while len(living) < 38:
@@ -77,6 +87,44 @@ def caves():
     return living, temples, forum
 
 
+@lru_cache(maxsize=256)
+def dwelling_form(cy, cz, ry, rz):
+    """Shared bedrock/facade coordinates, with reproducible site variation."""
+    rear = front(cy, cz) - 2800 * (cz / crown(cy)) ** 5 - 260
+    lip = 650 + 500 * (1 + noise(cy / 811, cz / 1271)) / 2
+    reach = 1900 + 850 * (1 + noise(cy / 731, cz / 619))
+    return rear, lip, reach
+
+
+def dwelling_surface(y, z, cy, cz, ry, rz, original):
+    """A carved facade over a projecting resistant bed, blended into one cliff.
+
+    Most upper faces recede into open rock shoulders. Only a few retain a
+    weathered brow. No enclosing deep honeycomb vault or separate oval shelf.
+    """
+    if abs(y-cy)>ry*2 or z<cz-4000 or z>cz+rz*3.2:
+        return original
+    rear, lip, reach = dwelling_form(cy, cz, ry, rz)
+    t = (cz - z) / reach
+    skew = noise(cy / 917, 8.3) * ry * .35
+    width = ry * (1.35 + .16 * noise(cy / 423, 5.1))
+    dy = (y - cy - skew * max(0, t)) / width
+    side = 1 - smooth(.58, 1, abs(dy))
+    lower = smooth(cz - reach, cz - reach * .35, z)
+    upper = 1 - smooth(cz + rz * 1.65, cz + rz * 3.2, z)
+    weight = side * lower * upper
+    # The short transition is the exposed landing tread; the long lower root
+    # remains steep but joins the surrounding rock without an attached edge.
+    tread = 1 - smooth(cz - 65, cz + 90, z)
+    flank = .85 + .15 * noise(y / 440, cz / 730)
+    target = rear + lip * tread * flank
+    target += 65 * noise(y / 370, z / 600) * (1 - tread)
+    # Sparse natural eyebrows, rather than a roof over every dwelling.
+    if noise(cy / 367, 4.7) > .42:
+        target += 370 * (1 - smooth(.15, 1, abs((z - cz - rz * 1.7) / (rz * .6))))
+    return original + (target - original) * weight
+
+
 def build(mesh, actor, rock, pigment, dress=True):
     """Carve the three-tier grotto society; return (living, temples, forum)."""
     living, temples, forum = caves()
@@ -95,19 +143,15 @@ def build(mesh, actor, rock, pigment, dress=True):
             z = -100 + (top + 100) * k / nz
             x = front(y, z) - 2800 * (k / nz) ** 5
             depth = 0
-            for cy, cz, ry, rz, d in mouths:
-                # Broad vertical jambs, organic vaulted ceiling, level threshold.
-                # Unlike an elliptical dent, the floor is below the usable volume.
-                dy = abs((y-cy)/ry)
-                dz = abs((z-(cz+rz*.88))/(rz*.98))
-                radius = (dy**4 + dz**4)**.25
-                opening = (1-smooth(.70,1.04,radius))*smooth(cz-160,cz+80,z)
-                depth = max(depth, d*opening)
+            # Nearby upper roots must not bury a lower dwelling landing.
+            # Apply the closest elevation last, preserving its carved tread.
+            for cy, cz, ry, rz, d in sorted(mouths, key=lambda site: abs(z-site[1]), reverse=True):
+                x = dwelling_surface(y, z, cy, cz, ry, rz, x)
             # Civic sites are open cuts from their bench to the skyline, not
             # enclosed grottoes. Only the small dwellings keep vaulted roofs.
             for cy,cz,ry,rz,d in temples+[forum]:
                 side=1-smooth(.86,1.25,abs(y-cy)/ry)
-                depth=max(depth,d*side*smooth(cz-160,cz+70,z))
+                depth=max(depth,d*side*smooth(cz-450,cz-180,z))
             x -= depth
             vertices.append((x, y, z))
     for j in range(ny):
@@ -125,7 +169,7 @@ def build(mesh, actor, rock, pigment, dress=True):
         for i in range(width + 1):
             t = i / width
             x = edge[0] - t * 39000
-            z = edge[2] * (1 - smooth(.18, 1, t)) + 900 * math.sin(t * math.pi) * math.sin(y * .0004 + t * 7)
+            z = edge[2] * (1 - smooth(.18, 1, t)) + (1700 * noise(y / 2100, t * 18) + 650 * noise(y / 650, t * 47)) * smooth(0, .08, t) * (1 - smooth(.50, 1, t))
             vertices.append((x, y, z - 100 * t))
     for j in range(ny):
         for i in range(width):

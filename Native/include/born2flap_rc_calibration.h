@@ -38,11 +38,12 @@ struct RcAxisCalibration
 struct RcCalibration
 {
     // Channel 0 = throttle (0..1), 1..3 = roll/pitch/yaw (centred -1..1),
-    // channel 4 = flapping speed modifier (centred -1..1 → 0..1 in the pawn).
-    std::array<RcAxisCalibration, 5> channels;
+    // channel 4 = flapping speed modifier (centred -1..1 → 0..1 in the pawn),
+    // channel 5 = front<->back phase-shift modifier (centred -1..1 → 0..1).
+    std::array<RcAxisCalibration, 6> channels;
     bool Valid() const
     {
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 6; ++i)
         {
             if (!channels[i].Valid(i == 0))
                 return false;
@@ -52,11 +53,11 @@ struct RcCalibration
         }
         return true;
     }
-    std::array<double, 5> Map(const std::array<double, 8> &axes) const
+    std::array<double, 6> Map(const std::array<double, 8> &axes) const
     {
-        std::array<double, 5> result{};
+        std::array<double, 6> result{};
         if (Valid())
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < 6; ++i)
                 result[i] = channels[i].Map(axes[channels[i].axis], i == 0);
         return result;
     }
@@ -64,7 +65,7 @@ struct RcCalibration
 struct RcSignalGate
 {
     bool armed = false;
-    std::array<double, 5> Filter(bool ready, const std::array<double, 5> &channels)
+    std::array<double, 6> Filter(bool ready, const std::array<double, 6> &channels)
     {
         if (!ready || !std::all_of(channels.begin(), channels.end(), [](double v) { return std::isfinite(v); }))
         {
@@ -73,7 +74,7 @@ struct RcSignalGate
         }
         if (channels[0] <= .04)
             armed = true;
-        return armed ? channels : std::array<double, 5>{};
+        return armed ? channels : std::array<double, 6>{};
     }
 };
 } // namespace born2flap

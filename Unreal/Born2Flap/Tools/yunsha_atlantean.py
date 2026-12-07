@@ -8,7 +8,7 @@ offset from the generation-space origin.
 """
 import math
 import unreal as u
-from yunsha_escarpment import noise, smooth, crown
+from yunsha_escarpment import noise, smooth, crown, dwelling_form
 
 SHIFT = -80000
 
@@ -69,38 +69,6 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
     def span(label,key,x,y,z,width,yaw=90,depth_scale=1):
         return stone_actor(_place_width(actor,label,kit[key],x,y,z,width,yaw,tags,height_scale=.30 if key=='Cornice' else 1,depth_scale=depth_scale))
 
-    def terrace(label,cx,cy,z,rx,ry,thickness=180):
-        # The usable top is flat, but its perimeter and supporting rock are not.
-        # Civic podiums reach the terrain; smaller ledges root back into the cliff.
-        civic=label.startswith(('Sanctuary','Flight'))
-        dwelling=label.startswith('Dwelling')
-        drop=max(thickness,z-ground(cx+rx*.5,cy)+220) if civic else (max(1500,thickness) if dwelling else thickness)
-        n=96; rings=18 if civic else 10
-        verts=[(cx,cy,z)];tris=[]
-        for k in range(rings+1):
-            t=k/rings
-            radius=1-.16*math.sin(math.pi*t)+(.34*t*t if civic else -.12*t)
-            retreat=(rx*.60 if civic else rx*.85)*t
-            for i in range(n):
-                angle=math.tau*i/n
-                # Long wind-cut flutes are interrupted by tilted resistant beds.
-                grain=noise(math.cos(angle)*3+cx*.00013,math.sin(angle)*3+cy*.00017)
-                beds=.035*math.sin(t*21+angle*.6)+.025*noise(angle*3,t*12)
-                worn=1+(.018 if k==0 else .09)*grain+(beds if k else 0)
-                x=cx-retreat+rx*radius*worn*math.cos(angle)
-                y=cy+ry*radius*worn*math.sin(angle)
-                zz=z-drop*t
-                verts.append((x,y,zz))
-        # Split the flat top from the sidewall normal fan; long rock roots must
-        # not pull the landing normals sideways and streak the triplanar texture.
-        top=len(verts);verts.extend(verts[1:n+1])
-        for i in range(n):
-            j=(i+1)%n;tris.append((0,top+i,top+j))
-            for k in range(rings):
-                a=1+k*n+i;b=1+k*n+j
-                tris.extend(((a,a+n,b),(b,a+n,b+n)))
-        return actor(label,mesh('Atlantean_'+label,verts,tris,stone,recompute_normals=True),tags=tags)
-
     def natural_bench(label,cy,cz,ry,depth,forum=False):
         # A continuous terrain heightfield, with no slab rim or overhang. The
         # forecourt lies behind the old canyon face; its apron is a broad hill.
@@ -114,23 +82,53 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
             for i in range(nx+1):
                 x=x0+(x1-x0)*i/nx
                 # Rounded mesa lobe, rooted westward into the uncut mountain.
-                rx=8500 if forum else depth*.72
-                cx=mx-(4200 if forum else depth*.28)
+                rx=8500 if forum else depth*.65
+                cx=mx-(3500 if forum else depth*.38)
                 dy=(y-cy)/ry
                 front_dx=max(0,(x-cx)/rx)
                 radius=math.sqrt(front_dx*front_dx+dy*dy)
-                radius+=.018*noise(x/2100,y/1700)
+                radius+=.055*noise(x/2100,y/1700)+.018*noise(x/650,y/800)
                 side=.85*(1-smooth(.88,1.04,radius))+.15*(1-smooth(1.0,1.25,radius))
                 fall=1
                 base=ground(x,y)-35
                 h=side*fall
                 z=base+(floor-base)*h
-                z+=h*(1-h)*(170*noise(x/1200,y/900)+80*noise(x/300,y/400))
+                z+=h*(1-h)*(400*noise(x/1200,y/900)+150*noise(x/300,y/400))
                 vv.append((x,y,z))
         for j in range(ny):
             for i in range(nx):
                 a=j*(nx+1)+i;b=a+1;c=a+nx+1
                 tt.extend(((a,b,c),(b,c+1,c)))
+        if forum:
+            # Local walking connectivity: both triangles must satisfy a 50-degree
+            # slope limit, and cells inside the canyon solid are excluded.
+            from collections import deque
+            import json
+            from pathlib import Path
+            walk=set();seeds=[];targets=set();dx=(x1-x0)/nx;dy=(y1-y0)/ny
+            limit=math.tan(math.radians(50))**2
+            for j in range(ny):
+                for i in range(nx):
+                    a=j*(nx+1)+i
+                    p0,p1,p2,p3=vv[a],vv[a+1],vv[a+nx+1],vv[a+nx+2]
+                    xx=(p0[0]+p3[0])/2;yy=(p0[1]+p3[1])/2;zz=sum(v[2] for v in (p0,p1,p2,p3))/4
+                    slope=max(((p1[2]-p0[2])/dx)**2+((p2[2]-p0[2])/dy)**2,
+                              ((p3[2]-p2[2])/dx)**2+((p3[2]-p1[2])/dy)**2)
+                    rock_x=front(yy,zz)+SHIFT-2800*(max(0,zz)/crown(yy))**5-depth*(1-smooth(.86,1.25,abs(yy-cy)/ry))*smooth(cz-450,cz-180,zz)
+                    if slope>limit or xx<rock_x-50:continue
+                    key=(i,j);walk.add(key)
+                    if zz<ground(xx,yy)+100:seeds.append(key)
+                    if abs(xx-(mx-6500))<650 and abs(yy-cy)<650 and abs(zz-floor)<20:targets.add(key)
+            queue=deque(seeds);seen=set(seeds)
+            while queue:
+                i,j=queue.popleft()
+                for key in ((i-1,j),(i+1,j),(i,j-1),(i,j+1)):
+                    if key in walk and key not in seen:seen.add(key);queue.append(key)
+            report=dict(slope_limit_degrees=50,ground_cells=len(seeds),landing_cells=len(targets),ground_reaches_forum=bool(seen & targets),floor_cm=floor)
+            assert targets and seeds and not report['ground_reaches_forum'],report
+            path=Path(__file__).resolve().parents[1]/'Saved/AtlanteanReview';path.mkdir(exist_ok=True)
+            (path/'walkability.json').write_text(json.dumps(report,indent=2))
+            u.log('FORUM_FLIGHT_ONLY '+json.dumps(report))
         return actor(label,mesh('Atlantean_'+label,vv,tt,stone,recompute_normals=True),tags=tags)
 
     def masonry(label,x,y,z,width,height,depth=700):
@@ -171,7 +169,7 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
     # Full two-storey rock-cut elevations. Most columns are engaged in stone
     # piers and share continuous architraves, rather than forming loose fences.
     for i,(cy,cz,ry,rz,depth) in enumerate(temples):
-        mx=front(cy,cz)+SHIFT;fx=mx-depth*.40;floor=cz+100
+        mx=front(cy,cz)+SHIFT;fx=mx-depth*.58;floor=cz+100
         natural_bench('Sanctuary canyon bench %d'%i,cy,cz,ry,depth)
         h=rz*.90;upper=rz*.47;upper_z=floor+h+300
         for side in (-1,1):
@@ -211,7 +209,7 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
         end=smooth(-70000,-59000,yy)*(1-smooth(30000,42000,yy))
         top=500+(crown(yy)-500)*end
         zz=-100+(top+100)*k/180
-        xx=front(yy,zz)+SHIFT-2800*(k/180)**5-depth*(1-smooth(.86,1.25,abs(yy-cy)/ry))*smooth(cz-160,cz+70,zz)
+        xx=front(yy,zz)+SHIFT-2800*(k/180)**5-depth*(1-smooth(.86,1.25,abs(yy-cy)/ry))*smooth(cz-450,cz-180,zz)
         return xx,zz
     def sampled_cliff(yy,zz):
         yf=(yy+70000)*640/112000;j=max(0,min(639,int(yf)));t=yf-j
@@ -226,12 +224,28 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
         w=(zz-diagonal)/(zd-zb)
         return xc*(1-t)+xb*(t-w)+xd*w
 
+    # Three deeply inset shrines below the flight reliefs; every fragment
+    # follows the actual rock face, instead of sitting on a freestanding wall.
+    for shrine,offset in enumerate((-4700,0,4700)):
+        yc=cy+offset;z0=floor+80
+        xp=sampled_cliff(yc,z0+1700)
+        place('Forum carved sanctuary arch %d'%shrine,'ArchTemple',xp-70,yc,z0,3100,90)
+        supports=[]
+        for side in (-1,1):
+            yy=yc+side*1250;xx=sampled_cliff(yy,z0+1500)+100
+            supports.append((xx,yy))
+            place('Forum sanctuary engaged column %d %d'%(shrine,side),'SpiralColumn',xx,yy,z0,3100,90)
+            # Recessed secondary pilasters enrich the door surround.
+            yp=yc+side*820
+            place('Forum inner pilaster %d %d'%(shrine,side),'ColumnIonic1',sampled_cliff(yp,z0+1000)-30,yp,z0,2200,90)
+        (xa,ya),(xb,yb)=supports
+        angle=math.degrees(math.atan2(yb-ya,xb-xa));length=math.hypot(xb-xa,yb-ya)+350
+        for dz,width in ((3100,length),(3300,length*.90)):
+            span('Forum sanctuary moulding %d %d'%(shrine,dz),'Cornice',(xa+xb)/2,(ya+yb)/2,z0+dz,width,angle,depth_scale=.3)
+        # Short carved crown remains below the raised Icarus composition.
+        place('Forum upper carved niche %d'%shrine,'StoneArch',sampled_cliff(yc,z0+3600)+30,yc,z0+3350,650,90)
+    rear=sampled_cliff(cy,floor+1700)
     for side in (-1,1):
-        for offset in (1600,8200):
-            y=cy+side*offset
-            masonry('Forum rear pier %d %d'%(side,offset),rear-60,y,floor,500,3100,1000)
-            place('Forum rear column %d %d'%(side,offset),'SpiralColumn' if offset==8200 else 'ColumnTuscan1',rear,y,floor,3100,90)
-        span('Forum altar cornice %d'%side,'Cornice',rear,cy+side*4900,floor+3100,7000,depth_scale=.25)
         x=mx-depth*.76;y=cy+side*4200
         # Warp the authored sculpture onto the existing cliff, vertex by
         # vertex. There is no separate plaque, backing block or pedestal.
@@ -248,30 +262,38 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
               mesh('AtlanteanIcarusConforming%d'%side,vertices,relief['triangles'],stone,recompute_normals=True),tags=tags)
     place('Hermetic caduceus rear relief','Hermes',rear+120,cy,floor+600,2400,90)
     place('Forum ceremonial altar','GreekAltar',rear+1900,cy,floor,650,90)
-    place('Rear shrine carved arch','ArchTemple',rear-200,cy,floor,3300,90)
+
 
     # Architectural reliefs are embedded directly along the curved canyon
     # shoulders. No masonry boxes are added to the rounded rock outcrop.
     def canyon_x(yy,zz):
         return front(yy,zz)+SHIFT-2800*(zz/crown(yy))**5-depth*(1-smooth(.86,1.25,abs(yy-cy)/ry))
     for side in (-1,1):
-        for j,offset in enumerate((9600,11300)):
-            yy=cy+side*offset;zz=floor+400
+        for j,offset in enumerate((8200,9400)):
+            yy=cy+side*offset;zz=floor+60
             points=[]
             for k in (-1,1):
-                yp=yy+k*650;xp=canyon_x(yp,zz+1100)+100
+                yp=yy+k*650;xp=canyon_x(yp,zz+450)+100
                 points.append((xp,yp))
-                place('Forum cliff pilaster %d %d %d'%(side,j,k),'ColumnIonic1',xp,yp,zz,2200,90)
+                place('Forum cliff pilaster %d %d %d'%(side,j,k),'ColumnIonic1',xp,yp,zz,900,90)
             (xa,ya),(xb,yb)=points
             angle=math.degrees(math.atan2(yb-ya,xb-xa))
-            span('Forum cliff cornice %d %d'%(side,j),'Cornice',(xa+xb)/2,(ya+yb)/2,zz+2200,math.hypot(xb-xa,yb-ya)+180,angle,depth_scale=.3)
-            place('Forum cliff niche %d %d'%(side,j),'StoneArch',canyon_x(yy,zz+900)+90,yy,zz,1750,angle)
+            span('Forum cliff cornice %d %d'%(side,j),'Cornice',(xa+xb)/2,(ya+yb)/2,zz+900,math.hypot(xb-xa,yb-ya)+180,angle,depth_scale=.3)
+            place('Forum cliff niche %d %d'%(side,j),'StoneArch',canyon_x(yy,zz+400)+90,yy,zz,750,angle)
 
-    # Dwelling scale is retained, with individual thresholds and sparse portals.
+    # Exposed carved elevations stand at the back of small natural rock treads.
+    # Interior rooms beyond these facades are intentionally not generated.
     for i,(cy,cz,ry,rz,depth) in enumerate(living):
-        mx=front(cy,cz)+SHIFT
-        terrace('Dwelling threshold %02d'%i,mx-depth*.32,cy,cz+95,depth*.58,ry*.72,140)
-        if i%6==0:
-            place('Dwelling carved portal %02d'%i,'CarvedDoor' if i%12==0 else 'StoneArch',
-                  mx-depth*.74,cy,cz+100,min(1250,rz*1.15),0 if i%12==0 else 90)
+        rear,lip,reach=dwelling_form(cy,cz,ry,rz)
+        xp=rear+SHIFT+100;floor=cz+100
+        height=min(1400,rz*1.25)
+        place('Dwelling exposed portal %02d'%i,'CarvedDoor' if i%3==0 else 'StoneArch',
+              xp,cy,floor,height,0 if i%3==0 else 90)
+        points=[]
+        for side in (-1,1):
+            yy=cy+side*ry*.52
+            place('Dwelling engaged column %02d %d'%(i,side),
+                  'SpiralColumn' if i%5==0 else 'ColumnTuscan1',xp+25,yy,floor,height*1.12,90)
+        span('Dwelling carved lintel %02d'%i,'Cornice',xp+20,cy,floor+height*1.12,
+             ry*1.30,90,depth_scale=.3)
     return temples

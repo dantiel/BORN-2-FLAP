@@ -78,7 +78,7 @@ main = do
       rates=Vec3 0.03 (-0.02) 0.01
       run n state=do
         let (out,next)=stepFirmwareVehicleWithMassInertia mass ix True
-              (pilotToRc (PilotInput 0 0.15 0 0 0.5 True)) params
+              (pilotToRc (PilotInput 0 0.15 0 0 0.5 0.5 True)) params
               defaultServoSpec defaultBatterySpec kestrelModel dt
               (Vec3 8 0 (-0.2)) rates 1000 (Vec3 0 0 1) state
             Vec3 mx my mz=totalMomentNm out
@@ -107,7 +107,7 @@ main = do
   printf "stationary-wing kinetic coefficient %.9g (including %.9g drive inertia)\n"
     (quadratic wet stationary) (2*reflectedDriveInertia)
   let (kick,kicked)=stepFirmwareVehicleWithMassInertia mass ix True
-        (pilotToRc(PilotInput 0 0.25 0 0 0.5 True)) defaultFirmwareParams
+        (pilotToRc(PilotInput 0 0.25 0 0 0.5 0.5 True)) defaultFirmwareParams
         defaultServoSpec defaultBatterySpec kestrelModel dt zeroVec zeroVec 1000 zeroVec initial
       p=vx(fvSolvedBodyRates kicked)
       l=servoRateDegPerSec(fvServoLeft kicked)*pi/180

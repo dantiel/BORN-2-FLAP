@@ -146,3 +146,85 @@ void ABorn2FlapBayTerrain::BuildCliffDetails()
     for(auto* C:Groups){C->bAutoRebuildTreeOnInstanceChanges=true;C->BuildTreeIfOutdated(false,true);DetailCount+=C->GetInstanceCount();}
     UE_LOG(LogTemp,Display,TEXT("BayCliffs READY continuousTerrain=1 forestTrees=%d details=%d"),Trees,DetailCount);
 }
+
+void ABorn2FlapBayTerrain::PlantWestHeadlandScrub()
+{
+    // The wilder west strand: the land tongue between the west-vegetation POI
+    // and the campus was left bare. Plant loose, wind-resistant dune grass, low
+    // fir bushes and a few mossy stones over the low "clifflet" ridge, keeping
+    // the volcanic-islet and university sightlines open (sparse, low, and only
+    // a handful of wind-cut trees). Roots follow Born2FlapBay::Height, so the
+    // scrub hugs the ridge the runtime terrain just raised.
+    TArray<UHierarchicalInstancedStaticMeshComponent*> Groups;
+    auto Instances=[&](const TCHAR* Path,bool Collision)
+    {
+        auto* C=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+        C->bAutoRebuildTreeOnInstanceChanges=false;Groups.Add(C);
+        C->SetupAttachment(RootComponent);C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,Path));
+        C->SetCollisionProfileName(Collision?TEXT("BlockAll"):TEXT("NoCollision"));C->RegisterComponent();return C;
+    };
+    auto Place=[&](UInstancedStaticMeshComponent* C,FVector P,double Height,FRotator R)
+    {
+        if(!C->GetStaticMesh())return;
+        const auto B=C->GetStaticMesh()->GetBounds();const double S=Height/FMath::Max(1.,double(2*B.BoxExtent.Z));
+        const FQuat Q=R.Quaternion();
+        const FVector Pivot=Q.RotateVector((B.Origin-FVector(0,0,B.BoxExtent.Z))*S);
+        C->AddInstance(FTransform(Q,P-Pivot,FVector(S)),true);
+    };
+    auto* GrassA=Instances(TEXT("/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_large_a_LOD0"),false);
+    auto* GrassC=Instances(TEXT("/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_large_c_LOD0"),false);
+    auto* LowGrass=Instances(TEXT("/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_small_b_LOD0"),false);
+    GrassA->SetCullDistances(10000,22000);GrassC->SetCullDistances(10000,22000);LowGrass->SetCullDistances(7000,16000);
+    if(auto* M=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Nature/M_grass_medium_01_Foliage")))
+    { GrassA->SetMaterial(0,M);GrassC->SetMaterial(0,M);LowGrass->SetMaterial(0,M); }
+    auto* Bush=Instances(TEXT("/Game/Nature/SM_Fir1"),false);
+    auto* Tree=Instances(TEXT("/Game/Nature/SM_Fir2"),false);
+    TArray<UHierarchicalInstancedStaticMeshComponent*> Stones;
+    for(int I=0;I<3;++I)Stones.Add(Instances(*FString::Printf(TEXT("/Game/Nature/SM_Rock%d"),I),true));
+
+    FRandomStream R(541019);int32 GrassN=0,BushN=0,StoneN=0,TreeN=0;
+    // Wind-bent dune grass, loose on the flats and denser on the ridge crest.
+    for(int I=0;I<12000;++I)
+    {
+        const double X=R.FRandRange(-60500.,-45800.);
+        const double Y=R.FRandRange(3400.,16000.);
+        const double Z=Born2FlapBay::Height(X,Y);
+        if(Z<20.) continue;
+        const double Crest=FMath::Exp(-FMath::Square((Y-9200.)/2600.));
+        if(R.FRand()>0.30+0.55*Crest) continue;   // wild, wind-combed scatter
+        auto* G=R.FRand()<.45?LowGrass:(R.FRand()<.5?GrassA:GrassC);
+        Place(G,FVector(X,Y,Z-3),R.FRandRange(30,70),FRotator(0,R.FRandRange(0,360),0));++GrassN;
+    }
+    // Low fir bushes hugging the crest line, so the ridge reads wind-pruned.
+    for(int I=0;I<900;++I)
+    {
+        const double X=R.FRandRange(-60200.,-46000.);
+        const double Y=9200.+R.FRandRange(-2300.,2300.);
+        const double Z=Born2FlapBay::Height(X,Y);
+        if(Z<20.) continue;
+        Place(Bush,FVector(X,Y,Z-4),R.FRandRange(70,170),FRotator(0,R.FRandRange(0,360),0));++BushN;
+    }
+    // Mossy stones, mostly embedded, scattered in small groups.
+    for(int I=0;I<70;++I)
+    {
+        const double X=R.FRandRange(-60000.,-46500.);
+        const double Y=R.FRandRange(4200.,15000.);
+        const double Z=Born2FlapBay::Height(X,Y);
+        const double H=R.FRandRange(60,180);
+        Place(Stones[R.RandRange(0,2)],FVector(X,Y,Z-H*.65),H,
+            FRotator(R.FRandRange(-10,10),R.FRandRange(0,360),R.FRandRange(-10,10)));++StoneN;
+    }
+    // A handful of wind-shaped firs well clear of the sightlines, so the west
+    // strand stays open yet reads as a wild, wind-cut headland — not a forest.
+    for(int I=0;I<26;++I)
+    {
+        const double X=R.FRandRange(-59800.,-47000.);
+        const double Y=R.FRandRange(5000.,14800.);
+        const double Z=Born2FlapBay::Height(X,Y);
+        if(Z<24.) continue;
+        Place(Tree,FVector(X,Y,Z-8),R.FRandRange(260,520),FRotator(0,R.FRandRange(0,360),0));++TreeN;
+    }
+    int32 InstancesBuilt=0;
+    for(auto* C:Groups){C->bAutoRebuildTreeOnInstanceChanges=true;C->BuildTreeIfOutdated(false,true);InstancesBuilt+=C->GetInstanceCount();}
+    UE_LOG(LogTemp,Display,TEXT("WestHeadlandScrub READY grass=%d bushes=%d stones=%d trees=%d instances=%d"),GrassN,BushN,StoneN,TreeN,InstancesBuilt);
+}

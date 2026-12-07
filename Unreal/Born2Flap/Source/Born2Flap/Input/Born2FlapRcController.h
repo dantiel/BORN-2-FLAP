@@ -18,7 +18,9 @@ class FBorn2FlapRcController
     bool IsArmed() const { return Gate.armed; }
     bool LaunchPressed() const { return bLaunch; }
     bool ResetPressed() const { return bReset; }
-    const std::array<double, 5> &GetChannels() const { return Channels; }
+    // Physical transmitter channels while connected; the touch/desktop fallback
+    // (VirtualChannels) otherwise, so the F3 panel mirrors the real controls.
+    const std::array<double, 6> &GetChannels() const { return bConnected ? Channels : VirtualChannels; }
     const std::array<double, 8> &GetRawAxes() const { return RawAxes; }
     const std::array<bool, 8> &GetAvailableAxes() const { return Available; }
     FString GetDeviceName() const { return DeviceName; }
@@ -46,15 +48,19 @@ class FBorn2FlapRcController
     void LearnReset();
 
     // --- per-channel axis editing (manual, no wizard required) --------------
-    // Each of the 5 channels (GAS/ROLL/PITCH/YAW/SPEED) can be mapped to a
+    // Each of the 6 channels (GAS/ROLL/PITCH/YAW/SPEED/PHASE) can be mapped to a
     // physical axis directly, inverted, or learned from the currently-deflected
-    // stick — so the 7-step wizard stays optional.
+    // stick — so the 8-step wizard stays optional.
     FString GetChannelName(int32 Channel) const;
     int32 GetChannelAxis(int32 Channel) const { return Calibration.channels[Channel].axis; }
     bool IsChannelInverted(int32 Channel) const { return Calibration.channels[Channel].inverted; }
     void AssignChannelAxis(int32 Channel, int32 Axis);
     void ToggleChannelInvert(int32 Channel);
     void LearnChannelAxis(int32 Channel);
+    // Touch/desktop fallback: feed the live flight controls into the 6-channel
+    // abstraction (GAS/ROLL/PITCH/YAW/SPEED/PHASE) so the F3 RC panel shows the
+    // touch sticks when no physical transmitter is attached. A live radio wins.
+    void SetVirtualChannels(double Throttle, double Roll, double Pitch, double Yaw, double Speed, double Phase);
 
     FString Notice;
 
@@ -62,7 +68,8 @@ class FBorn2FlapRcController
     TUniquePtr<FBorn2FlapRcPlatform> Platform;
     born2flap::RcCalibration Calibration;
     born2flap::RcSignalGate Gate;
-    std::array<double, 5> Channels{};
+    std::array<double, 6> Channels{};
+    std::array<double, 6> VirtualChannels{};
     std::array<double, 8> RawAxes{}, Rest{}, Low{}, High{};
     std::array<bool, 8> Available{};
     std::array<bool, 128> PreviousButtons{};

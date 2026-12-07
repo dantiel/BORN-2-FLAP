@@ -103,7 +103,7 @@ main = do
             rates=Vec3 0.03 (-0.02) 0.01
             state=defaultFirmwareVehicleState {fvMassFrame=Just(cg,iy,iz)}
             (out,next)=stepFirmwareVehicleWithMassInertia 0.05 ix True
-              (pilotToRc(PilotInput 0 0.15 0 0 0.5 True)) defaultFirmwareParams
+              (pilotToRc(PilotInput 0 0.15 0 0 0.5 0.5 True)) defaultFirmwareParams
               defaultServoSpec defaultBatterySpec kestrelModel dt
               (Vec3 8 0 (-0.2)) rates 1000 (Vec3 0 0 1) state
             Vec3 mx my mz=addVec (totalMomentNm out)
