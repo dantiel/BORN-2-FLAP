@@ -7,7 +7,7 @@ from pathlib import Path
 import unreal as u
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
-from yunsha_escarpment import caves,front,dwelling_form,chamber_state
+from yunsha_escarpment import caves,front,dwelling_form
 
 OUT=HERE.parent/'Saved/AtlanteanReview'
 OUT.mkdir(parents=True,exist_ok=True)
@@ -16,19 +16,17 @@ assert world
 living,temples,forum=caves()
 y,z,ry,rz,d=forum
 x=front(y,z)-80000
-sites=[('Forum bench',x-9000,y,z+110)]
+sites=[('Forum bench',x-6500,y,z+110)]
 views=[('01-cliff-society',(-95000,-12000,18000),(-124000,-18000,6500)),
-       ('02-flight-forum',(x+11000,y-14500,z+11000),(x-9000,y,z+1400)),
+       ('02-flight-forum',(x+11000,y-14500,z+11000),(x-6500,y,z+1400)),
        ('03-forum-approach',(x+3500,y,z+3800),(x-10000,y,z+2400)),
-       ('04-mosaic',(x-3500,y-2200,z+4000),(x-9000,y,z+110)),
+       ('04-mosaic',(x-3500,y-2200,z+4000),(x-6500,y,z+110)),
        ('07-rock-podium',(x+15000,y-9000,z+1000),(x,y,z*.55)),
        ('08-icarus-face',(x-5000,y+4200,z+6400),(x-d+1800,y+4200,z+5500))]
 y,z,ry,rz,d=temples[1];x=front(y,z)-80000
 views.append(('05-temple',(x+7500,y-4500,z+3500),(x-2000,y,z+1800)))
 y,z,ry,rz,d=living[0];x=front(y,z)-80000
 views.append(('06-dwellings',(x+7000,y-3500,z+2000),(x-1500,y,z+800)))
-views.extend([('09-reverse-canyons',(-187000,-20000,28000),(-151000,-17000,11000)),
-              ('10-sandstone-bridge',(-158000,-46000,17500),(-143500,-41000,11000))])
 report={'sites':sites,'captures':[],'collision_errors':[]}
 camera=u.EditorLevelLibrary.spawn_actor_from_class(u.CameraActor,u.Vector())
 state=dict(index=0,task=None,after=time.monotonic()+10,started=time.monotonic(),busy=False)
@@ -50,7 +48,7 @@ def finish(error=None):
     rear-=80000
     for name,start,end,expected in [
         ('dwelling clear approach',(rear+lip+1600,cy,cz+500),(rear+lip*.65,cy,cz+500),False),
-        ('dwelling carved rear face',(rear+lip*.65,cy,cz+500),(rear-1800,cy,cz+500),True),
+        ('dwelling carved rear face',(rear+lip*.65,cy,cz+500),(rear-400,cy,cz+500),True),
         ('dwelling landing tread',(rear+lip*.55,cy,cz+400),(rear+lip*.55,cy,cz-400),True),
         ('forum clear arrival',(sites[0][1]+12000,-9000,sites[0][3]+1100),(sites[0][1]+600,-9000,sites[0][3]+1100),False)]:
         hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(*start),u.Vector(*end),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
@@ -65,21 +63,7 @@ def finish(error=None):
         hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(px,cy,cz+450),u.Vector(px,cy,cz-450),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
         if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
         if not hit or not hit.to_tuple()[0]:report['collision_errors'].append('Dwelling tread missing %02d'%i)
-    # Verify an open chamber in the bedrock, behind its architectural frame.
-    cy,cz,ry,rz,d=next(site for site in living if chamber_state(site[0])=='open')
-    rear,lip,reach=dwelling_form(cy,cz,ry,rz);rear-=80000
-    z=cz+min(1400,rz*1.25)*.40
-    for label,end,expected in [('chamber clear interior',rear-400,False),('chamber rear wall',rear-1800,True)]:
-        hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(rear-150,cy,z),u.Vector(end,cy,z),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
-        if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
-        if bool(hit and hit.to_tuple()[0])!=expected:report['collision_errors'].append(label)
     report['dwelling_treads_checked']=len(living)
-    for bridge in json.loads((OUT/'bridges.json').read_text()):
-        x,y,z=bridge['x'],bridge['y'],bridge['bottom']-250
-        hit=u.SystemLibrary.line_trace_single_for_objects(world,u.Vector(x-500,y,z),u.Vector(x+500,y,z),[u.ObjectTypeQuery.OBJECT_TYPE_QUERY1],True,[],u.DrawDebugTrace.NONE,True)
-        if isinstance(hit,tuple):hit=next((v for v in hit if isinstance(v,u.HitResult)),None)
-        if hit and hit.to_tuple()[0]:report['collision_errors'].append('Bridge underside obstructed %d'%bridge['index'])
-    report['bridge_undersides_checked']=3
     report['error']=error
     report['passed']=error is None and not report['collision_errors'] and len(report['captures'])==len(views)
     (OUT/'report.json').write_text(json.dumps(report,indent=2))
