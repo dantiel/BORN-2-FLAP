@@ -30,6 +30,7 @@ public:
     bool ReadWingShape(B2F_WingSection* Left, B2F_WingSection* Right) const;
     bool ReadWingForces(double* Left, double* Right) const;
     bool ReadWingFields(B2F_WingField* Left, B2F_WingField* Right) const;
+    bool ReadBackWingFields(B2F_WingField* Left, B2F_WingField* Right) const; // four-wing back pair (dune)
     bool ReadWingLoads(B2F_WingLoads* Left, B2F_WingLoads* Right) const;
     bool ReadTailIncidence(double& Degrees) const;
     int32 ReadTailFields(B2F_TailField* Fields) const; // returns patch count written, 0 on failure
@@ -102,6 +103,7 @@ private:
     using GetWingShapeFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingSection*, B2F_WingSection*);
     using GetWingForcesFn = int32_t (*)(B2F_MathContext*, uint32_t, double*, double*);
     using GetWingFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingField*, B2F_WingField*);
+    using GetBackWingFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingField*, B2F_WingField*);
     using GetWingLoadsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingLoads*, B2F_WingLoads*);
     using GetTailIncidenceFn = int32_t (*)(B2F_MathContext*, double*);
     using GetTailFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_TailField*);
@@ -130,6 +132,7 @@ private:
     GetWingShapeFn GetWingShape = nullptr;
     GetWingForcesFn GetWingForces = nullptr;
     GetWingFieldsFn GetWingFields = nullptr;
+    GetBackWingFieldsFn GetBackWingFields = nullptr;
     GetWingLoadsFn GetWingLoads = nullptr;
     GetTailIncidenceFn GetTailIncidence = nullptr;
     GetTailIncidenceFn GetExternalForce = nullptr;

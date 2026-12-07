@@ -917,9 +917,9 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
 
 // ---------------------------------------------------------------------------
 // Dune (Design 10) — a four-wing helicopter-dragonfly ornithopter. Long narrow
-// tapered membranes (root 70 mm → tip 20 mm over a 42 cm half-span, matching
+// tapered membranes (root 70 mm → tip 20 mm over a 48 cm half-span, matching
 // duneWing in MathCore/src/Born2Flap/Math/Model.hs) hang from FOUR shoulders:
-// a front pair (+x, back-swept) and a back pair (−x, forward-swept), counter-
+// a front pair (+x, back-swept) and a back pair (−x, back-swept), counter-
 // rotating like a dragonfly's fore/hind wings. No tail fan — the tapered,
 // segmented abdomen IS the tail. The fuselage is a long narrow dragonfly with
 // a domed head and two large compound eyes.
@@ -947,18 +947,18 @@ USceneComponent* Born2FlapRaven::BuildDune(AActor* Owner, USceneComponent* Paren
     auto* DuneRoot = Node(TEXT("Dune"), Parent, FVector::ZeroVector);
 
     // Long narrow tapered wing membrane. The authored outline sweeps aft from a
-    // 7 cm root chord to a 2 cm tip chord over the 42 cm half-span (duneWing's
+    // 7 cm root chord to a 2 cm tip chord over the 48 cm half-span (duneWing's
     // four stations); mirrored across the sagittal plane for the left wing.
     auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name)
     {
         TArray<FVector> Outline;
         Outline.Add(FVector(0.0f, 0.0f, 0.0f));      // LE root
-        Outline.Add(FVector(8.5f, 14.0f, 0.0f));
-        Outline.Add(FVector(17.0f, 28.0f, 0.0f));
-        Outline.Add(FVector(23.5f, 42.0f, 0.0f));    // LE tip
-        Outline.Add(FVector(25.5f, 42.0f, 0.0f));    // TE tip
-        Outline.Add(FVector(20.4f, 28.0f, 0.0f));
-        Outline.Add(FVector(13.7f, 14.0f, 0.0f));
+        Outline.Add(FVector(8.5f, 16.0f, 0.0f));
+        Outline.Add(FVector(17.0f, 32.0f, 0.0f));
+        Outline.Add(FVector(23.5f, 48.0f, 0.0f));    // LE tip
+        Outline.Add(FVector(25.5f, 48.0f, 0.0f));    // TE tip
+        Outline.Add(FVector(20.4f, 32.0f, 0.0f));
+        Outline.Add(FVector(13.7f, 16.0f, 0.0f));
         Outline.Add(FVector(7.0f, 0.0f, 0.0f));      // TE root
         for (FVector& P : Outline) P.Y = Side * P.Y;
         FShardMesh Wing;

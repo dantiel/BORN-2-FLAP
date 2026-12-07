@@ -273,6 +273,8 @@ static const Entry En[] =
         { "settings.wingbeat_volume", "WINGBEAT VOLUME" },
         { "settings.mobile_controls", "MOBILE CONTROLS" },
         { "settings.mobile_invert_pitch", "INVERT PITCH" },
+        { "settings.mobile_invert_roll", "INVERT ROLL" },
+        { "settings.mobile_invert_yaw", "INVERT YAW" },
         { "settings.mobile_throttle_stick", "THROTTLE STICK" },
         { "settings.mobile_roll_stick", "ROLL STICK" },
         { "settings.mobile_left", "LEFT" },
@@ -3891,4 +3893,3 @@ static const Entry Zh[] =
         return T(TCHAR_TO_UTF8(*Key));
     }
 }
-

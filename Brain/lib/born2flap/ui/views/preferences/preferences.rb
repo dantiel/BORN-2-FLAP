@@ -19,7 +19,7 @@ module Born2Flap
             # AUDIO tab: on-foot pilot footsteps (0..1).
             footstep_volume: 1,
             # MOBILE twin-stick layout + VISUAL extras (ported from native menu).
-            mobile_invert_pitch: false, mobile_throttle_stick: 0, mobile_roll_stick: 1,
+            mobile_throttle_stick: 0, mobile_roll_stick: 1,
             motion_blur: 0.0, show_fps: false,
             # INPUT VISUALIZER (F9 overlay) — VISUAL tab behaviour toggles.
             mouse_indicator_auto: true, rc_sticks_always: true

@@ -37,6 +37,9 @@
         %Slider{ label: "#{t('tuning.mouse_speed')}", value: #{speed_modifier}, min: 0, max: 1, step: 0.05, action: "mouse.speed" }
         %TextBlock{ text: "#{t('tuning.assist')}", tone: "accent", size: "s" }
         %Slider{ label: "#{t('tuning.flight_safety')}", value: #{flight_safety}, min: 0, max: 2, step: 1, action: "flight.safety" }
+        %TextBlock{ text: "#{t('settings.mobile_controls')}", tone: "accent", size: "s" }
+        %Dropdown{ label: "#{t('settings.mobile_throttle_stick')}", options: ["#{t('settings.mobile_left')}", "#{t('settings.mobile_right')}"], value: #{mobile_throttle_stick}, action: "mobile.throttle.stick" }
+        %Dropdown{ label: "#{t('settings.mobile_roll_stick')}", options: ["#{t('settings.mobile_left')}", "#{t('settings.mobile_right')}"], value: #{mobile_roll_stick}, action: "mobile.roll.stick" }
       - if page == 3
         %TextBlock{ text: "#{t('settings.key_hint')}", size: "s", wrap: true }
         - keybind_groups.each do |group|

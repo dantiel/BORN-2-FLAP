@@ -8,7 +8,7 @@ offset from the generation-space origin.
 """
 import math
 import unreal as u
-from yunsha_escarpment import noise, smooth, crown, dwelling_form
+from yunsha_escarpment import noise, smooth, crown, dwelling_form, chamber_state
 
 SHIFT = -80000
 
@@ -73,8 +73,8 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
         # A continuous terrain heightfield, with no slab rim or overhang. The
         # forecourt lies behind the old canyon face; its apron is a broad hill.
         mx=front(cy,cz)+SHIFT;floor=cz+(110 if forum else 95)
-        x0,x1=mx-depth*1.10,mx+7200
-        y0,y1=cy-ry*1.55,cy+ry*1.55
+        x0,x1=mx-depth*1.10,mx+(10000 if forum else 7200)
+        y0,y1=cy-ry*(1.8 if forum else 1.55),cy+ry*(1.8 if forum else 1.55)
         nx,ny=max(48,int((x1-x0)/220)),max(48,int((y1-y0)/220))
         vv=[];tt=[]
         for j in range(ny+1):
@@ -82,18 +82,29 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
             for i in range(nx+1):
                 x=x0+(x1-x0)*i/nx
                 # Rounded mesa lobe, rooted westward into the uncut mountain.
-                rx=8500 if forum else depth*.65
-                cx=mx-(3500 if forum else depth*.38)
+                rx=6800 if forum else depth*.65
+                cx=mx-(7000 if forum else depth*.38)
                 dy=(y-cy)/ry
                 front_dx=max(0,(x-cx)/rx)
                 radius=math.sqrt(front_dx*front_dx+dy*dy)
                 radius+=.055*noise(x/2100,y/1700)+.018*noise(x/650,y/800)
-                side=.85*(1-smooth(.88,1.04,radius))+.15*(1-smooth(1.0,1.25,radius))
+                if forum:
+                    # Only the summit retains the round landing outline. Below
+                    # it, asymmetric buttresses and gullies spread into the mountain.
+                    theta=math.atan2(dy,front_dx+.001)
+                    buttress=.18+.17*(.5+.5*math.sin(theta*5+.9))**3
+                    buttress+=.12*noise(x/3600,y/2900)
+                    outer=radius-buttress
+                    side=.55*(1-smooth(.89,1.08,radius))
+                    side+=.35*(1-smooth(.90,1.30,outer))
+                    side+=.10*(1-smooth(1.10,1.60,outer))
+                else:
+                    side=.85*(1-smooth(.88,1.04,radius))+.15*(1-smooth(1.0,1.25,radius))
                 fall=1
                 base=ground(x,y)-35
                 h=side*fall
                 z=base+(floor-base)*h
-                z+=h*(1-h)*(400*noise(x/1200,y/900)+150*noise(x/300,y/400))
+                z+=h*(1-h)*((1600 if forum else 400)*noise(x/1700,y/1300)+250*noise(x/400,y/650))
                 vv.append((x,y,z))
         for j in range(ny):
             for i in range(nx):
@@ -118,7 +129,7 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
                     if slope>limit or xx<rock_x-50:continue
                     key=(i,j);walk.add(key)
                     if zz<ground(xx,yy)+100:seeds.append(key)
-                    if abs(xx-(mx-6500))<650 and abs(yy-cy)<650 and abs(zz-floor)<20:targets.add(key)
+                    if abs(xx-(mx-9000))<650 and abs(yy-cy)<650 and abs(zz-floor)<20:targets.add(key)
             queue=deque(seeds);seen=set(seeds)
             while queue:
                 i,j=queue.popleft()
@@ -129,7 +140,26 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
             path=Path(__file__).resolve().parents[1]/'Saved/AtlanteanReview';path.mkdir(exist_ok=True)
             (path/'walkability.json').write_text(json.dumps(report,indent=2))
             u.log('FORUM_FLIGHT_ONLY '+json.dumps(report))
-        return actor(label,mesh('Atlantean_'+label,vv,tt,stone,recompute_normals=True),tags=tags)
+        result=actor(label,mesh('Atlantean_'+label,vv,tt,stone,recompute_normals=True),tags=tags)
+        if forum:
+            # Select actual hillside rows: no detached pedestals or guessed support.
+            for wing,yy in enumerate((cy-5500,cy+5500)):
+                j=round((yy-y0)/(y1-y0)*ny)
+                candidates=[vv[j*(nx+1)+i] for i in range(nx+1)]
+                row=min(candidates,key=lambda p:abs(p[2]-floor*(.40 if wing==0 else .50)))
+                px,py,pz=row
+                lower=2100;upper=1050;uz=pz+lower+200
+                for sign in (-1,1):
+                    yy=py+sign*1150
+                    masonry('Foundation temple %d lower pier %d'%(wing,sign),px-60,yy,pz,1100,lower,6000)
+                    place('Foundation temple %d spiral %d'%(wing,sign),'SpiralColumn',px+90,yy,pz,lower,90)
+                    masonry('Foundation temple %d upper pier %d'%(wing,sign),px-180,yy,uz,1100,upper,6000)
+                    place('Foundation temple %d upper pilaster %d'%(wing,sign),'ColumnIonic1',px+20,yy,uz,upper,90)
+                    span('Foundation temple %d crown %d'%(wing,sign),'Cornice',px+20,yy,uz+upper,1450,90,depth_scale=.3)
+                place('Foundation temple %d portal'%wing,'StoneArch',px-160,py,pz,lower*.9,90)
+                place('Foundation temple %d upper niche'%wing,'StoneArch',px-200,py,uz,upper*.85,90)
+                span('Foundation temple %d entablature'%wing,'Cornice',px+50,py,pz+lower,3700,90,depth_scale=.35)
+        return result
 
     def masonry(label,x,y,z,width,height,depth=700):
         # Subdivided cut stone: battered edges and local loss, not pristine cubes.
@@ -169,6 +199,7 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
     # Full two-storey rock-cut elevations. Most columns are engaged in stone
     # piers and share continuous architraves, rather than forming loose fences.
     for i,(cy,cz,ry,rz,depth) in enumerate(temples):
+        if i in (2,3): continue  # These two facades are carved in the forum foundation.
         mx=front(cy,cz)+SHIFT;fx=mx-depth*.58;floor=cz+100
         natural_bench('Sanctuary canyon bench %d'%i,cy,cz,ry,depth)
         h=rz*.90;upper=rz*.47;upper_z=floor+h+300
@@ -196,7 +227,7 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
         span('Temple %d shrine capital'%i,'Cornice',fx+80,cy,upper_z+upper,ry*.46)
 
     cy,cz,ry,rz,depth=forum
-    mx=front(cy,cz)+SHIFT;cx=mx-6500;floor=cz+110
+    mx=front(cy,cz)+SHIFT;cx=mx-9000;floor=cz+110
     natural_bench('Flight forum canyon bench',cy,cz,ry,depth,forum=True)
     # Flatten and bury the authored relief so it reads as an inlaid pavement.
     _place_width(actor,'Forum circle mosaic',kit['ForumMosaic'],cx,cy,floor+1.6,4200,0,tags,height_scale=.025)
@@ -269,7 +300,7 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
     def canyon_x(yy,zz):
         return front(yy,zz)+SHIFT-2800*(zz/crown(yy))**5-depth*(1-smooth(.86,1.25,abs(yy-cy)/ry))
     for side in (-1,1):
-        for j,offset in enumerate((8200,9400)):
+        for j,offset in enumerate((7200,8100)):
             yy=cy+side*offset;zz=floor+60
             points=[]
             for k in (-1,1):
@@ -287,8 +318,8 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
         rear,lip,reach=dwelling_form(cy,cz,ry,rz)
         xp=rear+SHIFT+100;floor=cz+100
         height=min(1400,rz*1.25)
-        place('Dwelling exposed portal %02d'%i,'CarvedDoor' if i%3==0 else 'StoneArch',
-              xp,cy,floor,height,0 if i%3==0 else 90)
+        place('Dwelling exposed portal %02d'%i,'StoneArch',
+              xp,cy,floor,height,90)
         points=[]
         for side in (-1,1):
             yy=cy+side*ry*.52
@@ -296,4 +327,21 @@ def build(imported, place_asset, actor, material, mesh, ground, front,
                   'SpiralColumn' if i%5==0 else 'ColumnTuscan1',xp+25,yy,floor,height*1.12,90)
         span('Dwelling carved lintel %02d'%i,'Cornice',xp+20,cy,floor+height*1.12,
              ry*1.30,90,depth_scale=.3)
+        if chamber_state(cy) != 'open':
+            for piece in range(3):
+                vv=[];tt=[];rings=8;sectors=12
+                sx=160+piece*35;sy=150+piece*45;sz=180+(2-piece)*100
+                for k in range(rings+1):
+                    latitude=math.pi*k/rings
+                    for q in range(sectors):
+                        angle=math.tau*q/sectors
+                        wear=1+.14*noise(q*1.3+piece,k*.9+i)
+                        vv.append((xp+80+sx*math.sin(latitude)*math.cos(angle)*wear,
+                                   cy+(piece-1)*180+sy*math.sin(latitude)*math.sin(angle)*wear,
+                                   floor+sz*.6+sz*math.cos(latitude)*wear))
+                for k in range(rings):
+                    for q in range(sectors):
+                        a=k*sectors+q;b=k*sectors+(q+1)%sectors
+                        tt.extend(((a,a+sectors,b),(b,a+sectors,b+sectors)))
+                actor('Dwelling fallen stone %d %d'%(i,piece),mesh('DwellingRubble%d_%d'%(i,piece),vv,tt,stone,recompute_normals=True),tags=tags)
     return temples

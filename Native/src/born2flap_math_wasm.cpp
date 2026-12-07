@@ -27,7 +27,7 @@ wasmtime_func_t FnStepFirmwareVehicle{}; wasmtime_func_t FnSetStabilization{};
 wasmtime_func_t FnSetWindPhaseNoise{}; wasmtime_func_t FnReconfigureFirmwareVehicle{};
 wasmtime_func_t FnSetWingModel{}; wasmtime_func_t FnGetModelMassKg{};
 wasmtime_func_t FnGetWingShape{}; wasmtime_func_t FnGetWingForces{};
-wasmtime_func_t FnGetWingFields{}; wasmtime_func_t FnGetWingLoads{};
+wasmtime_func_t FnGetWingFields{}; wasmtime_func_t FnGetBackWingFields{}; wasmtime_func_t FnGetWingLoads{};
 wasmtime_func_t FnSetStripWind{}; wasmtime_func_t FnTransportAirfields{};
 wasmtime_func_t FnGetTailIncidence{}; wasmtime_func_t FnGetTailFields{};
 wasmtime_func_t FnGetExternalForce{}; wasmtime_func_t FnSetMassFrame{};
@@ -211,6 +211,7 @@ bool LoadWasm() {
     Resolve("b2f_math_get_wing_shape", &FnGetWingShape);
     Resolve("b2f_math_get_wing_forces", &FnGetWingForces);
     Resolve("b2f_math_get_wing_fields", &FnGetWingFields);
+    Resolve("b2f_math_get_back_wing_fields", &FnGetBackWingFields);
     Resolve("b2f_math_get_wing_loads", &FnGetWingLoads);
     Resolve("b2f_math_set_strip_wind", &FnSetStripWind);
     Resolve("b2f_math_transport_airfields", &FnTransportAirfields);
@@ -370,6 +371,17 @@ B2F_API int32_t b2f_math_get_wing_fields(B2F_MathContext* context, uint32_t capa
     WasmPtr l = AllocWasm(bytes); WasmPtr r = AllocWasm(bytes);
     wasmtime_val_t a[4] = { VI32((int32_t)CtxPtr(context)), VI32((int32_t)capacity), VI32((int32_t)l), VI32((int32_t)r) };
     int32_t n = CallI32(FnGetWingFields, a, 4);
+    if (n > 0) { size_t nb = (size_t)n * sizeof(B2F_WingField); PullBytes(l, left, nb); PullBytes(r, right, nb); }
+    Free(l); Free(r); return n;
+}
+B2F_API int32_t b2f_math_get_back_wing_fields(B2F_MathContext* context, uint32_t capacity,
+    B2F_WingField* left, B2F_WingField* right) {
+    if (!context || !IsValid(FnGetBackWingFields) || !left || !right) return 0;
+    if (capacity > B2F_WING_STATIONS) capacity = B2F_WING_STATIONS;
+    size_t bytes = (size_t)capacity * sizeof(B2F_WingField);
+    WasmPtr l = AllocWasm(bytes); WasmPtr r = AllocWasm(bytes);
+    wasmtime_val_t a[4] = { VI32((int32_t)CtxPtr(context)), VI32((int32_t)capacity), VI32((int32_t)l), VI32((int32_t)r) };
+    int32_t n = CallI32(FnGetBackWingFields, a, 4);
     if (n > 0) { size_t nb = (size_t)n * sizeof(B2F_WingField); PullBytes(l, left, nb); PullBytes(r, right, nb); }
     Free(l); Free(r); return n;
 }

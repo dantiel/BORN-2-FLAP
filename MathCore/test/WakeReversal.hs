@@ -81,7 +81,7 @@ main=do
       meanX vs = case vs of
         [] -> 0
         _  -> sum [a | v <- vs, Vec3 a _ _ <- vortexCorners v] / fromIntegral (4 * length vs)
-      sideLoops side w = filter ((== side) . vortexSide) (wakeVortices w)
+      sideLoops side w = filter (\v -> vortexSide v == side && vortexClosed v) (wakeVortices w)
       tailwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 2 0 0) (Vec3 (-2) 0 0) zeroVec zeroVec [ls 0.5] [ls 0.5] emptyWake
       headwind = advanceWake (1/60) (Vec3 5 0 0) zeroVec 0.55 (Vec3 (-2) 0 0) (Vec3 2 0 0) zeroVec zeroVec [ls 0.5] [ls 0.5] emptyWake
   check "per-wing drift tags left and right loops" (length (sideLoops (-1) tailwind) == 1 && length (sideLoops 1 tailwind) == 1)
@@ -93,7 +93,7 @@ main=do
   -- Biot-Savart sum within a tight relative tolerance, and that a loop well
   -- past the cutoff is dropped while one just inside it is kept.
   let ring g c p = Vortex [addVec p (Vec3 (-c) (-c) 0), addVec p (Vec3 c (-c) 0)
-                          ,addVec p (Vec3 c c 0), addVec p (Vec3 (-c) c 0)] g (0.05*c) 0 0
+                          ,addVec p (Vec3 c c 0), addVec p (Vec3 (-c) c 0)] g (0.05*c) 0 0 True
       -- A realistic near cluster (shed circulation ~0.15-0.25): every loop sits
       -- within the cutoff of every probe, so all are evaluated exactly. Only the
       -- far loop is dropped, so the residual error is its dipole tail (<1e-3 m/s).

@@ -405,11 +405,11 @@ prototypeSparList =
 -- membranes — differing only in mount angles and position.
 
 -- | The shared Dune membrane: long, narrow, tapered (root 70 mm → tip 20 mm over
--- a 0.42 m half-span). Aspect ratio ≈ 0.42² / 0.0189 ≈ 9.3, the dragonfly's long
--- straight wing (cf. the kestrel's broad 0.55 m × 0.28 m armwing).
+-- a 0.48 m half-span). Aspect ratio ≈ 0.48² / 0.0189 ≈ 12.2, the dragonfly's long
+-- straight glider wing (cf. the kestrel's broad 0.55 m × 0.28 m armwing).
 duneWing :: WingShape
 duneWing = defaultBirdWing
-  { wsSpanM = 0.42
+  { wsSpanM = 0.48
   , wsRootHeightM = 0.03
   , wsShoulderM = 0.015
   , wsStations = zipWith at [0 ..] outline }
@@ -439,28 +439,52 @@ duneFrontWing = duneWing
   , wsWingPitchDeg = 6     -- vertical wing mount: wing incidence nose-up
   }
 
--- | Back wing pair: mounted AFT (-x), the MIRROR of the front pair. NEGATIVE
--- horizontal servo mount (forward-swept flap axis) + POSITIVE horizontal wing
--- mount (wing swept aft of the arm), neutral sweep = -12° + 8° = -4°. Vertical
--- is mirrored too (+8° servo / -6° wing → +2° net). The two pairs therefore
--- flap on OPPOSITE hinge axes yet sit mirror-symmetric at zero stroke — a true
--- dragonfly X-wing, not the old -22° forward-stretched hind wing.
+-- | Back wing pair: mounted AFT (-x). NEGATIVE horizontal servo mount (mild
+-- forward-swept flap axis, OPPOSITE to the front hinge) + POSITIVE horizontal
+-- wing mount (wing strongly back-swept off the arm), neutral sweep = -8° + 12°
+-- = +4° — the SAME back-sweep as the front pair, so the hind wing no longer
+-- stretches forward. Vertical stays mirrored (+8° servo / -6° wing → +2° net).
+-- The two pairs flap on OPPOSITE hinge axes yet sit symmetric (both +4°
+-- back-swept) at zero stroke — a clean dragonfly X-wing.
 duneBackWing :: WingShape
 duneBackWing = duneWing
   { wsMountX = -0.115
-  , wsMountAngleDeg = -12  -- horizontal servo mount: forward-sweep (mirrors front axis)
+  , wsMountAngleDeg = -8   -- horizontal servo mount: mild forward-sweep (opposite hinge axis)
   , wsServoPitchDeg = 8    -- vertical servo mount: hinge nose-up (mirrors front)
-  , wsArmAngleDeg = 8      -- horizontal wing mount: wing swept aft of the arm (mirrors front)
+  , wsArmAngleDeg = 12     -- horizontal wing mount: strongly back-swept → net +4° (symmetric)
   , wsWingPitchDeg = -6    -- vertical wing mount: incidence nose-down (mirrors front)
   }
+
+-- | Dune spar inventory: the dragonfly's long membrane is far more elastic than
+-- the kestrel's stressed-skin carbon wing — thinner main spars (EI ∝ d⁴), a
+-- softer bend/twist calibration and membrane-like modal damping, so the long
+-- narrow wing flexes and washes out under load.
+duneSpars :: SparInventory
+duneSpars = kestrelSpars
+  { siBendScale    = 1.6   -- soft out-of-plane bending (membrane, more elastic)
+  , siTwistScale   = 1.2   -- free spanwise washout
+  , siDampingRatio = 0.04  -- membrane-ish modal damping
+  , siSpars        = duneSparList
+  }
+
+-- | Dune's individual spars on the 0.48 m half-span: thin leading-edge rods and
+-- light chordwise braces keep the long wing genuinely elastic.
+duneSparList :: [Spar]
+duneSparList =
+  let duneSplice = 185e-3 / 0.48  -- inner main spar hand-off fraction
+  in [ Spar "inner main" SparMain  1.4e-3 185e-3 0.0 0.0      duneSplice
+     , Spar "outer main" SparMain  1.1e-3 295e-3 0.0 duneSplice 1.0
+     , Spar "diagonal"   SparBrace 0.6e-3 175e-3 170e-3 0.0 duneSplice
+     , Spar "mid chord"  SparBrace 0.6e-3 145e-3 140e-3 0.0 duneSplice
+     ]
 
 -- | The canonical "dune" model the host selects: carries the FRONT pair outline
 -- and the whole-bird mass; the firmware vehicle attaches 'duneBackModel' as the
 -- second pair (see 'Born2Flap.Math.FFI' modelById / 'FwContext').
 duneModel :: WingModel
-duneModel = mkWingModel "dune" duneFrontWing kestrelSpars 0.100
+duneModel = mkWingModel "dune" duneFrontWing duneSpars 0.100
 
 -- | The BACK pair as its own model (also selectable standalone for testing the
 -- counter-rotated tail-rotor pair in isolation).
 duneBackModel :: WingModel
-duneBackModel = mkWingModel "dune-back" duneBackWing kestrelSpars 0.050
+duneBackModel = mkWingModel "dune-back" duneBackWing duneSpars 0.050

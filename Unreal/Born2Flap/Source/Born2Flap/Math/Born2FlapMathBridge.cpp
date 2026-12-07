@@ -62,6 +62,7 @@ bool FBorn2FlapMathBridge::Load()
         ReconfigureFirmwareVehicle = &::b2f_math_reconfigure_firmware_vehicle;
         GetWingShape = &::b2f_math_get_wing_shape;
         GetWingFields = &::b2f_math_get_wing_fields;
+        GetBackWingFields = &::b2f_math_get_back_wing_fields;
         GetWingLoads = &::b2f_math_get_wing_loads;
         GetTailIncidence = &::b2f_math_get_tail_incidence;
         GetExternalForce = &::b2f_math_get_external_force;
@@ -355,6 +356,11 @@ bool FBorn2FlapMathBridge::ReadWingForces(double* Left, double* Right) const
 bool FBorn2FlapMathBridge::ReadWingFields(B2F_WingField* Left, B2F_WingField* Right) const
 {
     return Context && GetWingFields && GetWingFields(Context, B2F_WING_STATIONS, Left, Right) == B2F_WING_STATIONS;
+}
+
+bool FBorn2FlapMathBridge::ReadBackWingFields(B2F_WingField* Left, B2F_WingField* Right) const
+{
+    return Context && GetBackWingFields && GetBackWingFields(Context, B2F_WING_STATIONS, Left, Right) == B2F_WING_STATIONS;
 }
 
 bool FBorn2FlapMathBridge::ReadWingLoads(B2F_WingLoads* Left, B2F_WingLoads* Right) const

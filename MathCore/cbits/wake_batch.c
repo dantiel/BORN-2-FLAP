@@ -38,7 +38,7 @@ static const double B2F_PI = 3.14159265358979323846264338327950288;
 /* Scalar contribution of one closed loop at one probe point, accumulated into
  * out[3]. Identical arithmetic to Wake.vortexAdd#. */
 static void b2f_wake_batch_point(
-    const double* cp, int32_t ncorner,
+    const double* cp, int32_t ncorner, int32_t closed,
     double g, double core2, double cx, double cy, double cz, double cu,
     double px, double py, double pz, double* out)
 {
@@ -48,9 +48,10 @@ static void b2f_wake_batch_point(
         return;
     }
 
+    const int32_t ns = closed ? ncorner : (ncorner - 1);
     double lvx = 0.0, lvy = 0.0, lvz = 0.0;
-    for (int32_t s = 0; s < ncorner; ++s) {
-        const int32_t sn = (s + 1) % ncorner;
+    for (int32_t s = 0; s < ns; ++s) {
+        const int32_t sn = closed ? ((s + 1) % ncorner) : (s + 1);
         const double ax = cp[s*3+0], ay = cp[s*3+1], az = cp[s*3+2];
         const double bx = cp[sn*3+0], by = cp[sn*3+1], bz = cp[sn*3+2];
 
@@ -98,6 +99,7 @@ static void b2f_wake_batch_point(
  * ------------------------------------------------------------------------- */
 void b2f_wake_batch(
     const double* corners, const int32_t* off, const int32_t* cnt,
+    const int32_t* closed,
     const double* gamma, const double* core, const double* age,
     const double* centre, const double* cutoff2, int32_t nv,
     const double* points, int32_t np, double* out)
@@ -114,6 +116,8 @@ void b2f_wake_batch(
         const double cx = centre[v*3+0], cy = centre[v*3+1], cz = centre[v*3+2];
         const double cu = cutoff2[v];
         const int32_t ncorner = cnt[v];
+        const int32_t cl = closed[v];
+        const int32_t ns = cl ? ncorner : (ncorner - 1);
         const double* cp = corners + (size_t)off[v] * 3;
 
         if (ncorner < 2) {
@@ -153,8 +157,8 @@ void b2f_wake_batch(
             __m256d accy = _mm256_setzero_pd();
             __m256d accz = _mm256_setzero_pd();
 
-            for (int32_t s = 0; s < ncorner; ++s) {
-                const int32_t sn = (s + 1) % ncorner;
+            for (int32_t s = 0; s < ns; ++s) {
+                const int32_t sn = cl ? ((s + 1) % ncorner) : (s + 1);
                 const double ax = cp[s*3+0], ay = cp[s*3+1], az = cp[s*3+2];
                 const double bx = cp[sn*3+0], by = cp[sn*3+1], bz = cp[sn*3+2];
 
@@ -237,15 +241,15 @@ void b2f_wake_batch(
 
         /* scalar tail for the remaining <4 points */
         for (; p < np; ++p) {
-            b2f_wake_batch_point(cp, ncorner, g, core2, cx, cy, cz, cu,
-                                 points[p*3+0], points[p*3+1], points[p*3+2],
-                                 &out[p*3+0]);
+            b2f_wake_batch_point(cp, ncorner, cl, g, core2, cx, cy, cz, cu,
+                                  points[p*3+0], points[p*3+1], points[p*3+2],
+                                  &out[p*3+0]);
         }
 #else
         for (int32_t p = 0; p < np; ++p) {
-            b2f_wake_batch_point(cp, ncorner, g, core2, cx, cy, cz, cu,
-                                 points[p*3+0], points[p*3+1], points[p*3+2],
-                                 &out[p*3+0]);
+            b2f_wake_batch_point(cp, ncorner, cl, g, core2, cx, cy, cz, cu,
+                                  points[p*3+0], points[p*3+1], points[p*3+2],
+                                  &out[p*3+0]);
         }
 #endif
     }

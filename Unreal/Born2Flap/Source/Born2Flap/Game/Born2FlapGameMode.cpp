@@ -2469,6 +2469,11 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         Root->SetBoolField(TEXT("replay_spirits"), Settings.bReplaySpirits);
         Root->SetBoolField(TEXT("trick_toasts"), Settings.bShowTrickToasts);
         Root->SetNumberField(TEXT("control_expo"), Settings.ControlExpo);
+        Root->SetBoolField(TEXT("mobile_invert_pitch"), Settings.bMobileInvertPitch);
+        Root->SetBoolField(TEXT("mobile_invert_roll"), Settings.bMobileInvertRoll);
+        Root->SetBoolField(TEXT("mobile_invert_yaw"), Settings.bMobileInvertYaw);
+        Root->SetNumberField(TEXT("mobile_throttle_stick"), Settings.MobileThrottleStick);
+        Root->SetNumberField(TEXT("mobile_roll_stick"), Settings.MobileRollStick);
         {
             const FVector Gains = Settings.MouseGains;
             TArray<TSharedPtr<FJsonValue>> GainArr;

@@ -65,15 +65,14 @@ constexpr double MathDt = 1.0 / 120.0;
 constexpr float MantaMountSweepDeg = 13.0f;
 // Dune four-wing mount geometry (mirrors duneFrontWing / duneBackWing in
 // MathCore/src/Born2Flap/Math/Model.hs): each pair mounts its servo hinge on a
-// strongly yawed axis (±12° horizontal / ∓8° vertical) yet its wing is pitched
-// back the OTHER way on the arm, so the neutral sweep is only ±4° and the net
-// incidence ∓2°. The front and back hinges therefore flap on OPPOSITE axes but
-// the four wings sit mirror-symmetric at zero stroke — a true dragonfly X-wing,
-// not the old 20°/-22° forward-stretched hind wing. Mount X positions live in
-// Born2FlapRavenCrow.cpp (BuildDune).
+// yawed axis (front +12° / back -8° horizontal) yet its wing is pitched back the
+// OTHER way on the arm, so BOTH pairs end up back-swept +4° at zero stroke and
+// the net incidence is ∓2°. The front and back hinges therefore flap on OPPOSITE
+// axes but the four wings sit symmetric (no forward-stretched hind wing). Mount
+// X positions live in Born2FlapRavenCrow.cpp (BuildDune).
 constexpr float DuneFrontSweepDeg = 4.0f;    // wsMountAngleDeg 12 + wsArmAngleDeg -8
 constexpr float DuneFrontPitchDeg = -2.0f;   // wsServoPitchDeg -8 + wsWingPitchDeg 6
-constexpr float DuneBackSweepDeg = -4.0f;    // wsMountAngleDeg -12 + wsArmAngleDeg 8
+constexpr float DuneBackSweepDeg = 4.0f;     // wsMountAngleDeg -8 + wsArmAngleDeg 12
 constexpr float DuneBackPitchDeg = 2.0f;     // wsServoPitchDeg 8 + wsWingPitchDeg -6
 bool Finite(const FVector &V)
 {
@@ -1174,10 +1173,13 @@ UMaterialInterface* ABorn2FlapFlightPawn::EnsureDebugRibbonMaterial()
     Mat->SetShadingModel(MSM_Unlit);
     Mat->TwoSided = true;
     Mat->bDisableDepthTest = true;
+#if WITH_EDITORONLY_DATA
     UMaterialExpressionVertexColor* VC = NewObject<UMaterialExpressionVertexColor>(Mat);
     Mat->GetExpressionCollection().AddExpression(VC);
-    Mat->EmissiveColor.Expression = VC;
-    Mat->PostEditChange();
+    Mat->GetEditorOnlyData()->EmissiveColor.Expression = VC;
+#endif
+    // No PostEditChange here: this transient runtime material compiles lazily
+    // on first render (no editor recompile hook exists for a non-editor path).
     DebugRibbonMaterial = Mat;
     return DebugRibbonMaterial;
 }
@@ -2950,22 +2952,20 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             const float RollX     = bRollRight     ? RightX    : LeftX;
             const float YawX      = bRollRight     ? LeftX     : RightX;
 
-            // Throttle is a bottom-zero, latched lever. Two controls write the
-            // SAME latch: the HUD's vertical lever (SetLatchedThrottle) and the
-            // throttle stick's Y axis — push up to raise it (it latches and
-            // holds on release, so the self-centring stick never droops back to
-            // idle), push down to lower it toward idle. Its X stays yaw.
-            const float ThrottleStickY = bThrottleRight ? RightUpY : LeftUpY;
-            if (ThrottleStickY > 0.10f)
-                LatchedThrottle = FMath::Max(LatchedThrottle, ThrottleStickY);
-            else if (ThrottleStickY < -0.10f)
-                LatchedThrottle = FMath::Clamp(LatchedThrottle + ThrottleStickY * 1.5f * Dt, 0.f, 1.f);
+            // Throttle is the bottom-zero latched lever (Born2FlapTouchControls),
+            // NOT a self-centring stick. The engine DefaultVirtualJoysticks Y is
+            // deliberately excluded so the on-screen stick never droops back to
+            // centre after the pilot sets a throttle level — the lever holds the
+            // value, and the stick carries only yaw on X.
             const float TouchThrottle = LatchedThrottle;
             Effort = TouchThrottle;
             WDown  = TouchThrottle > 0.05f;
-            Steer  = YawX  * (bMobileInvertYaw  ? -1.f : 1.f);
-            Roll   = RollX * (bMobileInvertRoll ? -1.f : 1.f);
-            Pitch  = PitchY * (bMobileInvertPitch ? -1.f : 1.f);
+            // Touch sticks share the desktop per-axis gains (axis.roll/axis.pitch/
+            // axis.yaw sliders -> MouseGains.X/Y/Z). A negative gain inverts the
+            // channel, so no separate invert toggle is needed.
+            Steer  = YawX  * (float)MouseGains.Z;
+            Roll   = RollX * (float)MouseGains.X;
+            Pitch  = PitchY * (float)MouseGains.Y;
             // Hand-launch on throttle-up while grounded (there is no Space bar).
             if (TouchThrottle < 0.25f)
                 bTouchLaunchPrimed = true;
@@ -3199,7 +3199,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         {
             Roll = Pitch = Steer = 0.f;
             WDown = false;
-            Launch = Reset = false;
+            // Keep Reset live on the ground: R must re-create the firmware
+            // context even when the bird is stopped (core-stopped recovery).
+            // Only the launch/throw is suppressed while walking.
+            Launch = false;
         }
     }
     // A clean middle-mouse click (press + release with no drag/scroll) snaps the
@@ -4257,6 +4260,27 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                             FColor::White, false, 0, 1, .5f);
                     }
                 }
+            // Four-wing (dune) back pair: read the back strips' own solver memory
+            // and draw them in teal so all FOUR wings are visible under F5. The
+            // front pair uses the existing blue/cyan arrows above.
+            if (PhysicsBirdModel() == 7)
+            {
+                B2F_WingField BackFields[2][B2F_WING_STATIONS]{};
+                if (MathBridge && MathBridge->ReadBackWingFields(BackFields[0], BackFields[1]))
+                {
+                    for (int32 W = 0; W < 2; ++W)
+                        for (uint32 I = 0; I < B2F_WING_STATIONS; ++I)
+                        {
+                            const auto& Strip = BackFields[W][I];
+                            const FVector BackOrigin = Origin + WorldVector(Strip.position_m) * 100.0;
+                            DrawDebugPoint(GetWorld(), BackOrigin, 2.5f, FColor(0, 210, 180), false, 0, 1);
+                            if (VectorView == 1)
+                                Arrow(BackOrigin, WorldVector(Strip.lift_n), FColor(0, 210, 180), ForceScale, 1.4f);
+                            else
+                                Arrow(BackOrigin, WorldVector(Strip.pressure_n), FColor(0, 210, 180), ForceScale, 1.2f);
+                        }
+                }
+            }
             // Aggregate arrows begin at the centre of gravity (not a floating
             // hub), so F5 shows where the CG sits on the bird and how the net
             // fuselage force and gravity act through it. The orange sphere +

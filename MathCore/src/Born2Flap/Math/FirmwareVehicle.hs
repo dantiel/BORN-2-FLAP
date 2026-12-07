@@ -734,6 +734,11 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- real lever arms.
           tailMount = profTailElevatorAngleDeg (fwProfile params)
           fixedFan = wmName model `elem` ["kestrel", "kestrel-light"]
+          -- Four-wing ornithopters (dune / dune-back) have NO tail surface: the
+          -- tapered abdomen is the tail. The tail-elevator trim must therefore
+          -- be inert for these models (previously the legacy inverted-V tail
+          -- panel was silently applied and the tail angle changed their flight).
+          noTail = wmName model `elem` ["dune", "dune-back"]
           tailIncidence = tailMount
           -- Tunable tail authority: 1.0 = full tail; <1 softens the tail's pitch
           -- damping + static stability together, so a downstroke pitches the
@@ -781,6 +786,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
             Just st -> fst (mantaFlexibleTailFields st (addVec (addVec deltaVelocity (originVelocity rates)) (scaleVec (-1) tailWakeVelocity)) rates)
             Nothing -> mantaTailLoads tailIncidence (addVec (addVec deltaVelocity (originVelocity rates)) (scaleVec (-1) tailWakeVelocity)) rates
           panelsAt rates deltaVelocity
+            | noTail    = []
             | fixedFan  = [(scaleVec tailAeroScale (tailFieldForce f), scaleVec tailAeroScale (tfMoment f)) | f <- fanAt rates deltaVelocity]
             | isManta   = [(scaleVec tailAeroScale (tailFieldForce f), scaleVec tailAeroScale (tfMoment f)) | f <- mantaFanAt rates deltaVelocity]
             | otherwise = [(scaleVec tailAeroScale f, scaleVec tailAeroScale m) | (f,m) <- map (tailPanel rates deltaVelocity) [-1,1]]

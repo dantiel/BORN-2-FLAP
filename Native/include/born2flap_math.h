@@ -276,6 +276,11 @@ typedef struct B2F_WingField {
 } B2F_WingField;
 B2F_API int32_t b2f_math_get_wing_fields(B2F_MathContext* context,
     uint32_t capacity, B2F_WingField* left, B2F_WingField* right);
+/* Back wing pair (four-wing ornithopters) strip fields, identical layout to
+ * b2f_math_get_wing_fields. Read-only; the host gates this on the dune model.
+ * Additive: no struct-layout change. */
+B2F_API int32_t b2f_math_get_back_wing_fields(B2F_MathContext* context,
+    uint32_t capacity, B2F_WingField* left, B2F_WingField* right);
 /* Additive diagnostic API; preserves the existing field layout. Last solved
  * aerodynamic loads, SI/body frame. Moment is about the body origin and includes
  * r cross force plus section pitching couple, before internal inertial recoil.

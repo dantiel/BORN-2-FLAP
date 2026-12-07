@@ -37,6 +37,7 @@ data Vortex = Vortex
   { vortexCorners :: ![Vec3], vortexGamma :: !Double
   , vortexCore :: !Double, vortexAge :: !Double
   , vortexSide :: !Int              -- ^ -1 = left wing, +1 = right wing, 0 = none/legacy
+  , vortexClosed :: !Bool           -- ^ True = closed loop (TE ring); False = open filament (tip vortex)
   } deriving (Eq,Show)
 data Wake = Wake
   { wakeVortices :: ![Vortex], wakePrevious :: ![Double], wakeClock :: !Double
@@ -105,17 +106,17 @@ vortexAdd# px py pz vortex acc0 =
       g=unD (vortexGamma vortex / (4*pi))
       seg (Vec3 ax ay az) (Vec3 bx by bz) acc =
         segContrib# g core2 (unD ax) (unD ay) (unD az) (unD bx) (unD by) (unD bz) px py pz acc
-      loop [] acc = acc
-      loop [_] acc = acc
-      loop (c0:rest) acc = go c0 rest acc
+      loop _ [] acc = acc
+      loop _ [_] acc = acc
+      loop closed (c0:rest) acc = go c0 rest acc
         where
-          go prev [] acc = seg prev c0 acc
+          go prev [] acc = if closed then seg prev c0 acc else acc
           go prev (c:cs) acc = go c cs (seg prev c acc)
       -- Each vortex loop's own velocity is summed from ZERO first, then added
       -- to the running total: this preserves the exact floating-point grouping
       -- of the original `foldl' G.add zero [kernel point, ...]` (acc + vortex),
       -- rather than re-associating the segment terms into the running total.
-      (# vx, vy, vz #) = loop (vortexCorners vortex) (# 0.0##, 0.0##, 0.0## #)
+      (# vx, vy, vz #) = loop (vortexClosed vortex) (vortexCorners vortex) (# 0.0##, 0.0##, 0.0## #)
   in case acc0 of
        (# ax, ay, az #) -> (# ax +## vx, ay +## vy, az +## vz #)
 {-# INLINE vortexAdd# #-}
@@ -146,6 +147,14 @@ defaultWakeShedHz = 60     -- vortex-loop emission rate in Hz (was 120)
 
 defaultWakeLifespan :: Double
 defaultWakeLifespan = 1.0  -- seconds a loop survives before age-truncation (was 1.5)
+
+-- | Fraction of the tip BOUND circulation carried by the tip-vortex filament
+-- (the concentrated trailing vortex that rolls up at the wingtip). 1.0 = full
+-- tip circulation (classical trailing vortex, "air always there"); lower values
+-- tame the near-tip downwash where the lumped steady induced drag (polar) already
+-- contributes. Shed every shedHz tick as a streamwise OPEN filament at each tip.
+tipVortexStrength :: Double
+tipVortexStrength = 1.0
 
 -- | Scalar centre of a vortex loop (arithmetic mean of corners).
 boundsCentre :: [Vec3] -> (Double, Double, Double)
@@ -204,7 +213,7 @@ wakeVelocity wake =
 
 foreign import ccall unsafe "b2f_wake_batch"
   c_wakeBatch
-    :: Ptr CDouble -> Ptr CInt -> Ptr CInt
+    :: Ptr CDouble -> Ptr CInt -> Ptr CInt -> Ptr CInt
     -> Ptr CDouble -> Ptr CDouble -> Ptr CDouble
     -> Ptr CDouble -> Ptr CDouble -> CInt
     -> Ptr CDouble -> CInt -> Ptr CDouble
@@ -226,7 +235,7 @@ wakeVelocityBatch wake points
   | null vs || null points = map (const (Vec3 0 0 0)) points
   | otherwise = unsafePerformIO $ do
       let metas =
-            [ (vortexGamma v, vortexCore v, vortexAge v, cx, cy, cz, cut2, cs)
+            [ (vortexGamma v, vortexCore v, vortexAge v, vortexClosed v, cx, cy, cz, cut2, cs)
             | v <- vs
             , let cs = vortexCorners v
                   (cx, cy, cz) = boundsCentre cs
@@ -235,22 +244,23 @@ wakeVelocityBatch wake points
             ]
           nv = length metas
           np = length points
-          tc = sum [length cs | (_,_,_,_,_,_,_,cs) <- metas]
-          cornersV = [ CDouble d | (_,_,_,_,_,_,_,cs) <- metas, Vec3 a b c <- cs, d <- [a,b,c] ]
-          offs     = scanl (+) 0 [length cs | (_,_,_,_,_,_,_,cs) <- metas]
+          tc = sum [length cs | (_,_,_,_,_,_,_,_,cs) <- metas]
+          cornersV = [ CDouble d | (_,_,_,_,_,_,_,_,cs) <- metas, Vec3 a b c <- cs, d <- [a,b,c] ]
+          offs     = scanl (+) 0 [length cs | (_,_,_,_,_,_,_,_,cs) <- metas]
           offV     = [ fromIntegral o | o <- init offs ] :: [CInt]
-          cntV     = [ fromIntegral (length cs) | (_,_,_,_,_,_,_,cs) <- metas ] :: [CInt]
-          gammaV   = [ CDouble g | (g,_,_,_,_,_,_,_) <- metas ]
-          coreV    = [ CDouble c | (_,c,_,_,_,_,_,_) <- metas ]
-          ageV     = [ CDouble a | (_,_,a,_,_,_,_,_) <- metas ]
-          centreV  = [ CDouble d | (_,_,_,cx,cy,cz,_,_) <- metas, d <- [cx,cy,cz] ]
-          cutV     = [ CDouble cu | (_,_,_,_,_,_,cu,_) <- metas ]
+          cntV     = [ fromIntegral (length cs) | (_,_,_,_,_,_,_,_,cs) <- metas ] :: [CInt]
+          closedV  = [ fromIntegral (if cl then 1 else 0 :: Int) | (_,_,_,cl,_,_,_,_,_) <- metas ] :: [CInt]
+          gammaV   = [ CDouble g | (g,_,_,_,_,_,_,_,_) <- metas ]
+          coreV    = [ CDouble c | (_,c,_,_,_,_,_,_,_) <- metas ]
+          ageV     = [ CDouble a | (_,_,a,_,_,_,_,_,_) <- metas ]
+          centreV  = [ CDouble d | (_,_,_,_,cx,cy,cz,_,_) <- metas, d <- [cx,cy,cz] ]
+          cutV     = [ CDouble cu | (_,_,_,_,_,_,cu,_,_) <- metas ]
           pointsV  = [ CDouble d | Vec3 a b c <- points, d <- [a,b,c] ]
           cd       = sizeOf (0 :: CDouble)
           ci       = sizeOf (0 :: CInt)
           nDoubles = 3*tc + 7*nv + 6*np
           intBytes = nDoubles * cd
-      allocaBytes (intBytes + 2*nv*ci) $ \base -> do
+      allocaBytes (intBytes + 3*nv*ci) $ \base -> do
         let pCorners = castPtr base :: Ptr CDouble
             pGamma   = castPtr (base `plusPtr` (3*tc*cd)) :: Ptr CDouble
             pCore    = castPtr (base `plusPtr` ((3*tc+nv)*cd)) :: Ptr CDouble
@@ -261,6 +271,7 @@ wakeVelocityBatch wake points
             pOut     = castPtr (base `plusPtr` ((3*tc+7*nv+3*np)*cd)) :: Ptr CDouble
             pOff     = castPtr (base `plusPtr` intBytes) :: Ptr CInt
             pCnt     = castPtr (base `plusPtr` (intBytes + nv*ci)) :: Ptr CInt
+            pClosed  = castPtr (base `plusPtr` (intBytes + 2*nv*ci)) :: Ptr CInt
         pokeArray pCorners cornersV
         pokeArray pGamma   gammaV
         pokeArray pCore    coreV
@@ -271,7 +282,8 @@ wakeVelocityBatch wake points
         pokeArray pOut     (replicate (3*np) 0)
         pokeArray pOff     offV
         pokeArray pCnt     cntV
-        c_wakeBatch pCorners pOff pCnt pGamma pCore pAge pCentre pCut
+        pokeArray pClosed  closedV
+        c_wakeBatch pCorners pOff pCnt pClosed pGamma pCore pAge pCentre pCut
                     (fromIntegral nv) pPoints (fromIntegral np) pOut
         outV <- peekArray (3*np) pOut
         pure (chunks3 outV)
@@ -297,14 +309,30 @@ advanceWake dt originVelocity bodyRates halfSpan leftWind rightWind leftSpanDrif
       nLeft=length leftSections
       previous=take(length sections)(wakePrevious old++repeat 0)
       sideOf i=if i<nLeft then (-1) else 1
+      nRight=length rightSections
       shed i section oldGamma =
         let c=wakeChordLength section
             a=G.sub (wakeTE section)(G.scale(0.5*wakeWidth section)(wakeSpan section))
             b=G.add (wakeTE section)(G.scale(0.5*wakeWidth section)(wakeSpan section))
             aft=G.scale (-2*c)(wakeChord section)
-        in Vortex [a,b,G.add b aft,G.add a aft] (wakeGamma section-oldGamma) (0.15*c) 0 (sideOf i)
-      fresh=if emit then filter ((>1e-7).abs.vortexGamma)(zipWith3 shed [0..] sections previous) else []
+        in Vortex [a,b,G.add b aft,G.add a aft] (wakeGamma section-oldGamma) (0.15*c) 0 (sideOf i) True
+      -- Tip vortex: a streamwise OPEN filament at the outer tip edge of each
+      -- wing, carrying the tip's BOUND circulation (not dGamma). This is the
+      -- concentrated trailing vortex that rolls up at the wingtip and is the
+      -- asymmetric, "always there" complement to the unsteady TE ring sheet.
+      tipFilament side section =
+        let c=wakeChordLength section
+            tip=G.add (wakeTE section)(G.scale(0.5*wakeWidth section)(wakeSpan section))
+            aft=G.scale (-2*c)(wakeChord section)
+        in Vortex [tip, G.add tip aft] (tipVortexStrength * wakeGamma section) (0.15*c) 0 side False
+      tipFresh =
+        if emit && nLeft>0 && nRight>0
+        then filter ((>1e-7).abs.vortexGamma)
+               [ tipFilament (-1) (last leftSections)
+               , tipFilament 1   (last rightSections) ]
+        else []
       sideWind side=if side<0 then leftWind else if side>0 then rightWind else Vec3 0 0 0
+      fresh=if emit then filter ((>1e-7).abs.vortexGamma)(zipWith3 shed [0..] sections previous) else []
       spanDrift side=if side<0 then leftSpanDrift else if side>0 then rightSpanDrift else Vec3 0 0 0
       drift side=G.sub (G.sub originVelocity (sideWind side)) (spanDrift side)
       -- Loop-invariant rotation: dt and bodyRates are constant across every
@@ -313,6 +341,6 @@ advanceWake dt originVelocity bodyRates halfSpan leftWind rightWind leftSpanDrif
       move v=v {vortexCorners=map (rotateByParams cosA sinA rotAxis . (`G.sub` G.scale dt (drift (vortexSide v))))(vortexCorners v)
                ,vortexAge=vortexAge v+dt}
       live v=vortexAge v<life && any ((<3*halfSpan).norm)(vortexCorners v)
-      moved=filter live(map move(wakeVortices old++fresh))
+      moved=filter live(map move(wakeVortices old++fresh++tipFresh))
   in Wake moved (if emit then map wakeGamma sections else previous)
        (if emit then elapsed-fromIntegral(floor(elapsed*shedHz)::Int)/shedHz else elapsed) shedHz life

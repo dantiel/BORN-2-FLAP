@@ -60,7 +60,7 @@ EXPORTS=(
     b2f_math_step_firmware_vehicle b2f_math_set_stabilization
     b2f_math_set_wind_phase_noise b2f_math_reconfigure_firmware_vehicle
     b2f_math_set_wing_model b2f_math_get_model_mass_kg
-    b2f_math_get_wing_shape b2f_math_get_wing_forces b2f_math_get_wing_fields
+    b2f_math_get_wing_shape b2f_math_get_wing_forces b2f_math_get_wing_fields b2f_math_get_back_wing_fields
     b2f_math_set_strip_wind b2f_math_transport_airfields
     b2f_math_get_tail_incidence b2f_math_get_tail_fields
     b2f_math_get_body_fields b2f_math_get_tail_bend b2f_math_get_tail_bend_shape

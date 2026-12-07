@@ -64,6 +64,7 @@ foreign export ccall "hs_b2f_math_get_articulation" b2f_math_get_articulation ::
 foreign export ccall "hs_b2f_math_get_model_solvers" b2f_math_get_model_solvers :: Word32 -> Ptr CChar -> Word32 -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_forces" b2f_math_get_wing_forces :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_fields" b2f_math_get_wing_fields :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_back_wing_fields" b2f_math_get_back_wing_fields :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_strip_wind" b2f_math_set_strip_wind :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 
 foreign export ccall "hs_b2f_math_transport_airfields" b2f_math_transport_airfields :: Ptr () -> Ptr () -> IO Int32
@@ -585,6 +586,38 @@ b2f_math_get_wing_fields pointer capacity leftPointer rightPointer
            fieldDirection (stripPressureField s)])
         left = values (fvLeftStrips state)
         right = values (fvRightStrips state)
+        valid xs = length xs == n*21 && all (\v -> not (isNaN v || isInfinite v)) xs
+        write p xs = sequence_ [pokeElemOff (castPtr p :: Ptr CDouble) i (CDouble v) | (i,v)<-zip [0..] xs]
+    if not (valid left && valid right) then pure 0 else do
+      write leftPointer left
+      write rightPointer right
+      pure (fromIntegral n)
+  failure :: SomeException -> IO Int32
+  failure _ = pure 0
+
+-- | Back wing pair (four-wing ornithopters) strip fields — identical 21-double
+-- layout to 'b2f_math_get_wing_fields', read from the back pair's own strip
+-- solver memory ('fvBackStripsL' / 'fvBackStripsR'). For two-wing models the
+-- back strips remain at their initial (unstepped) state; the host gates the F5
+-- read on the dune model. Additive: no struct-layout change.
+b2f_math_get_back_wing_fields :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
+b2f_math_get_back_wing_fields pointer capacity leftPointer rightPointer
+  | pointer == nullPtr || leftPointer == nullPtr || rightPointer == nullPtr
+      || capacity < fromIntegral stripCount = pure 0
+  | otherwise = run `catch` failure
+ where
+  run = do
+    ref <- deRefStablePtr (castPtrToStablePtr pointer :: StablePtr (IORef FwContext))
+    context <- readIORef ref
+    let state = fwcState context
+        n = length (fvBackStripsL state)
+        xyz (Vec3 a b c) = [a,b,c]
+        values = concatMap (\s -> concatMap xyz
+          [stripPosition s, stripNormal s, stripLift s, stripPressure s,
+           stripAirVelocity s, fieldDisplacement (stripPressureField s),
+           fieldDirection (stripPressureField s)])
+        left = values (fvBackStripsL state)
+        right = values (fvBackStripsR state)
         valid xs = length xs == n*21 && all (\v -> not (isNaN v || isInfinite v)) xs
         write p xs = sequence_ [pokeElemOff (castPtr p :: Ptr CDouble) i (CDouble v) | (i,v)<-zip [0..] xs]
     if not (valid left && valid right) then pure 0 else do

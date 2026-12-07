@@ -31,11 +31,12 @@ def erosion(y, z):
     # Fine surface grain belongs in the material, not a uniformly melted mesh.
     bay = 3400*noise(y/15500, 2.1) + 1800*noise(y/5300, 1.3)
     bedding = 650*noise(y/6800,z/1800) + 380*noise(y/1900,z/6200)
+    furrows = -520 * max(0, 1-abs(noise(y/980 + .18*noise(z/3100, 9.2), 4.1))*4)**2
     joint = -420*max(0,1-abs(noise(y/1300,4.7))*7)**2
     toe = 1400*(1-smooth(800,6500,z))
     shoulder=smooth(6800,9000,abs(y+9000))*(1-smooth(13000,16500,abs(y+9000)))
     weather=shoulder*(1100*noise(y/1900,z/2200)+450*noise(y/650,z/1200))
-    return bay+bedding+joint+toe+weather+125*noise(y/480,z/350)+45*noise(y/150,z/170)
+    return bay+bedding+joint+furrows+toe+weather+125*noise(y/480,z/350)+45*noise(y/150,z/170)
 
 
 def front(y, z):
@@ -61,10 +62,10 @@ def caves():
     # Reserve civic voids FIRST so homes never collide with their vaults.
     temples = [(-48000, 3800, 2800, 2400, 5400),
                (-33000, 5400, 3600, 3000, 6500),
-               (-24000, 5600, 2400, 2000, 4800),
-               (5500, 7200, 3000, 2600, 5700),
+               (-14500, 4400, 2400, 2000, 4800),
+               (-3500, 5500, 3000, 2600, 5700),
                (21000, 3200, 4000, 3200, 6800)]
-    forum = (-9000, 13500, 10000, 4700, 14000)
+    forum = (-9000, 10800, 8500, 4700, 14000)
     living = [(-54400, 5600, 1050, 1100, 3600)]
     attempts = 0
     while len(living) < 38:
@@ -94,6 +95,54 @@ def dwelling_form(cy, cz, ry, rz):
     lip = 650 + 500 * (1 + noise(cy / 811, cz / 1271)) / 2
     reach = 1900 + 850 * (1 + noise(cy / 731, cz / 619))
     return rear, lip, reach
+
+
+def chamber_state(cy):
+    value = noise(cy / 617, 6.4)
+    return 'blocked' if value > .48 else ('partial' if value > .18 else 'open')
+
+
+def chamber_cut(y, z, cy, cz, ry, rz):
+    state = chamber_state(cy)
+    if state == 'blocked': return 0
+    height = min(1400, rz*1.25)
+    floor = cz + (370 if state == 'partial' else 80)
+    top = cz + height * .78
+    if z <= floor or z >= top: return 0
+    # Small chamber behind a narrow, arched doorway, not a vaulted facade.
+    width = min(290, ry*.30)
+    roof = 1 - .25*smooth(cz+height*.48, top, z)
+    opening = (1-smooth(.62,1,abs(y-cy)/(width*roof)))
+    opening *= smooth(floor, floor+95, z)*(1-smooth(top-100,top,z))
+    return (1050 + 300*noise(cy/971, 2.8))*opening
+
+
+def back_height(y, t, edge_z):
+    """Wind-cut reverse flank with three deliberately placed connected ravines."""
+    h = edge_z*(1-smooth(.12,1,t))
+    envelope=smooth(0,.07,t)*(1-smooth(.85,1,t))
+    # Distinct large landforms, rather than a blanket of similarly sized ribs.
+    # Broad weathered tables alternate with rounded domes and a few small peaks.
+    terrace_zone=(1-smooth(9000,15000,abs(y+43000)))
+    level=h/2600
+    shelves=(math.floor(level)+smooth(.32,.68,level-math.floor(level)))*2600
+    h += envelope*terrace_zone*.62*(shelves-h)
+    dome_zone=1-smooth(5000,13500,abs(y-9000))
+    h += envelope*dome_zone*(1800*noise(y/7600,t*3.1)+1200)
+    for yc,tc,wide,rise in ((-54500,.32,5300,2100),(-26000,.55,6200,2400),(22000,.43,4800,1900)):
+        distance=((y-yc)/wide)**2+((t-tc)/.16)**2
+        h += rise*math.exp(-distance*1.8)*envelope
+    fins=(1-abs(noise(y/3100+t*.7,5.3)))**4
+    h += envelope*(650*fins+240*noise(y/1400,t*11))
+    for cy,tc,half in BACK_BRIDGES:
+        centre=cy+500*math.sin((t-tc)*9)
+        slot=1-smooth(.55,1.20,abs(y-centre)/half)
+        h -= slot*envelope*(7200+3300*smooth(.25,.65,t))
+    return max(120, h)-100*t
+
+
+# Three spans, each crossing a ravine in the same continuous mountain mesh.
+BACK_BRIDGES = ((-41000,.43,1600),(-14500,.53,2400),(17200,.37,1100))
 
 
 def dwelling_surface(y, z, cy, cz, ry, rz, original):
@@ -147,6 +196,9 @@ def build(mesh, actor, rock, pigment, dress=True):
             # Apply the closest elevation last, preserving its carved tread.
             for cy, cz, ry, rz, d in sorted(mouths, key=lambda site: abs(z-site[1]), reverse=True):
                 x = dwelling_surface(y, z, cy, cz, ry, rz, x)
+            for cy,cz,ry,rz,d in mouths:
+                if abs(y-cy)<400 and cz<z<cz+1500:
+                    x -= chamber_cut(y,z,cy,cz,ry,rz)
             # Civic sites are open cuts from their bench to the skyline, not
             # enclosed grottoes. Only the small dwellings keep vaulted roofs.
             for cy,cz,ry,rz,d in temples+[forum]:
@@ -162,21 +214,63 @@ def build(mesh, actor, rock, pigment, dress=True):
     # A broad eroded mountain continues west from the crest and descends to
     # the surrounding desert. No free-standing facade or artificial top rail.
     base = len(vertices)
-    width = 32
+    width = 128
     for j in range(ny + 1):
         y = y0 + (y1 - y0) * j / ny
         edge = vertices[j * (nz + 1) + nz]
         for i in range(width + 1):
             t = i / width
             x = edge[0] - t * 39000
-            z = edge[2] * (1 - smooth(.18, 1, t)) + (1700 * noise(y / 2100, t * 18) + 650 * noise(y / 650, t * 47)) * smooth(0, .08, t) * (1 - smooth(.50, 1, t))
-            vertices.append((x, y, z - 100 * t))
+            z = back_height(y,t,edge[2]) if i else edge[2]
+            vertices.append((x, y, z))
+
     for j in range(ny):
         for i in range(width):
             a = base + j * (width + 1) + i
             b = a + width + 1
             triangles.extend([(a, b, a + 1), (a + 1, b, b + 1)])
     actor('Bronze mountain carved from bedrock', mesh('BronzeMountain', vertices, triangles, rock, recompute_normals=True), tags=['YunshaEscarpment'])
+    # Sample the actual reverse-flank triangles so bridge feet intersect the
+    # canyon banks, including its eroded shape rather than an approximate plane.
+    def bank(t,y):
+        jf=(y-y0)/(y1-y0)*ny;j=max(0,min(ny-1,int(jf)));v=jf-j
+        q=t*width;i=max(0,min(width-1,int(q)));f=q-i
+        ids=(base+j*(width+1)+i,base+(j+1)*(width+1)+i)
+        a,b=vertices[ids[0]],vertices[ids[0]+1]
+        c,d=vertices[ids[1]],vertices[ids[1]+1]
+        return tuple((1-v)*((1-f)*a[k]+f*b[k])+v*((1-f)*c[k]+f*d[k]) for k in range(3))
+    bridge_report=[]
+    for n,(cy,t,half) in enumerate(BACK_BRIDGES):
+        left=bank(t,cy-half*1.55);right=bank(t,cy+half*1.55)
+        vv=[];tt=[];segments=64;sides=20
+        thick=(390,610,290)[n];rise=(900,1200,650)[n]
+        for k in range(segments+1):
+            q=k/segments;y=left[1]+(right[1]-left[1])*q
+            xx=(1-q)*left[0]+q*right[0]+180*math.sin(math.pi*q)*noise(y/1100,n+2)
+            zz=(1-q)*left[2]+q*right[2]+rise*math.sin(math.pi*q)-thick*.6
+            radius=thick*(1+.75*abs(2*q-1)**3)
+            for i in range(sides):
+                angle=math.tau*i/sides
+                wear=1+.09*noise(q*12,angle*2+n)
+                vv.append((xx+radius*1.25*math.cos(angle)*wear,y,zz+radius*.65*math.sin(angle)*wear))
+        for k in range(segments):
+            for i in range(sides):
+                a=k*sides+i;b=k*sides+(i+1)%sides
+                tt.extend(((a,a+sides,b),(b,a+sides,b+sides)))
+        # Ends lie well inside the banks; close the tube for robust collision.
+        for end in (0,segments):
+            idx=len(vv);vv.append(tuple(sum(v[c] for v in vv[end*sides:(end+1)*sides])/sides for c in range(3)))
+            for i in range(sides):
+                a=end*sides+i;b=end*sides+(i+1)%sides
+                tt.append((idx,a,b) if end==0 else (idx,b,a))
+        middle=vv[(segments//2)*sides:(segments//2+1)*sides]
+        bridge_report.append(dict(index=n,x=sum(v[0] for v in middle)/sides-80000,y=cy,bottom=min(v[2] for v in middle),top=max(v[2] for v in middle),span_cm=half*3.1))
+        actor('Reverse canyon sandstone bridge %d'%n,mesh('YunshaReverseBridge%d'%n,vv,tt,rock,recompute_normals=True),tags=['YunshaEscarpment'])
+    import json
+    from pathlib import Path
+    report_path=Path(__file__).resolve().parents[1]/'Saved/AtlanteanReview'
+    report_path.mkdir(exist_ok=True)
+    (report_path/'bridges.json').write_text(json.dumps(bridge_report,indent=2))
     if not dress:return living, temples, forum
     # Living grottoes keep their wing murals (a colourful counterpoint to the
     # stone temples); temple/forum recesses are dressed by the Atlantean module.

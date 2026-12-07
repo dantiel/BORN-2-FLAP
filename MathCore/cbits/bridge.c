@@ -174,9 +174,13 @@ extern HsInt32 hs_b2f_math_reconfigure_firmware_vehicle(HsPtr context, HsPtr tun
 extern HsInt32 hs_b2f_math_get_wing_shape(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right);
 extern HsInt32 hs_b2f_math_get_wing_forces(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right);
 extern HsInt32 hs_b2f_math_get_wing_fields(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right);
+extern HsInt32 hs_b2f_math_get_back_wing_fields(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right);
 extern HsInt32 hs_b2f_math_set_strip_wind(HsPtr context, HsWord32 count, HsPtr left, HsPtr right);
 B2F_EXPORT HsInt32 b2f_math_get_wing_fields(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right) {
     return hs_b2f_math_get_wing_fields(context, capacity, left, right);
+}
+B2F_EXPORT HsInt32 b2f_math_get_back_wing_fields(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right) {
+    return hs_b2f_math_get_back_wing_fields(context, capacity, left, right);
 }
 B2F_EXPORT HsInt32 b2f_math_set_strip_wind(HsPtr context, HsWord32 count, HsPtr left, HsPtr right) {
     return hs_b2f_math_set_strip_wind(context, count, left, right);
