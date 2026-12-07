@@ -75,7 +75,7 @@ wingPoints model cg incidence side (stroke,bend,twist) =
             normal=G.add (G.scale ci normalBase) (G.scale (-si) chordBase)
             spanAxis=spanBase
             spanRest0=G.rotateX (side*spanDihed station) (Vec3 (-sin sweep0) (side*cos sweep0) 0)
-            leadingEdge=G.add (Vec3 0 0 rootHeight)
+            leadingEdge=G.add (Vec3 (wsMountX wp) 0 rootHeight)
               (G.add (G.rotateAxis u hingeAxis
                         (G.add (G.scale (-spanLeadX station) (Vec3 1 0 0))
                                (G.scale (wsShoulderM wp+spanM*fraction) spanRest0)))

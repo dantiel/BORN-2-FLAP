@@ -917,6 +917,68 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         BuildSystem(TEXT("/Game/Weather/NS_MorningMist"), S);
     }
 
+    {
+        // Ambient wind rendered as in-world Niagara streaks: GPU particles
+        // emitted across a wind-aligned volume, drifting with User.Wind (the
+        // live atmospheric wind, set per-tick on the host component) and
+        // elongated + velocity-aligned so they read as continuous wind lines
+        // rather than dots. A pale sky-blue soft sprite so the streaks register
+        // as air, not smoke. The exact field geometry remains in the F5 wind
+        // view (streamlines); this is the always-on in-world wind presence.
+        FBuildSpec S;
+        S.AssetName = TEXT("NS_WindLines");
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SoftSprite");
+        S.SpriteSize = 16.0f;
+        S.SpriteSizeY = 110.0f;
+        S.Lifetime = 4.5f;
+        S.SpawnRate = 260.0f;
+        S.bBox = true;
+        S.BoxSize = FVector3f(6000, 3600, 900);
+        S.BoxOffset = FVector3f(0, 0, 450);
+        S.bLocalSpace = false;
+        S.Velocity = FVector3f(0, 0, 0);   // drift comes entirely from User.Wind
+        S.bWind = true;                    // link spawn AddVelocity to User.Wind
+        S.bVelocityAligned = true;         // streak follows the wind direction
+        S.bDrag = true;
+        S.Drag = 0.15f;
+        S.bCurlNoise = true;
+        S.NoiseStrength = 45.0f;
+        S.bGPU = true;
+        S.ParticleColor = FLinearColor(0.62f, 0.82f, 1.0f, 0.45f);
+        S.bSetColor = true;
+        BuildSystem(TEXT("/Game/Weather/NS_WindLines"), S);
+    }
+
+    {
+        // Free-wake presence: the bird's shed vortex wake rendered as a soft
+        // drifting trail behind the body. The exact per-loop quad geometry stays
+        // in the F5 free-wake debug view (view 3); this Niagara system is the
+        // in-world wake — pale air-disturbance sprites that advect with the
+        // ambient wind (User.Wind) exactly as the real vortex loops do, so the
+        // wake visibly bends downwind instead of trailing rigidly behind the
+        // body. Hosted by Born2FlapFlightPawn::WakeNiagaraComp in view 3.
+        FBuildSpec S;
+        S.AssetName = TEXT("NS_Wake");
+        S.SpriteMaterialPath = TEXT("/Game/Weather/M_SoftSprite");
+        S.SpriteSize = 26.0f;
+        S.Lifetime = 1.5f;
+        S.SpawnRate = 900.0f;
+        S.bBox = true;
+        S.BoxSize = FVector3f(260, 140, 80);
+        S.BoxOffset = FVector3f(-60, 0, -20);
+        S.bLocalSpace = false;
+        S.Velocity = FVector3f(0, 0, 0);   // advection comes from User.Wind
+        S.bWind = true;
+        S.bDrag = true;
+        S.Drag = 0.6f;
+        S.bCurlNoise = true;
+        S.NoiseStrength = 120.0f;
+        S.bGPU = true;
+        S.ParticleColor = FLinearColor(0.55f, 0.75f, 1.0f, 0.35f);
+        S.bSetColor = true;
+        BuildSystem(TEXT("/Game/Weather/NS_Wake"), S);
+    }
+
     UE_LOG(LogTemp, Display, TEXT("[NiagaraBuilder] === DONE ==="));
     return 0;
 }

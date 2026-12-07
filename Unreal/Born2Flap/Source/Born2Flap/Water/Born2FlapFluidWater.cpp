@@ -230,11 +230,12 @@ void ABorn2FlapFluidWater::Tick(float DeltaSeconds)
 
     if (FParse::Param(FCommandLine::Get(),TEXT("B2FFluidReview")))
     {
-        const bool bSeaMotion=FParse::Param(FCommandLine::Get(),TEXT("B2FSeaMotion"));
+        const bool bResetMotion=FParse::Param(FCommandLine::Get(),TEXT("B2FResetMotion"));
+        const bool bSeaMotion=bResetMotion || FParse::Param(FCommandLine::Get(),TEXT("B2FSeaMotion"));
         ReviewTime += DeltaSeconds;
         if (!ReviewCamera)
         {
-            const FVector Location=bSeaMotion?FVector(0,24000,3000):FVector(0,12500,1400), Target=bSeaMotion?FVector(0,29000,-50):FVector(0,10500,0);
+            const FVector Location=bSeaMotion?(bResetMotion?FVector(0,18000,5500):FVector(0,24000,3000)):FVector(0,12500,1400), Target=bSeaMotion?(bResetMotion?FVector(0,13000,-50):FVector(0,29000,-50)):FVector(0,10500,0);
             ReviewCamera=GetWorld()->SpawnActor<ACameraActor>(Location,(Target-Location).Rotation());
             if(auto* PC=UGameplayStatics::GetPlayerController(this,0)) { PC->SetViewTarget(ReviewCamera); PC->ConsoleCommand(TEXT("showhud")); PC->ConsoleCommand(TEXT("r.MotionBlurQuality 0")); }
         }

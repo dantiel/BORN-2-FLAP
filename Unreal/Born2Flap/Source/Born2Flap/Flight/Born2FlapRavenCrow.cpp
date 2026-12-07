@@ -915,6 +915,89 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
     return RavenRoot;
 }
 
+// ---------------------------------------------------------------------------
+// Dune (Design 10) — a four-wing helicopter-dragonfly ornithopter. Long narrow
+// tapered membranes (root 70 mm → tip 20 mm over a 42 cm half-span, matching
+// duneWing in MathCore/src/Born2Flap/Math/Model.hs) hang from FOUR shoulders:
+// a front pair (+x, back-swept) and a back pair (−x, forward-swept), counter-
+// rotating like a dragonfly's fore/hind wings. No tail fan — the tapered,
+// segmented abdomen IS the tail. The fuselage is a long narrow dragonfly with
+// a domed head and two large compound eyes.
+// ---------------------------------------------------------------------------
+static const FLinearColor DuneBody(.04f,.20f,.15f), DuneBodyLight(.10f,.34f,.26f),
+                         DuneEye(.12f,.68f,.45f), DuneWing(.30f,.72f,.62f);
+static constexpr float DuneFrontMountX = 8.5f;   // +nose (wsMountX 0.085 m)
+static constexpr float DuneBackMountX  = -11.5f; // -tail (wsMountX -0.115 m)
+
+USceneComponent* Born2FlapRaven::BuildDune(AActor* Owner, USceneComponent* Parent,
+                                           TObjectPtr<USceneComponent>& OutFrontLeftShoulder,
+                                           TObjectPtr<USceneComponent>& OutFrontRightShoulder,
+                                           TObjectPtr<USceneComponent>& OutBackLeftShoulder,
+                                           TObjectPtr<USceneComponent>& OutBackRightShoulder)
+{
+    if (!Owner || !Parent)
+        return nullptr;
+    OutFrontLeftShoulder = OutFrontRightShoulder = OutBackLeftShoulder = OutBackRightShoulder = nullptr;
+    auto Node = [&](FName Name, USceneComponent* P, FVector Position)
+    {
+        auto* C = NewObject<USceneComponent>(Owner, *FString::Printf(TEXT("%s_10"), *Name.ToString()));
+        Owner->AddInstanceComponent(C); C->SetupAttachment(P); C->SetRelativeLocation(Position); C->RegisterComponent();
+        return C;
+    };
+    auto* DuneRoot = Node(TEXT("Dune"), Parent, FVector::ZeroVector);
+
+    // Long narrow tapered wing membrane. The authored outline sweeps aft from a
+    // 7 cm root chord to a 2 cm tip chord over the 42 cm half-span (duneWing's
+    // four stations); mirrored across the sagittal plane for the left wing.
+    auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name)
+    {
+        TArray<FVector> Outline;
+        Outline.Add(FVector(0.0f, 0.0f, 0.0f));      // LE root
+        Outline.Add(FVector(8.5f, 14.0f, 0.0f));
+        Outline.Add(FVector(17.0f, 28.0f, 0.0f));
+        Outline.Add(FVector(23.5f, 42.0f, 0.0f));    // LE tip
+        Outline.Add(FVector(25.5f, 42.0f, 0.0f));    // TE tip
+        Outline.Add(FVector(20.4f, 28.0f, 0.0f));
+        Outline.Add(FVector(13.7f, 14.0f, 0.0f));
+        Outline.Add(FVector(7.0f, 0.0f, 0.0f));      // TE root
+        for (FVector& P : Outline) P.Y = Side * P.Y;
+        FShardMesh Wing;
+        Wing.MaterialPath = TEXT("/Game/Birds/M_WingMembrane");
+        Wing.FlatPolygon(Outline, 0.f, DuneWing);
+        Wing.Install(Owner, Shoulder, Name);
+    };
+
+    // ---- Fuselage: domed head + thorax + segmented tapering abdomen. ----
+    FShardMesh Body;
+    Body.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+    Body.Fold({12,0,3},{9,3,5},{-1,0,6},{9,-3,5},3,DuneBodyLight);   // head dome
+    Body.Fold({18,0,2},{11,2,3},{7,0,1},{11,-2,3},1,DuneBody);       // brow
+    Body.Fold({0,0,3},{3,4,2},{-10,0,2},{3,-4,2},2,DuneBody);        // thorax
+    Body.Fold({-8,0,1},{-5,2,0},{-22,0,-1},{-5,-2,0},1,DuneBodyLight);  // abdomen seg 1
+    Body.Fold({-18,0,0},{-15,1,-1},{-32,0,-2},{-15,-1,-1},1,DuneBody);   // abdomen seg 2
+    Body.Fold({-28,0,-1},{-25,1,-2},{-40,0,-3},{-25,-1,-2},1,DuneBodyLight); // abdomen seg 3
+    Body.Fold({-36,0,-2},{-33,1,-3},{-46,0,-4},{-33,-1,-3},0,DuneBody);  // abdomen point
+    for (int Side : {-1, 1})
+    {
+        Body.Tri({13,Side*2.2f,4},{9,Side*4.6f,5},{15,Side*4.2f,3},DuneEye);
+        Body.Tri({11,Side*3.2f,5},{6,Side*5.4f,5},{13,Side*5.0f,3},DuneEye*.72f);
+    }
+    Body.Install(Owner, DuneRoot, TEXT("DuneBody"));
+
+    // ---- Four wings on four distinct mount points. ----
+    for (int Side : {-1, 1})
+    {
+        auto* Front = Node(*FString::Printf(TEXT("DuneFrontShoulder%d"), Side), DuneRoot, FVector(DuneFrontMountX, Side * 1.0f, 2));
+        if (Side < 0) OutFrontLeftShoulder = Front; else OutFrontRightShoulder = Front;
+        BuildWing(Front, Side, *FString::Printf(TEXT("DuneFrontWing%d"), Side));
+
+        auto* Back = Node(*FString::Printf(TEXT("DuneBackShoulder%d"), Side), DuneRoot, FVector(DuneBackMountX, Side * 1.0f, 2));
+        if (Side < 0) OutBackLeftShoulder = Back; else OutBackRightShoulder = Back;
+        BuildWing(Back, Side, *FString::Printf(TEXT("DuneBackWing%d"), Side));
+    }
+    return DuneRoot;
+}
+
 void ABorn2FlapFlightPawn::BuildRavenCrow()
 {
     RavenRoot = Born2FlapRaven::Build(this, VisualRoot, RavenLeftShoulder, RavenRightShoulder, RavenTailPivot);
@@ -928,11 +1011,12 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
                                                 nullptr, nullptr, nullptr, nullptr, nullptr, &GearboxKestrelLeftTailV, &GearboxKestrelRightTailV, &GearboxKestrelLeftElevon, &GearboxKestrelRightElevon);
     GearboxArticulatedRoot = Born2FlapRaven::Build(this, VisualRoot, GearboxArticulatedLeftShoulder, GearboxArticulatedRightShoulder, GearboxArticulatedTailPivot, 9,
                                                     nullptr, nullptr, nullptr, &GearboxArticulatedLeftWrist, &GearboxArticulatedRightWrist, &GearboxArticulatedLeftTailV, &GearboxArticulatedRightTailV, &GearboxArticulatedLeftElevon, &GearboxArticulatedRightElevon);
+    DuneRoot = Born2FlapRaven::BuildDune(this, VisualRoot, DuneFrontLeftShoulder, DuneFrontRightShoulder, DuneBackLeftShoulder, DuneBackRightShoulder);
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
-    BirdModel = FMath::Clamp(Index, 0, 9);
+    BirdModel = FMath::Clamp(Index, 0, 10);
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
@@ -952,7 +1036,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
     ApplyRoot(ArticulatedKestrelRoot, BirdModel == 7);
     ApplyRoot(GearboxKestrelRoot, BirdModel == 8);
     ApplyRoot(GearboxArticulatedRoot, BirdModel == 9);
-    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s gbxartic=%s"),
+    ApplyRoot(DuneRoot, BirdModel == 10);
+    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s gbxartic=%s dune=%s"),
         BirdModel,
         PrototypeRoot ? TEXT("ok") : TEXT("NULL"),
         RavenRoot ? TEXT("ok") : TEXT("NULL"),
@@ -962,7 +1047,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
         MantaRoot ? TEXT("ok") : TEXT("NULL"),
         ArticulatedKestrelRoot ? TEXT("ok") : TEXT("NULL"),
         GearboxKestrelRoot ? TEXT("ok") : TEXT("NULL"),
-        GearboxArticulatedRoot ? TEXT("ok") : TEXT("NULL"));
+        GearboxArticulatedRoot ? TEXT("ok") : TEXT("NULL"),
+        DuneRoot ? TEXT("ok") : TEXT("NULL"));
     // Reset the wrist-spring state so a freshly selected articulated kestrel
     // starts with its hand wings straight (no residual droop from another bird).
     LeftWristArticulationDeg = RightWristArticulationDeg = 0.f;

@@ -271,11 +271,20 @@ void ABorn2FlapSurf::Tick(float Dt)
     const double CX=Cam.X;
     // Reposition the whole strip to the camera column. The WPO reads absolute
     // world X from the mesh's transformed position, so the wave field follows
-    // the camera with no per-frame mesh rebuild.
-    SetActorLocation(FVector(float(CX),0.f,0.f));
+    // the camera with no per-frame mesh rebuild. Only move when the column
+    // actually changed — a per-frame SetActorLocation re-dirties the render
+    // transform and re-derives bounds for no reason.
+    if (!bHasCX || !FMath::IsNearlyEqual(CX, LastCX, 1.0))
+    {
+        bHasCX = true;
+        LastCX = CX;
+        SetActorLocation(FVector(float(CX),0.f,0.f));
+    }
 
     auto* GM=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
-    auto* Director=AShiomoriWaterDirector::Get(GetWorld());
+    if (!CachedDirector)
+        CachedDirector = AShiomoriWaterDirector::Get(GetWorld());
+    auto* Director = CachedDirector.Get();
     const double Strength=Director ? Director->GetParameters().ShoreBreakIntensity : 1.;
     const float SprayAmount=Born2FlapGraphics::GetSurfSpray();
     const double Time=GetWorld()->GetTimeSeconds();
@@ -315,7 +324,14 @@ void ABorn2FlapSurf::Tick(float Dt)
 
     // Keep the Gerstner-connected curling mesh. Desktop fluid provides the
     // secondary foam and spray instead of the old fixed shoreline anchors.
-    const bool bFluidFoam=ABorn2FlapFluidWater::HasActiveSurface(GetWorld());
+    // Cache the world-iterating presence check so it doesn't run every frame.
+    FluidCheckTimer -= Dt;
+    if (FluidCheckTimer <= 0.f)
+    {
+        bCachedFluidFoam = ABorn2FlapFluidWater::HasActiveSurface(GetWorld());
+        FluidCheckTimer = 0.5f;
+    }
+    const bool bFluidFoam = bCachedFluidFoam;
     if(SurfMID) SurfMID->SetScalarParameterValue(TEXT("FluidFoamEnabled"),bFluidFoam?1.f:0.f);
     if(bFluidFoam)
     {

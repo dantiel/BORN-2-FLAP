@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define B2F_MATH_ABI_VERSION 31u
+#define B2F_MATH_ABI_VERSION 32u
 
 typedef struct B2F_MathContext B2F_MathContext;
 
@@ -101,6 +101,8 @@ typedef struct B2F_FirmwareOutput {
     double maximum_separation;
     double left_flap_deg;    /* actual left wing flap deviation */
     double right_flap_deg;   /* actual right wing flap deviation */
+    double back_left_flap_deg;  /* back-left wing flap deviation (four-wing; 0 on a two-wing bird) */
+    double back_right_flap_deg; /* back-right wing flap deviation (four-wing; 0 on a two-wing bird) */
     double battery_soc;      /* 0..1 */
     double phase_envelope;   /* ONDAS phase-envelope sup-mean (deg) */
     double phase_coverage;   /* ONDAS phase-bin coverage 0..1 */
@@ -158,6 +160,11 @@ typedef struct B2F_TuningConfig {
     double throttle_skew_rate_mix_percent;    /* throttle slew→stroke skew rate feedback, 0..100 */
     double aileron_skew_rate_mix_percent;     /* aileron slew→L/R skew rate feedback, 0..100 */
     double elevator_ferocity_mix_percent;     /* elevator→stroke/return ferocity asymmetry, 0..100 */
+    /* ── Four-wing (two wing-pair) mixer knobs (ABI v32) ────────────────── */
+    double phase_shift_deg;       /* front↔back wing-beat phase shift [deg], back leads when + */
+    double back_stroke_scale;     /* back-pair stroke amplitude as % of front [0..100] */
+    double back_centre_deg;       /* back-pair flap centre trim [deg] */
+    double back_aileron_scale;    /* back-pair share of aileron differential [0..100] */
 } B2F_TuningConfig;
 
 B2F_API int32_t b2f_math_reconfigure_firmware_vehicle(

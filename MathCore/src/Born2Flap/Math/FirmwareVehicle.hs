@@ -1,8 +1,8 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE StrictData #-}
 
--- | The full "simulation in the simulation": firmware mixer → servo actuator
--- → wing aerodynamics → aerodynamic hinge torque feeding back into the servo.
+-- | The full "simulation in the simulation": firmware mixer â†’ servo actuator
+-- â†’ wing aerodynamics â†’ aerodynamic hinge torque feeding back into the servo.
 --
 -- The mixer derived from PteronautOS, with simulator glide/timing extensions,
 -- reacts to RC pilot input; its wing-servo
@@ -17,6 +17,7 @@ module Born2Flap.Math.FirmwareVehicle
   , stepFirmwareVehicle
   , stepFirmwareVehicleWithMassInertia
   , stepFirmwareVehicleWithInertia
+  , stepFirmwareVehicleQuad
   , hingeTorque
   , tailSurface
   , TailField(..), kestrelTailLoads
@@ -53,7 +54,7 @@ import Born2Flap.Math.ResponsePhase
 import Born2Flap.Math.Vehicle
   ( VehicleInput(..), VehicleOutput(..)
   , StripState(..), StripResult(..), initialStrips
-  , WingSystem(..), prepareWingSystem, wingRootHeight, airDensity, surfaceSkinCd, surfacePressure
+  , WingSystem(..), prepareWingSystem, stepCoupledWing, wingRootHeight, airDensity, surfaceSkinCd, surfacePressure
   , stripCount, wristFoldFraction
   , finiteWingLiftSlope, rollLiftSlopeRatio, inducedDragCoefficient
   , addVec, crossVec, scaleVec, magnitude, zeroVec, radians )
@@ -63,14 +64,14 @@ data FirmwareVehicleState = FirmwareVehicleState
   , fvSolverSpec      :: !SolverSpec      -- ^ Newton tolerance + iteration budget (host-tunable)
   , fvStripCount      :: !Int             -- ^ active spanwise strip resolution (4..16, host-tunable)
   , fvAeroDetail      :: !Int             -- ^ unsteady aero fidelity tier 0..2 (host-tunable)
-  , fvWakeModel       :: !Int             -- ^ free-wake fidelity tier: 0 off · 1 coarse · 2 full (host-tunable)
+  , fvWakeModel       :: !Int             -- ^ free-wake fidelity tier: 0 off Â· 1 coarse Â· 2 full (host-tunable)
   , fvPrevDelta       :: !Vec3            -- ^ previous solved CG velocity change (warm start for dvx,dvy,dvz)
   , fvFirmware        :: !FirmwareState
   , fvServoLeft       :: !ServoState
   , fvServoRight      :: !ServoState
   , fvLeftStrips      :: ![StripState]
   , fvRightStrips     :: ![StripState]
-  , fvLeftStripForceMag  :: ![Double]  -- ^ per-strip |aero force| [N] root→tip, last step (audio drive)
+  , fvLeftStripForceMag  :: ![Double]  -- ^ per-strip |aero force| [N] rootâ†’tip, last step (audio drive)
   , fvRightStripForceMag :: ![Double]
   , fvLeftHingeTorqueNm  :: !Double   -- ^ aero load fed to the servo next step
   , fvRightHingeTorqueNm :: !Double
@@ -99,17 +100,22 @@ data FirmwareVehicleState = FirmwareVehicleState
   , fvGearboxAmpDeg :: !Double         -- ^ fixed flap amplitude [deg] (gearbox only)
   , fvGearboxCentreDeg :: !Double      -- ^ fixed stroke centre/dihedral [deg] (gearbox only)
   , fvUnisonDihedralRad :: !Double     -- ^ current unison stroke-centre dihedral [rad], spring-lay backdrive (gearbox only)
-  , fvCrankPhase    :: !Double         -- ^ crank angle θ [rad] (gearbox only)
-  , fvCrankRate     :: !Double         -- ^ crank cadence ω [rad/s] (gearbox only)
+  , fvCrankPhase    :: !Double         -- ^ crank angle Î¸ [rad] (gearbox only)
+  , fvCrankRate     :: !Double         -- ^ crank cadence Ï‰ [rad/s] (gearbox only)
   , fvElevonCantDeg :: !Double         -- ^ split-elevon V-angle (dihedral +, anhedral -) [deg] (gearbox only)
   , fvElevonDifferentialDeg :: !Double -- ^ roll+yaw elevon differential [deg], gearbox output
   , fvArticulated    :: !Bool          -- ^ articulated wrist hinge present (fold DOF)
   , fvFoldLeftRad    :: !Double        -- ^ left hand-wing fold angle [rad], droop + (spring-lay)
   , fvFoldRightRad   :: !Double        -- ^ right hand-wing fold angle [rad], droop +
-  , fvFoldSpringK    :: !Double        -- ^ wrist torsional spring stiffness [N·m/rad]
+  , fvFoldSpringK    :: !Double        -- ^ wrist torsional spring stiffness [NÂ·m/rad]
   , fvFoldMaxDeg     :: !Double        -- ^ max fold angle [deg]
   , fvFoldEngageDeg  :: !Double        -- ^ engagement flap angle [deg], negated (fold begins at flapDeg = -engageDeg)
   , fvWake           :: !Wake          -- ^ live unsteady near-wake (finite-core vortex loops)
+    -- â”€â”€ Back wing pair (four-wing / two-pair ornithopters only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  , fvBackStripsL    :: ![StripState]  -- ^ back-left wing strip solver memory
+  , fvBackStripsR    :: ![StripState]  -- ^ back-right wing strip solver memory
+  , fvBackPrevFlapL  :: !Double        -- ^ previous back-left flap angle [rad] (rate warm start)
+  , fvBackPrevFlapR  :: !Double        -- ^ previous back-right flap angle [rad]
   } deriving stock (Eq, Show)
 
 defaultFirmwareVehicleState :: FirmwareVehicleState
@@ -165,6 +171,10 @@ defaultFirmwareVehicleState = FirmwareVehicleState
   , fvFoldMaxDeg = 35
   , fvFoldEngageDeg = 0
   , fvWake = emptyWake
+  , fvBackStripsL = initialStrips
+  , fvBackStripsR = initialStrips
+  , fvBackPrevFlapL = 0
+  , fvBackPrevFlapR = 0
   }
 
 -- Reconcile the solver's predicted pose with an authoritative host pose.
@@ -180,13 +190,13 @@ transportAirfields rotation state =
 
 -- | One closed-loop timestep.
 --
---   * @rc@       — CRSF radio channels (pilot input)
---   * @params@   — firmware mixer knobs (flight profile, servo speed, …)
---   * @servo@    — servo selection (speed, stall torque)
---   * @battery@  — battery selection (voltage, resistance, capacity)
---   * @dt@       — timestep [s]
---   * @bodyVel@  — body velocity [m/s]
---   * @bodyRates@— body angular rates [rad/s]
+--   * @rc@       â€” CRSF radio channels (pilot input)
+--   * @params@   â€” firmware mixer knobs (flight profile, servo speed, â€¦)
+--   * @servo@    â€” servo selection (speed, stall torque)
+--   * @battery@  â€” battery selection (voltage, resistance, capacity)
+--   * @dt@       â€” timestep [s]
+--   * @bodyVel@  â€” body velocity [m/s]
+--   * @bodyRates@â€” body angular rates [rad/s]
 --
 -- Returns @(VehicleOutput, next state)@. @VehicleOutput@ carries the total
 -- force/moment, total mechanical power, and the peak separation fraction.
@@ -279,6 +289,55 @@ components (Vec3 a b c) = [a,b,c]
 clamp :: Ord a => a -> a -> a -> a
 clamp low high = max low . min high
 
+-- | Four-wing (two wing-pair) ornithopter step. The FRONT pair runs the full
+-- closed-loop servo vehicle (identical to 'stepFirmwareVehicleWithMassInertia'
+-- with @frontModel@); the BACK pair is stepped kinematically from the SAME
+-- mixer output at the firmware phase shift (a second physical oscillator, not a
+-- re-shaped wave), using the SAME strip aerodynamics solver via
+-- 'stepCoupledWing'. The back pair's mount angles and aft position live in
+-- @backModel@ ('wsMount*' + 'wsMountX'), so its force/moment arrive with the
+-- correct lever arm and are simply added to the front pair's output.
+stepFirmwareVehicleQuad
+  :: Double -> Double -> Bool -> RcChannels -> FirmwareParams -> ServoSpec -> BatterySpec -> WingModel -> WingModel
+  -> Double -> Vec3 -> Vec3 -> Double -> Vec3 -> FirmwareVehicleState
+  -> (VehicleOutput, FirmwareVehicleState)
+stepFirmwareVehicleQuad totalMass hostInertia coupled rc params servo battery frontModel backModel dt bodyVel bodyRates groundClearance bodyUp state =
+  let (mix, _) = computeServoMixer coupled rc params (fvFirmware state) dt
+      (frontOut, s1) = stepFirmwareVehicleWithMassInertia totalMass hostInertia coupled rc params servo battery frontModel dt bodyVel bodyRates groundClearance bodyUp state
+      (backOut, s2) = stepBackPair backModel mix dt bodyVel bodyRates groundClearance bodyUp s1
+  in ( VehicleOutput
+         (addVec (totalForceN frontOut) (totalForceN backOut))
+         (addVec (totalMomentNm frontOut) (totalMomentNm backOut))
+         (totalMechanicalPowerW frontOut + totalMechanicalPowerW backOut)
+         (max (maxSeparation frontOut) (maxSeparation backOut))
+         (if firstStalledElement frontOut >= 0 then firstStalledElement frontOut else firstStalledElement backOut)
+         (outputFlags frontOut)
+     , s2 )
+
+-- | Kinematic step of the BACK wing pair from the mixer's phase-shifted back
+-- commands. Prescribed flap angle + rate (the back servos are assumed to track;
+-- the front pair owns the full servo-struggle feedback loop), full strip
+-- aerodynamics, no additional body coupling beyond the summed force/moment.
+stepBackPair :: WingModel -> MixerOutput -> Double -> Vec3 -> Vec3 -> Double -> Vec3
+             -> FirmwareVehicleState -> (VehicleOutput, FirmwareVehicleState)
+stepBackPair backModel mix dt bodyVel bodyRates groundClearance bodyUp state =
+  let input = VehicleInput dt bodyVel bodyRates 0 0 0 0 groundClearance bodyUp
+      flapL = radians (mixBackLeftFlapDevDeg mix)
+      flapR = radians (mixBackRightFlapDevDeg mix)
+      rateL = if dt > 0 then (flapL - fvBackPrevFlapL state) / dt else 0
+      rateR = if dt > 0 then (flapR - fvBackPrevFlapR state) / dt else 0
+      flapping = mixIsFlapping mix
+      -- Back mount angles live in the back WingShape; no extra tuning incidence.
+      (lResults, lNext) = stepCoupledWing flapping (-1) flapL rateL rateL rateL input backModel 0 (fvBackStripsL state)
+      (rResults, rNext) = stepCoupledWing flapping 1 flapR rateR rateR rateR input backModel 0 (fvBackStripsR state)
+      results = lResults ++ rResults
+      force = foldr (addVec . resultForce) zeroVec results
+      moment = foldr (addVec . resultMoment) zeroVec results
+      power = sum (map resultPower results)
+      separation = maximum (0 : map (stripSeparation . resultState) results)
+      out = VehicleOutput force moment power separation (-1) 0
+  in (out, state { fvBackStripsL = lNext, fvBackStripsR = rNext, fvBackPrevFlapL = flapL, fvBackPrevFlapR = flapR })
+
 -- Both positive stroke coordinates raise the wing. The left hinge axis is -X.
 -- Elastic deformation changes the surface geometry. It cannot discount the
 -- external moment transmitted to the hinge; a dynamic spring would need its
@@ -340,8 +399,8 @@ stepArticulatedFold
   :: Double    -- ^ dt [s]
   -> Double    -- ^ current flap angle [deg] (downstroke negative)
   -> Double    -- ^ current fold [rad]
-  -> Double    -- ^ hand-wing aero torque, tip-up [N·m]
-  -> Double    -- ^ torsional spring stiffness [N·m/rad]
+  -> Double    -- ^ hand-wing aero torque, tip-up [NÂ·m]
+  -> Double    -- ^ torsional spring stiffness [NÂ·m/rad]
   -> Double    -- ^ max fold [deg]
   -> Double    -- ^ engagement flap angle [deg], negated (fold begins at flapDeg = -engageDeg)
   -> Double    -- ^ relaxation time constant [s]
@@ -358,13 +417,13 @@ stepArticulatedFold dt flapDeg foldNow aeroTorqueUp springK maxFoldDeg engageDeg
 -- two wings are on ONE crank, so they can only move in unison: the motor holds
 -- the crank centre at the flight-desk dihedral, and the SUMMED aerodynamic
 -- hinge torque of both wings backdrives that centre. Upright flight produces
--- net lift → positive summed hinge torque → the wings settle into DIHEDRAL
+-- net lift â†’ positive summed hinge torque â†’ the wings settle into DIHEDRAL
 -- (up); inverted flight (negative lift) settles them into ANHEDRAL (down).
 -- First-order spring-lay, the same pattern as the articulated wrist fold:
--- rest = the flight-desk centre, deflection = compliance × summed hinge torque,
+-- rest = the flight-desk centre, deflection = compliance Ã— summed hinge torque,
 -- clamped so the centre cannot fold through the fuselage.
 unisonBackdriveComplianceRadPerNm :: Double
-unisonBackdriveComplianceRadPerNm = 0.35   -- ~1 N·m summed hinge torque → ~20° deflection
+unisonBackdriveComplianceRadPerNm = 0.35   -- ~1 NÂ·m summed hinge torque â†’ ~20Â° deflection
 
 unisonBackdriveMaxDeflDeg :: Double
 unisonBackdriveMaxDeflDeg = 30
@@ -374,7 +433,7 @@ unisonBackdriveTau = 0.08
 
 stepUnisonDihedral
   :: Double    -- ^ dt [s]
-  -> Double    -- ^ summed hinge torque (leftHinge + rightHinge) [N·m], + = wings pushed up (dihedral)
+  -> Double    -- ^ summed hinge torque (leftHinge + rightHinge) [NÂ·m], + = wings pushed up (dihedral)
   -> Double    -- ^ current unison dihedral [rad]
   -> Double    -- ^ rest dihedral [rad] (flight-desk stroke centre)
   -> Double    -- ^ next unison dihedral [rad]
@@ -403,10 +462,10 @@ advanceServoVehicle
   -> Double -> Vec3 -> Vec3 -> Double -> Vec3 -> FirmwareVehicleState -> (VehicleOutput, FirmwareVehicleState)
 advanceServoVehicle totalMass hostInertia coupled rc params servo battery model dt bodyVel bodyRates groundClearance bodyUp state
   | otherwise =
-      let -- 1. Firmware mixer: RC → wing servo commands (flap deviation deg).
+      let -- 1. Firmware mixer: RC â†’ wing servo commands (flap deviation deg).
           -- Real mass frame from the host (CG x, dry pitch/yaw inertia).
           -- Without one (test fixtures), fall back to CG at the origin and
-          -- the host roll inertia for pitch/yaw — still the full spatial
+          -- the host roll inertia for pitch/yaw â€” still the full spatial
           -- solve, never a decoupled legacy fixture.
           (cgX,pitchInertia,yawInertia) = maybe (0,hostInertia,hostInertia) id (fvMassFrame state)
           cg = Vec3 cgX 0 0
@@ -421,7 +480,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- The obsolete hang state remains zero for ABI compatibility.
           -- Wing rotational inertia about the flap hinge, derived from the
           -- model's actual planform: structural mass + entrained-air added mass
-          -- (∝ ρ·chord²). Shared by the servo (rate acceleration) and the
+          -- (âˆ ÏÂ·chordÂ²). Shared by the servo (rate acceleration) and the
           -- inertial body recoil (Newton's 3rd law).
           wingMass = referenceWingMassKg
           wingInertia = wmFlapInertiaWet model
@@ -463,7 +522,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- the equilibrium where the wing and the counter-rotating body
           -- track the command together. The old explicit torque (from the
           -- previous servo state) lagged one step and slammed the light
-          -- fuselage with stall torque — the runaway roll spin.
+          -- fuselage with stall torque â€” the runaway roll spin.
           motorTorques l r aeroLoad =
             let atEnd angle old rate=old
                   {servoAngleDeg=(angle+dt*rate)*180/pi,servoRateDegPerSec=rate*180/pi}
@@ -586,7 +645,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
                               (oscPhase (fwOscillator nextFw)) omega dt
                               (fvResponsePhase state)
 
-          -- 3. Actual flap deviation → wing physics.
+          -- 3. Actual flap deviation â†’ wing physics.
           -- No stick commands enter the wing strip solver: roll and pitch
           -- emerge implicitly from the dihedral differential and the tail
           -- incidence the servos actually reach.
@@ -623,21 +682,21 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           rudderNorm = (mixRudderUs mix - 1500) / 500
           wingForce = foldr (addVec . resultForce) zeroVec wingResults
           -- Body parasitic drag area (CdA). The reference kestrel body is a
-          -- 0.42 m × 0.03 m × 0.03 m streamlined fuselage: frontal area ~9e-4 m²
-          -- at Cd ≈ 0.44 gives CdA ≈ 4e-4 m². The old 0.011 m² (~27× too high)
+          -- 0.42 m Ã— 0.03 m Ã— 0.03 m streamlined fuselage: frontal area ~9e-4 mÂ²
+          -- at Cd â‰ˆ 0.44 gives CdA â‰ˆ 4e-4 mÂ². The old 0.011 mÂ² (~27Ã— too high)
           -- made the body alone eat a third of the bird's weight at 7 m/s.
           -- Fuselage aft-body = lifting body + vertical stabiliser: the part
           -- of the body BEHIND the CG is a rigid, low-aspect-ratio lifting
           -- surface (see 'bodyLiftPolar'). Two fixed panels share the aft
           -- centre of pressure ('fuselageAftArm') and the SAME rigid-panel
-          -- polar as the tail ('panelSurface') — NOT the wing's flapping /
+          -- polar as the tail ('panelSurface') â€” NOT the wing's flapping /
           -- aeroelastic strip solver, because the body geometry is fixed (no
-          -- membrane camber, no spar, no LEV). Side panel (normal ±y) = lift
+          -- membrane camber, no spar, no LEV). Side panel (normal Â±y) = lift
           -- in YAW plus the crossflow pressure drag that weathervanes the nose
           -- into the wind. Top panel (normal +z) = lift in PITCH; its aft CP
           -- yields a nose-down (restoring) moment, so it is pitch-stabilising.
           --
-          -- FUTURE (annotated, not modelled): wing-induced flow blockage — the
+          -- FUTURE (annotated, not modelled): wing-induced flow blockage â€” the
           -- wings shadow the body/tail at some bank and flap-phase angles, so
           -- the body's dynamic pressure should scale by a direction-dependent
           -- shadow factor (a function of the wing strips' instantaneous
@@ -662,13 +721,13 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- Legacy non-Kestrel inverted-V approximation. Each panel sees
           -- its own local flow and produces force at its own arm; the resulting
           -- pitch/yaw coupling is geometric, not an added torque. The cant sets
-          -- the yaw/pitch split: a steeper V (32°) trades some pitch authority
-          -- for the vertical tail area that damps yaw — the nose's side-to-side
+          -- the yaw/pitch split: a steeper V (32Â°) trades some pitch authority
+          -- for the vertical tail area that damps yaw â€” the nose's side-to-side
           -- sway is resisted by the tail's lateral lift and crossflow. Its
           -- offset force also contributes roll and can oppose wing roll.
           cant = radians 32
           -- FIXED-TAIL DOCTRINE: the tail is a passive stabiliser rigid with
-          -- the fuselage — its incidence is the mounting trim ONLY. The
+          -- the fuselage â€” its incidence is the mounting trim ONLY. The
           -- PITCH stick never actuates the tail: it shifts the WINGS' common
           -- flap-stroke centre (dihedral/anhedral, see Firmware.hs), and the
           -- pitch moment emerges implicitly from the wing forces at their
@@ -676,6 +735,10 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           tailMount = profTailElevatorAngleDeg (fwProfile params)
           fixedFan = wmName model `elem` ["kestrel", "kestrel-light"]
           tailIncidence = tailMount
+          -- Tunable tail authority: 1.0 = full tail; <1 softens the tail's pitch
+          -- damping + static stability together, so a downstroke pitches the
+          -- bird more visibly (test knob; adjust to taste).
+          tailAeroScale = 0.7
           -- The flexible tail is an aeroelastic oscillator: its own lift feeds
           -- the bend load, so a flutter transient (negative aerodynamic
           -- damping) could grow the tip deflection without bound and trip the
@@ -685,13 +748,13 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           tailBendQ0 = clamp (-0.5*mantaTailFlexLen) (0.5*mantaTailFlexLen) (fvTailBendQ state)
           tailBendV0 = clamp (-40) 40 (fvTailBendV state)
           -- The fixed tail samples the SAME one-step-lagged wake as the wings,
-          -- at its root — so it feels the wing's disturbed air while staying
+          -- at its root â€” so it feels the wing's disturbed air while staying
           -- passive (trim incidence only). Sampled once per step (in the
           -- combined batch above) and held constant through the implicit
           -- solve, like the per-strip wake field.
           tailPanel panelBodyRates deltaVelocity side =
             let -- Legacy tail geometry retains its fixed arm and panel
-                -- area (0.85 m arm, 0.0242 m² panel); it is part of the bird,
+                -- area (0.85 m arm, 0.0242 mÂ² panel); it is part of the bird,
                 -- not scaled per planform.
                 arm = Vec3 (-0.85) (side * 0.12) (-0.12 * tan cant)
                 normal = Vec3 0 (side * sin cant) (cos cant)
@@ -701,7 +764,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
                 -- i.e. a *direct* change of panel incidence (no sin/cos here).
                 -- The projection onto body yaw/pitch axes is already done by the
                 -- panel normal below; folding sin(cant)/cos(cant) into the
-                -- incidence double-projects and throttles the rudder by sin²(cant).
+                -- incidence double-projects and throttles the rudder by sinÂ²(cant).
                 incidence = radians (tailIncidence
                                       - side * 30 * rudderNorm)
                 (fx, fn) = tailSurface 0.0242 incidence (x flow) normalFlow
@@ -709,7 +772,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
             in (panelForce, crossVec arm panelForce)
           fanAt rates deltaVelocity = kestrelTailLoads tailIncidence (addVec (addVec deltaVelocity (originVelocity rates)) (scaleVec (-1) tailWakeVelocity)) rates
           -- The flexible tail's deflected geometry only depends on the step's
-          -- clamped (q, v) and the elevator trim — build it once per step and
+          -- clamped (q, v) and the elevator trim â€” build it once per step and
           -- let every Newton residual evaluation run the cheap flow-only path.
           mantaTailStatic = if isManta && finite tailBendQ0 && finite tailBendV0
             then Just (mantaFlexibleTailStatic tailBendQ0 tailBendV0 tailIncidence)
@@ -718,9 +781,9 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
             Just st -> fst (mantaFlexibleTailFields st (addVec (addVec deltaVelocity (originVelocity rates)) (scaleVec (-1) tailWakeVelocity)) rates)
             Nothing -> mantaTailLoads tailIncidence (addVec (addVec deltaVelocity (originVelocity rates)) (scaleVec (-1) tailWakeVelocity)) rates
           panelsAt rates deltaVelocity
-            | fixedFan  = [(tailFieldForce f,tfMoment f) | f <- fanAt rates deltaVelocity]
-            | isManta   = [(tailFieldForce f,tfMoment f) | f <- mantaFanAt rates deltaVelocity]
-            | otherwise = map (tailPanel rates deltaVelocity) [-1,1]
+            | fixedFan  = [(scaleVec tailAeroScale (tailFieldForce f), scaleVec tailAeroScale (tfMoment f)) | f <- fanAt rates deltaVelocity]
+            | isManta   = [(scaleVec tailAeroScale (tailFieldForce f), scaleVec tailAeroScale (tfMoment f)) | f <- mantaFanAt rates deltaVelocity]
+            | otherwise = [(scaleVec tailAeroScale f, scaleVec tailAeroScale m) | (f,m) <- map (tailPanel rates deltaVelocity) [-1,1]]
           -- Include the tail in the same implicit roll solve as the wings.
           -- Holding its damping at the old rate can reverse roll too far when
           -- the small fuselage inertia is exposed during a wing transition.
@@ -746,7 +809,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- The spatial solve carries the full mass matrix (dry + added air)
           -- and true gravity. The force handed to the host is the solved
           -- inertial acceleration of the TOTAL mass plus its weight: the host
-          -- integrates its dry mass and receives the complete exchange — no
+          -- integrates its dry mass and receives the complete exchange â€” no
           -- separate support/recoil correction exists any more.
           force = addVec (scaleVec (totalMass/dt) velocityDeltaNext) (scaleVec (totalMass*9.81) bodyUp)
           -- Equivalent dry-host loads reproduce the solved spatial impulse.
@@ -754,7 +817,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           -- that solve. Preserve the ABI's origin-to-CG shift convention by
           -- adding cg cross surfaceForce here; the host removes it once.
           -- The ROLL component drives the rigid wing plane + fuselage; the
-          -- roll impulse is the solved spatial momentum — never added twice.
+          -- roll impulse is the solved spatial momentum â€” never added twice.
           -- hostInertia is already about the host CG, exactly as in the
           -- spatial system. A shoulder-height parallel-axis addition here
           -- amplifies the returned acceleration and breaks impulse matching.
@@ -824,7 +887,7 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           output = VehicleOutput force moment power maximumSeparation (-1) 0
       in (output, nextState)
 
--- ── Gearbox propulsion ───────────────────────────────────────────────
+-- â”€â”€ Gearbox propulsion â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 --
 -- A single motor/gearbox spins a crank that flaps BOTH wings on a fixed
 -- linkage: identical flap angle and rate, no wing differential, amplitude and
@@ -870,7 +933,7 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
           -- so the crank wound up unloaded and drove the flap velocity to ~110 rad/s,
           -- blowing the aero forces past the sanity cap. The motor holds the cadence
           -- against the wing load; that resistance is charged to the DIHEDRAL
-          -- backdrive (below) and the motor current — not to cadence jitter, which
+          -- backdrive (below) and the motor current â€” not to cadence jitter, which
           -- would make an instantaneous work-conserving load term stall/restart the
           -- crank every stroke.
           crankSpinTau = 0.08
@@ -1110,21 +1173,21 @@ zeroOutput flags = VehicleOutput zeroVec zeroVec 0 0 (-1) flags
 -- the wing's chord strips reduce to when the geometry is fixed and aeroelastic
 -- state is frozen: a surface with a lift curve (perpendicular to local flow)
 -- and a drag polar (opposing it), both charged at the panel's own lever arm so
--- every moment is a real force × arm — never an added torque. The wing's
+-- every moment is a real force Ã— arm â€” never an added torque. The wing's
 -- flapping/aeroelastic 'stepStrip' is the general case (16 strips + membrane
 -- camber + LEV/rotational lift); a rigid tail or body panel is the degenerate
 -- case (one strip, frozen shape) and only needs this slender-body polar.
 data PanelPolar = PanelPolar
-  { ppClSlope     :: Double -- ^ sin(2α) lift-curve amplitude (≈1.1 flat plate, ≈0.45 round body)
+  { ppClSlope     :: Double -- ^ sin(2Î±) lift-curve amplitude (â‰ˆ1.1 flat plate, â‰ˆ0.45 round body)
   , ppCdProfile   :: Double -- ^ profile / skin-friction drag
-  , ppCdInducedK  :: Double -- ^ drag-due-to-lift factor (multiplies cl²)
-  , ppCdPressureK :: Double -- ^ crossflow pressure-drag factor (multiplies sin²α)
+  , ppCdInducedK  :: Double -- ^ drag-due-to-lift factor (multiplies clÂ²)
+  , ppCdPressureK :: Double -- ^ crossflow pressure-drag factor (multiplies sinÂ²Î±)
   }
 
 -- | Rigid lifting-panel force. Returns @(chordForce, normalForce)@ for a panel
 -- of area @area@ at incidence @incidence@ seeing chordwise flow @chordVelocity@
--- and normal flow @normalVelocity@. cl = clSlope·sin(2α); cd = profile +
--- induced·cl² + pressure·sin²α. The pressure term is REAL drag — charged as
+-- and normal flow @normalVelocity@. cl = clSlopeÂ·sin(2Î±); cd = profile +
+-- inducedÂ·clÂ² + pressureÂ·sinÂ²Î±. The pressure term is REAL drag â€” charged as
 -- drag (opposing flow), never folded into the lift, so a passive surface
 -- cannot create energy.
 panelSurface :: PanelPolar -> Double -> Double -> Double -> Double -> (Double, Double)
@@ -1261,7 +1324,7 @@ membranePatchField static flowAt (patchArea, normal, chordDir, position) =
       -- Use Helmbold's lifting-surface denominator, 2+sqrt(4+AR^2),
       -- instead of the higher-AR lifting-line approximation AR+2.
       -- The fan is a single membrane over a few carbon spars (no feather
-      -- gaps, no holes) — treat it as the solid polygon it is: no
+      -- gaps, no holes) â€” treat it as the solid polygon it is: no
       -- efficiency discount. Compare against the independent AVL fan.
       fanSlope = finiteWingLiftSlope aspect * (aspect+2)/(2+sqrt(4+aspect*aspect))
       cl = (1-separation)*max (-1.9) (min 1.9 (fanSlope*alphaEff))
@@ -1276,7 +1339,7 @@ membranePatchField static flowAt (patchArea, normal, chordDir, position) =
       -- couple from the displaced circulation force. Moment is no longer
       -- just r_area cross totalForce. Wrench power includes this couple.
       -- Undercambered body: the cambered mean line adds a nose-down pitching
-      -- couple Cm0 = -π·f/c·(1-reflex) about the span axis. Section Cm is
+      -- couple Cm0 = -Ï€Â·f/cÂ·(1-reflex) about the span axis. Section Cm is
       -- positive nose-up; +Y rotates the nose DOWN here (body +x fwd, +z up),
       -- so negate the coefficient into the span axis. Flat surfaces (camber 0)
       -- contribute nothing and keep the legacy membrane wrench unchanged.
@@ -1338,9 +1401,9 @@ kestrelTailLoads incidenceDeg =
 
 -- AetherManta lifting body (SVG "fuselage membrane"), a slight UNDERcambered
 -- airfoil rather than a flat plate. Incidence is 0: the body is the reference
--- plane gliding at the bird's own angle of attack — the manta-ray glide, sized
+-- plane gliding at the bird's own angle of attack â€” the manta-ray glide, sized
 -- exactly like the disc (0.0407 m2, AR ~1.05). The cambered mean line carries
--- a built-in lift at zero incidence (cl0 = fanSlope·2·f/c) and a nose-down
+-- a built-in lift at zero incidence (cl0 = fanSlopeÂ·2Â·f/c) and a nose-down
 -- pitching couple, so the body planes like a real cambered surface.
 -- The incidence-0 geometry is session-constant, so its static part is a shared
 -- CAF; each evaluation is pure flow arithmetic.
@@ -1364,10 +1427,10 @@ mantaTailLoads incidenceDeg =
   membraneLoadsFrom (cachedMembraneStatic mantaTailOutline mantaTailRootX mantaTailSamples incidenceDeg)
 
 -- ---------------------------------------------------------------------------
--- AetherManta FLEXIBLE tail: a root-clamped Euler–Bernoulli cantilever that
+-- AetherManta FLEXIBLE tail: a root-clamped Eulerâ€“Bernoulli cantilever that
 -- bends out of plane under its own aerodynamic + inertial load. The first
 -- bending mode is integrated as a modal oscillator (the same implicit midpoint
--- as the wing's bend/twist), so the tail is physically flexible — its local
+-- as the wing's bend/twist), so the tail is physically flexible â€” its local
 -- incidence, force distribution and lever arms all change as it whips. The
 -- rigid mantaTailLoads above is the frozen-shape limit (infinite stiffness).
 -- ---------------------------------------------------------------------------
@@ -1400,10 +1463,10 @@ mantaTailChordAtX x0 = 2 * upperY x0
           | otherwise = go rest
         go _ = 0
 
--- | Bending stiffness @EI@ [N·m²] at a station of local chord @c@: a pure
+-- | Bending stiffness @EI@ [NÂ·mÂ²] at a station of local chord @c@: a pure
 -- foam membrane (no carbon spine). A flat plate bending out of plane has
--- EI ∝ chord (E·t³·c/12), so the tail is stiffest where it is widest and
--- tapers to (near) zero at the tip — the tip is the softest station and
+-- EI âˆ chord (EÂ·tÂ³Â·c/12), so the tail is stiffest where it is widest and
+-- tapers to (near) zero at the tip â€” the tip is the softest station and
 -- whips, concentrating the deflection outboard instead of kinking at the root.
 mantaTailBendEI :: Double -> Double
 mantaTailBendEI chord = max 1.0e-6 (mantaTailFoamYoungs * mantaTailMembraneThickness^3 / 12 * max 0 chord)
@@ -1413,7 +1476,7 @@ mantaTailFoamYoungs = 20e6       -- depron-like foam [Pa]
 mantaTailMembraneThickness :: Double
 mantaTailMembraneThickness = 2.5e-3 -- membrane thickness [m]
 mantaTailArealDensity :: Double
-mantaTailArealDensity = 0.04     -- kg/m² (foam + film)
+mantaTailArealDensity = 0.04     -- kg/mÂ² (foam + film)
 mantaTailDampingRatio :: Double
 mantaTailDampingRatio = 0.04
 
@@ -1474,7 +1537,7 @@ mantaTailPatchFlex =
 -- | Per-step static geometry of the flexible tail: the deflected patch
 -- positions, local normals/chord directions and bend-velocity offsets at the
 -- step's clamped @(q, v)@. Constant during the implicit solve's residual
--- evaluations — the per-evaluation work is pure flow arithmetic (no sin/cos,
+-- evaluations â€” the per-evaluation work is pure flow arithmetic (no sin/cos,
 -- no outline re-projection). @q@ is the tip deflection [m], @v@ the tip rate.
 data MantaTailStatic = MantaTailStatic
   { mtsMembrane :: MembraneStatic
@@ -1505,8 +1568,8 @@ mantaFlexibleTailStatic q v incidenceDeg =
       [ (phi, patchArea, positionDeflected, nLocal, chordLocal, deflectVelocity)
       | ((patchArea, px, py), (phi, dphi)) <- zip mantaTailSamples mantaTailPatchFlex
       , let position = point px py
-            -- Local bend: the spine deflects w = q·φ(s) along the local normal
-            -- and the section tilts by θ = q·φ'(s); the local surface incidence
+            -- Local bend: the spine deflects w = qÂ·Ï†(s) along the local normal
+            -- and the section tilts by Î¸ = qÂ·Ï†'(s); the local surface incidence
             -- is therefore reduced (tip-up bend opposes the positive-incidence
             -- droop convention of the rigid membrane).
             theta = q * dphi
@@ -1535,7 +1598,7 @@ mantaFlexibleTailFields static velocity rates =
 -- | Round lifting-body polar.
 -- lift than a flat plate (its sides/top are curved, so the Kutta condition is
 -- soft) but it still weathervanes through the crossflow pressure term. Lift
--- slope ≈0.45 is about half the flat plate, matching slender-body theory.
+-- slope â‰ˆ0.45 is about half the flat plate, matching slender-body theory.
 -- ppCdInducedK is halved in step with the wing span-efficiency calibration:
 -- the rigid panels pay the same reduced cost-of-lift, so their aft-CP pitch
 -- restoring force is not fought by its own circulation drag either.
@@ -1546,9 +1609,9 @@ bodyLiftPolar = PanelPolar 0.45 0.034 0.05 2.5
 -- is kept small for the same reason as the fan's: the body must not act like
 -- a fin. Its force at fuselageAftArm gives a mild yaw-rate damping through
 -- the crossflow pressure term without steering the nose into every sideslip.
--- WEATHER-VANE SOFTENED (0.15→0.07 lift slope, 1.20→0.55 crossflow pressure):
+-- WEATHER-VANE SOFTENED (0.15â†’0.07 lift slope, 1.20â†’0.55 crossflow pressure):
 -- the original fin-like damping was so strong that full rudder (one wing
--- stopped, the other doubled) still produced only ~0.001 rad/s of yaw — the
+-- stopped, the other doubled) still produced only ~0.001 rad/s of yaw â€” the
 -- bird was effectively glued to its heading and could not turn. Halving the
 -- side panel's lateral response restores proportional yaw authority while the
 -- remaining damping still resists gust weather-vaning.
@@ -1556,7 +1619,7 @@ kestrelSidePolar :: PanelPolar
 kestrelSidePolar = bodyLiftPolar { ppClSlope = 0.15, ppCdPressureK = 1.20 }
 
 
--- ── Live free-wake coupling ───────────────────────────────────────────
+-- â”€â”€ Live free-wake coupling â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 -- The wake (Wake.hs) is a finite-core Biot-Savart vortex system shed by bound-
 -- circulation change. Its induced velocity enters the strip flow one step
 -- lagged (explicit), and the wake is advanced each step from the just-solved
@@ -1580,7 +1643,7 @@ injectWakeKernelCombined wake left right tailPoint =
 
 -- | Wake-induced velocity injection honoring the free-wake fidelity tier.
 -- Full runs the batched Biot-Savart kernel; coarse/off skip it and leave the
--- strips' induced velocity at zero — the near-wake downwash collapses to the
+-- strips' induced velocity at zero â€” the near-wake downwash collapses to the
 -- finite-wing polar already carried in induced drag.
 injectWakeForModel :: Int -> Wake -> [StripState] -> [StripState] -> Vec3
                   -> ([StripState], [StripState], Vec3)
@@ -1590,9 +1653,9 @@ injectWakeForModel model wake left right tailPoint
  where zeroed = map (\s -> s { stripWakeVelocity = zeroVec })
 
 -- | Bound circulation per strip, signed so both wings shed consistent spanwise
--- vorticity: Γ = Cl·V·c/2 with Cl the stored Wagner circulatory coefficient,
--- signed by the side (right = +Y span = +, left = −Y span = −). The shed loop
--- sits at the trailing edge (AC is at −¼c, TE at −c, both aft of the LE).
+-- vorticity: Î“ = ClÂ·VÂ·c/2 with Cl the stored Wagner circulatory coefficient,
+-- signed by the side (right = +Y span = +, left = âˆ’Y span = âˆ’). The shed loop
+-- sits at the trailing edge (AC is at âˆ’Â¼c, TE at âˆ’c, both aft of the LE).
 wakeSectionsForSide :: WingModel -> Double -> Double -> [StripResult] -> [WakeSection]
 wakeSectionsForSide model side spanM results =
   zipWith section (wmStations model) results
@@ -1610,7 +1673,7 @@ wakeSectionsForSide model side spanM results =
 -- | Advance the wake one step using the just-solved left/right strip results.
 -- | Mean per-strip wind delta (local wind minus body-origin wind, body frame)
 -- for one wing. This is the extra air motion at that wing that convects its
--- own wake — the per-wing wake drift that lets the inside/outside wing in a
+-- own wake â€” the per-wing wake drift that lets the inside/outside wing in a
 -- turn, or a gusted wing, trail its vortices differently.
 meanWindDelta :: [StripResult] -> Vec3
 meanWindDelta results =
@@ -1629,7 +1692,7 @@ advanceVehicleWake model dt originVelocity bodyRates spanM old leftResults right
     old
 
 -- | Advance the live wake unless the fidelity tier is "off" (no shedding, no
--- loops — the induced field is closed-form). Coarse/full both shed loops so the
+-- loops â€” the induced field is closed-form). Coarse/full both shed loops so the
 -- F5 visualization stays alive; only full injects the field back (see
 -- 'injectWakeForModel').
 advanceVehicleWakeForModel :: Int -> WingModel -> Double -> Vec3 -> Vec3 -> Double -> Wake
@@ -1646,8 +1709,8 @@ advanceVehicleWakeForModel model m dt ov br spanM old l r
 fuselageAftArm :: Vec3
 fuselageAftArm = Vec3 (-0.28) 0 0
 
--- | Aft-body side/top projected area [m²] used as the lifting-body reference
--- (≈0.21 m behind the CG × 0.03 m body height/width; the cross-section is
+-- | Aft-body side/top projected area [mÂ²] used as the lifting-body reference
+-- (â‰ˆ0.21 m behind the CG Ã— 0.03 m body height/width; the cross-section is
 -- ~square so side and top are equal).
 fuselageAftArea :: Double
 fuselageAftArea = 0.0063

@@ -68,6 +68,7 @@ bool FBorn2FlapMathBridge::Load()
         SetMassFrameHook = &::b2f_math_set_mass_frame;
         SetWingCamberBiasHook = &::b2f_math_set_wing_camber_bias;
         SetSolverQualityHook = &::b2f_math_set_solver_quality;
+        SetWakeResolutionHook = &::b2f_math_set_wake_resolution;
         SetAeroDetailHook = &::b2f_math_set_aero_detail;
         SetWakeModelHook = &::b2f_math_set_wake_model;
         GetTailFields = &::b2f_math_get_tail_fields;

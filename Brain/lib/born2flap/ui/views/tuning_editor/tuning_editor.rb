@@ -35,7 +35,7 @@ module Born2Flap
 
         FLIGHT_PROFILES = %w[CRUISE THERMAL AEROBATIC CALM].freeze
 
-        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated].freeze
+        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated bird.dune].freeze
 
         # Dossier for the selected craft, in BIRD_KEYS order. Mirrors the native
         # C++ flight-desk dossier (name, role, full wingspan, dry mass).
@@ -49,7 +49,8 @@ module Born2Flap
           { name: "AETHER MANTA",   role: "broad-fin flyer",     span: "0.95 m", mass: "29 g" },
           { name: "ARTICULATED KESTREL", role: "articulated falcon", span: "1.10 m", mass: "50 g" },
           { name: "GEARBOX KESTREL",     role: "one-motor crank",  span: "1.10 m", mass: "50 g" },
-          { name: "GEARBOX ARTICULATED", role: "crank + wrist fold", span: "1.10 m", mass: "50 g" }
+          { name: "GEARBOX ARTICULATED", role: "crank + wrist fold", span: "1.10 m", mass: "50 g" },
+          { name: "DUNE", role: "four-wing dragonfly", span: "0.84 m", mass: "100 g" }
         ].freeze
 
         def self.craft_info_text(index)
@@ -254,7 +255,7 @@ module Born2Flap
             is_gearbox: is_gearbox,
             # A gearbox bird has no servos: swap the SERVO tab for a MOTOR tab.
             tabs: TABS.map { |k| (is_gearbox && k == 'SERVO') ? I18n.t('tab.motor', lang: lang) : I18n.t(TAB_KEYS[k], lang: lang) },
-            birds: BIRD_KEYS.zip(CRAFT_INFO).map { |k, c| "#{I18n.t(k, lang: lang)} · #{c[:span]}" },
+            birds: BIRD_KEYS.each_with_index.map { |k, i| "#{I18n.t(k, lang: lang)} · #{CRAFT_INFO[i][:span]}" },
             profiles: FLIGHT_PROFILES.map { |k| I18n.t(PROFILE_KEYS[k], lang: lang) },
             profile_index: profile_index,
             bird_model: locals.fetch(:bird_model, 0), craft_info: self.class.craft_info_text(locals.fetch(:bird_model, 0)),

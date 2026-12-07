@@ -229,6 +229,12 @@ data FirmwareParams = FirmwareParams
   , fwRudderRollWeight:: !Double  -- 0..100
   , fwAnchorGain      :: !Double  -- 0..100 beat-locking stiffness
   , fwCadenceGain     :: !Double  -- 0..100 (used only in Zephyrus path)
+    -- ── Four-wing (two wing-pair) mixer extensions ────────────────────────
+    -- Only the Dune ornithopter reads these; a two-wing bird ignores them.
+  , fwPhaseShiftDeg     :: !Double  -- ^ front↔back wing-beat phase shift [deg], back leads when positive
+  , fwBackStrokeScale   :: !Double  -- ^ back-pair stroke amplitude as % of the front pair (0..100)
+  , fwBackCentreDeg     :: !Double  -- ^ back-pair flap centre trim offset [deg] on top of the common centre
+  , fwBackAileronScale  :: !Double  -- ^ back-pair share of the aileron differential (0..100; 50 = equal)
   } deriving stock (Eq, Show)
 
 defaultFirmwareParams :: FirmwareParams
@@ -246,6 +252,10 @@ defaultFirmwareParams = FirmwareParams
   , fwRudderRollWeight = 0
   , fwAnchorGain = anchorGainDefault
   , fwCadenceGain = cadenceGainDefault
+  , fwPhaseShiftDeg = 0
+  , fwBackStrokeScale = 100
+  , fwBackCentreDeg = 0
+  , fwBackAileronScale = 100
   }
 
 -- Servo no-load slew rate [deg/s] from the ms-per-60° selection.
@@ -299,6 +309,11 @@ data MixerOutput = MixerOutput
   , mixRightWingDeg    :: !Double   -- right wing servo command (deg)
   , mixLeftFlapDevDeg  :: !Double   -- left flap deviation from neutral (deg)
   , mixRightFlapDevDeg :: !Double   -- right flap deviation from neutral (deg)
+    -- ── Back wing pair (four-wing ornithopters only) ──────────────────────
+  , mixBackLeftWingDeg    :: !Double  -- back-left wing servo command (deg)
+  , mixBackRightWingDeg   :: !Double  -- back-right wing servo command (deg)
+  , mixBackLeftFlapDevDeg :: !Double  -- back-left flap deviation (deg)
+  , mixBackRightFlapDevDeg:: !Double  -- back-right flap deviation (deg)
   , mixRudderUs        :: !Double   -- crest rudder command (µs)
   , mixStrokeFerL      :: !Double   -- 0..8 post-mix downstroke ferocity (L)
   , mixReturnFerL      :: !Double   -- 0..8 post-mix upstroke ferocity (L)
@@ -396,6 +411,14 @@ glideBranch prof aileronNorm elevatorNorm rc params state _dt =
       travelScale = min 1 (80 / max 1e-9 (abs common + abs aileronDiff))
       left = travelScale * (common - aileronDiff)
       right = travelScale * (common + aileronDiff)
+      -- Back pair (four-wing): the same common trim plus a per-pair centre
+      -- offset, and its own share of the aileron differential. Static, so the
+      -- beat phase shift is irrelevant here.
+      backCommon = common + fwBackCentreDeg params
+      backAileronDiff = aileronDiff * (fwBackAileronScale params * 0.01)
+      backTravelScale = min 1 (80 / max 1e-9 (abs backCommon + abs backAileronDiff))
+      backLeft = backTravelScale * (backCommon - backAileronDiff)
+      backRight = backTravelScale * (backCommon + backAileronDiff)
       rudderMix = clamp (-1) 1 (rudderNorm * fwRudderYawWeight params * 0.01
                                 + aileronNorm * fwRudderRollWeight params * 0.01)
       output = MixerOutput
@@ -403,6 +426,9 @@ glideBranch prof aileronNorm elevatorNorm rc params state _dt =
         , mixLeftWingDeg = neutralAngleDeg - left * angularMultiplier
         , mixRightWingDeg = neutralAngleDeg + right * angularMultiplier
         , mixLeftFlapDevDeg = left, mixRightFlapDevDeg = right
+        , mixBackLeftWingDeg = neutralAngleDeg - backLeft * angularMultiplier
+        , mixBackRightWingDeg = neutralAngleDeg + backRight * angularMultiplier
+        , mixBackLeftFlapDevDeg = backLeft, mixBackRightFlapDevDeg = backRight
         , mixRudderUs = 1500 + rudderMix * 500
         , mixStrokeFerL = 0, mixReturnFerL = 0
         , mixPhase = oscPhase (fwOscillator state)
@@ -579,13 +605,37 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
 
       degL = amplitudeL * pulseL
       degR = amplitudeR * pulseR
-
+     
+      -- Back pair (four-wing): the SAME stroke arc, phase-shifted by the
+      -- firmware knob, with its own amplitude scale, centre trim and aileron
+      -- share. The oscillator advances once — the back wings ride the same
+      -- cadence at a shifted phase (a second physical oscillator, not a
+      -- re-shaped wave), which is exactly the dragonfly's front/back counter-
+      -- beat.
+      backPhase = phase + fwPhaseShiftDeg params * pi / 180
+      backScale = fwBackStrokeScale params * 0.01
+      backAmpL = amplitudeL * backScale
+      backAmpR = amplitudeR * backScale
+      backPulseL = shapeWave backPhase strokeFerL returnFerL reversalL
+                     (profFerocityShapeMix prof) (strokeSkewEff + rollSkew) (returnSkewEff - rollSkew)
+      backPulseR = shapeWave backPhase strokeFerR returnFerR reversalR
+                     (profFerocityShapeMix prof) (strokeSkewEff - rollSkew) (returnSkewEff + rollSkew)
+      backDegL = backAmpL * backPulseL
+      backDegR = backAmpR * backPulseR
+      backDiff = differential * (fwBackAileronScale params * 0.01)
+      backCentreL = commonCentre + fwBackCentreDeg params - backDiff
+      backCentreR = commonCentre + fwBackCentreDeg params + backDiff
+     
       -- Convert the COMPLETE mixed shaft command into mirrored physical flap
       -- coordinates. The old ABI path discarded every centre/position term.
       left = clamp (-80) 80 (degL + centreL)
       right = clamp (-80) 80 (degR + centreR)
       angleLeft = neutralAngleDeg - left * angularMultiplier
       angleRight = neutralAngleDeg + right * angularMultiplier
+      backLeft = clamp (-80) 80 (backDegL + backCentreL)
+      backRight = clamp (-80) 80 (backDegR + backCentreR)
+      backAngleLeft = neutralAngleDeg - backLeft * angularMultiplier
+      backAngleRight = neutralAngleDeg + backRight * angularMultiplier
 
       -- Crest rudder (SERVO_2WING_1RUD).
       rudderMix = clamp (-1) 1
@@ -610,6 +660,10 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
         , mixRightWingDeg = angleRight
         , mixLeftFlapDevDeg = left
         , mixRightFlapDevDeg = right
+        , mixBackLeftWingDeg = backAngleLeft
+        , mixBackRightWingDeg = backAngleRight
+        , mixBackLeftFlapDevDeg = backLeft
+        , mixBackRightFlapDevDeg = backRight
         , mixRudderUs = rudderUs
         , mixStrokeFerL = strokeFerL
         , mixReturnFerL = returnFerL

@@ -39,7 +39,9 @@ enum class ETuningField : uint8
     LeftWingCamberBias, RightWingCamberBias,
     ShoulderLeverArm, HandWingLeverArm, WristSpringSoftness,
     GearboxFlapAmplitude, GearboxFlapDihedral, GearboxElevonAngle,
-    GearboxMotor, GearboxGearRatio, Count
+    GearboxMotor, GearboxGearRatio,
+    PhaseShift, BackStrokeScale, BackCentre, BackAileronScale,
+    Count
 };
 // RC channels drive the native actuators. All forces and moments are aerodynamic.
 UCLASS()
@@ -93,7 +95,9 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     int32 DefaultBirdModel() const;
     // The articulated kestrel (7) flies the common kestrel (2) aerodynamics: the
     // wrist spring is a passive visual/kinematic joint on top of the same model.
-    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9) ? 2 : BirdModel; }
+    // The Dune ornithopter (10) flies the four-wing dragonfly model (physics id 7),
+    // two wing pairs (front + back) on four distinct mount points, no tail.
+    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9) ? 2 : (BirdModel==10) ? 7 : BirdModel; }
     bool IsPterosaur() const { return BirdModel==5; }
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetWingPaint(UTexture2D* Texture);
@@ -339,6 +343,15 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRightWrist;
     UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedLeftElevon;
     UPROPERTY() TObjectPtr<USceneComponent> GearboxArticulatedRightElevon;
+    // Dune ornithopter (model 10): a four-wing helicopter-dragonfly — two wing
+    // pairs (front + back) on four distinct mount points, no tail, each wing a
+    // long narrow tapered membrane. The front pair mounts forward (+x) back-
+    // swept; the back pair mounts aft (-x) forward-swept, counter-rotating.
+    UPROPERTY() TObjectPtr<USceneComponent> DuneRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> DuneFrontLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> DuneFrontRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> DuneBackLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> DuneBackRightShoulder;
     // Chained whip segments of the manta tail (root -> tip), driven per-frame.
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
     // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
@@ -629,7 +642,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     bool bCoupledThrottle = true;
     FVector MouseGains = FVector(1, -1, 1);
     int32 BirdModel = 0;
-    float BodyMassKg = 0.050f;
+    float BodyMassKg = 0.065f;
     float CgOffsetMm = 0.f;
     double CgPitchMomentCorrection = 0;
     B2F_TuningConfig Tuning{};
@@ -669,6 +682,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void SaveTuningPreference(ETuningField Field);
     void LoadFlightPreferences();
     float Throttle = 0, RollInput = 0, YawInput = 0, PitchInput = 0, LeftFlap = 0, RightFlap = 0, BatterySoc = 1;
+    float BackLeftFlap = 0, BackRightFlap = 0;   // Dune back-pair flap (phase-shifted by the quad-wing firmware)
     // Articulated common kestrel wrist-spring state (model 7 only). The hinge
     // axis is parallel to the centreline (roll about the forward X axis); the
     // reserved yaw is the hook for future birds with a deviating axis.

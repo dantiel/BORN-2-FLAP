@@ -6,7 +6,7 @@ import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Airframe
 import Born2Flap.Math.Vehicle
 import Born2Flap.Math.LiftField (PressureField(..))
-import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel, mkWingModelN)
+import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel, duneModel, duneBackModel, mkWingModelN)
 import Born2Flap.Math.Planform (shapeChord, shapeTwistRad)
 import Born2Flap.Math.PhaseEnvelope (phaseEnvelope, phaseCoverage)
 import Born2Flap.Math.ResponsePhase (rpPhaseError)
@@ -23,7 +23,7 @@ import Born2Flap.Math.Servo
 import Born2Flap.Math.Motor
   ( PropulsionType(..), MotorSpec(..), defaultMotorSpec
   , GearboxConfig(..), defaultGearboxConfig )
-import Control.Exception (SomeException, catch)
+import Control.Exception (SomeException, catch, evaluate)
 import Data.IORef
 import Data.List (intercalate)
 import Data.Int (Int32)
@@ -54,6 +54,7 @@ foreign export ccall "hs_b2f_math_get_model_mass_kg" b2f_math_get_model_mass_kg 
 foreign export ccall "hs_b2f_math_load_model" b2f_math_load_model :: CString -> IO Int32
 foreign export ccall "hs_b2f_math_set_wing_model_by_name" b2f_math_set_wing_model_by_name :: Ptr () -> CString -> IO Int32
 foreign export ccall "hs_b2f_math_get_model_count" b2f_math_get_model_count :: IO Word32
+foreign export ccall "hs_b2f_math_prime_models" b2f_math_prime_models :: IO ()
 foreign export ccall "hs_b2f_math_get_model_name" b2f_math_get_model_name :: Word32 -> Ptr CChar -> Word32 -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_shape" b2f_math_get_wing_shape :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_propulsion" b2f_math_set_propulsion :: Ptr () -> Word32 -> Ptr () -> Double -> Double -> Double -> IO Int32
@@ -673,7 +674,7 @@ b2f_math_get_wing_forces contextPointer capacity leftPointer rightPointer
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 b2f_math_abi_version :: IO Word32
-b2f_math_abi_version = pure 31
+b2f_math_abi_version = pure 32
 
 b2f_math_runtime_init :: IO Int32
 b2f_math_runtime_init = pure 1
@@ -744,7 +745,8 @@ data FwContext = FwContext
   , fwcServo      :: !ServoSpec
   , fwcBattery    :: !BatterySpec
   , fwcState      :: !FirmwareVehicleState
-  , fwcModel      :: !WingModel  -- ^ the bird's physical model (wing + carbon rods)
+  , fwcModel      :: !WingModel  -- ^ the bird's physical model (front wing pair + carbon rods)
+  , fwcModelBack  :: !(Maybe WingModel)  -- ^ second (back) wing pair for four-wing ornithopters
   , fwcMass :: !Double
   }
 
@@ -790,6 +792,10 @@ data TuningConfig = TuningConfig
   , tgThrottleSkewRateMix :: !Double  -- ^ throttle slew→stroke skew rate feedback [0..100] (ABI v20)
   , tgAileronSkewRateMix :: !Double  -- ^ aileron slew→L/R skew rate feedback [0..100] (ABI v20)
   , tgElevatorFerocityMix :: !Double  -- ^ elevator→stroke/return ferocity asymmetry [0..100] (ABI v20)
+  , tgPhaseShiftDeg       :: !Double  -- ^ front↔back wing-beat phase shift [deg], back leads when + (ABI v32)
+  , tgBackStrokeScale     :: !Double  -- ^ back-pair stroke amplitude as % of front [0..100] (ABI v32)
+  , tgBackCentreDeg       :: !Double  -- ^ back-pair flap centre trim [deg] (ABI v32)
+  , tgBackAileronScale    :: !Double  -- ^ back-pair share of aileron differential [0..100] (ABI v32)
   }
 
 b2f_math_create_firmware_vehicle :: Ptr () -> IO (Ptr ())
@@ -819,7 +825,7 @@ b2f_math_create_firmware_vehicle configPointer = do
             , profRudderAmplitudeDiff = 100, profRudderFerocityRange = 20
             , profAileronScale = 10, profElevatorScale = 55 }
         }
-      context = FwContext flightParams servo battery defaultFirmwareVehicleState kestrelModel 0.050
+      context = FwContext flightParams servo battery defaultFirmwareVehicleState kestrelModel Nothing 0.050
   castStablePtrToPtr <$> (newIORef context >>= newStablePtr)
 
 b2f_math_destroy_firmware_vehicle :: Ptr () -> IO ()
@@ -858,24 +864,56 @@ b2f_math_set_wing_model contextPointer modelId
       contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
       context <- readIORef contextRef
       let model = modelById modelId
-      writeIORef contextRef context { fwcModel = model, fwcMass = wmMassKg model }
+          backModel = if modelId == 7 then Just duneBackModel else Nothing
+      writeIORef contextRef context { fwcModel = model, fwcMass = wmMassKg model, fwcModelBack = backModel }
       pure 1
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 
 modelById :: Word32 -> WingModel
-modelById 0 = ravenModel       -- RavenCrow (nature valley)
-modelById 1 = prototypeModel   -- Prototype (training arena)
-modelById 2 = kestrelModel     -- Kestrel / falcon (Shiomori coast)
-modelById 3 = turtleModel      -- Neon turtle (void level)
-modelById 4 = kestrelLightModel -- Kestrel light (25 g, thinner rods, D43S servo)
-modelById 6 = aetherMantaModel -- AetherManta (29 g, 13° horizontal mount, D43S servo)
-modelById _ = kestrelModel     -- unknown ??? safe reference default
+modelById i = go modelByIdTable
+  where
+    go ((k, m) : rest)
+      | i == k    = m
+      | otherwise = go rest
+    go [] = kestrelModel
+
+-- Deliberately an explicit assoc-list scan, not a dense case. Under -O2 the
+-- dense 8-way case compiles to a relative jump table, and GHC's Windows
+-- standalone foreign-library build mis-relocates those 32-bit offsets under
+-- ASLR (crash: read from 0xffffffffffffffff). A list scan lowers to a loop
+-- with no jump table, so -O2 stays safe.
+modelByIdTable :: [(Word32, WingModel)]
+modelByIdTable =
+  [ (0, ravenModel)        -- RavenCrow (nature valley)
+  , (1, prototypeModel)    -- Prototype (training arena)
+  , (2, kestrelModel)      -- Kestrel / falcon (Shiomori coast)
+  , (3, turtleModel)       -- Neon turtle (void level)
+  , (4, kestrelLightModel) -- Kestrel light (25 g, thinner rods, D43S servo)
+  , (6, aetherMantaModel)  -- AetherManta (29 g, 13° horizontal mount, D43S servo)
+  , (7, duneModel)         -- Dune ornithopter (four wings, two pairs, no tail)
+  ]
 
 -- | A model's dry mass by id — the C++ host reads this to set the Chaos body
 -- mass, so per-model mass lives with the model config, never as a C++ constant.
 b2f_math_get_model_mass_kg :: Word32 -> IO Double
 b2f_math_get_model_mass_kg = pure . wmMassKg . modelById
+
+-- | Force the built-in wing-model CAFs (planform resampling, elastic beam/
+-- twist tables, flap inertia) to WHNF at RTS init. In the standalone Windows
+-- foreign-library build the first FFI call that lazily forces a model CAF
+-- (e.g. @get_model_mass_kg 2@ -> @wmMassKg kestrelModel@) corrupts a closure
+-- pointer and fastfails; forcing them here, on a freshly initialised RTS,
+-- keeps the lazy evaluation out of the host's hot path. Cheap and idempotent.
+b2f_math_prime_models :: IO ()
+b2f_math_prime_models = do
+  _ <- mapM (evaluate . wmMassKg) allBuiltins
+  pure ()
+  where
+    allBuiltins =
+      [ ravenModel, prototypeModel, kestrelModel, turtleModel
+      , kestrelLightModel, aetherMantaModel, duneModel, duneBackModel
+      ]
 
 -- | Load a @.b2f-model@ manifest (JSON text) into the runtime catalog, keyed by
 -- the model's @name@. Returns 1 on success (model registered and selectable by
@@ -909,7 +947,8 @@ b2f_math_set_wing_model_by_name contextPointer namePointer
         Nothing -> pure 0
         Just model -> do
           contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
-          modifyIORef' contextRef (\context -> context { fwcModel = model, fwcMass = wmMassKg model })
+          let backModel = if name == "dune" then Just duneBackModel else Nothing
+          modifyIORef' contextRef (\context -> context { fwcModel = model, fwcMass = wmMassKg model, fwcModelBack = backModel })
           pure 1
     failure :: SomeException -> IO Int32
     failure _ = pure 0
@@ -1038,11 +1077,11 @@ b2f_math_reconfigure_firmware_vehicle contextPointer tuningPointer
 
 peekTuning :: Ptr () -> IO TuningConfig
 peekTuning pointer = do
-  values <- mapM (peekElemOff (castPtr pointer :: Ptr CDouble)) [0 .. 27]
-  case map (\(CDouble value) -> value) values of
-    [speed, stall, backdrive, voltage, resistance, capacity, cRating, burstRating, freq, tailElev, glide, ferocity, aileron, elevator, flapCentre, mass, verticalMount, returnFerocity, yawScale, strokeSkew, returnSkew, shapeMix, thrustShapeMix, thrustExpo, aileronSkewMix, throttleSkewRateMix, aileronSkewRateMix, elevatorFerocityMix] ->
-      pure (TuningConfig speed stall backdrive voltage resistance capacity cRating burstRating freq tailElev glide ferocity aileron elevator flapCentre mass verticalMount returnFerocity yawScale strokeSkew returnSkew shapeMix thrustShapeMix thrustExpo aileronSkewMix throttleSkewRateMix aileronSkewRateMix elevatorFerocityMix)
-    _ -> error "unreachable tuning layout"
+ values <- mapM (peekElemOff (castPtr pointer :: Ptr CDouble)) [0 .. 31]
+ case map (\(CDouble value) -> value) values of
+   [speed, stall, backdrive, voltage, resistance, capacity, cRating, burstRating, freq, tailElev, glide, ferocity, aileron, elevator, flapCentre, mass, verticalMount, returnFerocity, yawScale, strokeSkew, returnSkew, shapeMix, thrustShapeMix, thrustExpo, aileronSkewMix, throttleSkewRateMix, aileronSkewRateMix, elevatorFerocityMix, phaseShift, backStroke, backCentre, backAileron] ->
+     pure (TuningConfig speed stall backdrive voltage resistance capacity cRating burstRating freq tailElev glide ferocity aileron elevator flapCentre mass verticalMount returnFerocity yawScale strokeSkew returnSkew shapeMix thrustShapeMix thrustExpo aileronSkewMix throttleSkewRateMix aileronSkewRateMix elevatorFerocityMix phaseShift backStroke backCentre backAileron)
+   _ -> error "unreachable tuning layout"
 
 applyTuning :: TuningConfig -> FwContext -> FwContext
 applyTuning t ctx =
@@ -1088,6 +1127,10 @@ applyTuning t ctx =
         , fwFlapCentreDeg = clampRange (-15) 15 (tgFlapCentreDeg t)
         , fwVerticalMountIncidenceDeg = clampRange (-15) 15 (tgVerticalMountAngleDeg t)
         , fwProfile = profile
+        , fwPhaseShiftDeg = clampRange (-180) 180 (tgPhaseShiftDeg t)
+        , fwBackStrokeScale = clampRange 0 100 (tgBackStrokeScale t)
+        , fwBackCentreDeg = clampRange (-40) 40 (tgBackCentreDeg t)
+        , fwBackAileronScale = clampRange 0 100 (tgBackAileronScale t)
         }
   in ctx { fwcServo = servo, fwcBattery = battery, fwcParams = params, fwcMass = max 0.01 (tgBodyMassKg t), fwcState = (fwcState ctx) {fvTangent=Nothing} }
 
@@ -1109,10 +1152,15 @@ b2f_math_step_firmware_vehicle contextPointer pilotPointer bodyPointer outputPoi
            [piThrottle pilot, piRoll pilot, piPitch pilot, piYaw pilot]
         then pure () else ioError (userError "nonfinite pilot input")
       let rc = pilotToRc pilot
-          (output, nextState) = stepFirmwareVehicleWithMassInertia (fwcMass context) (bodyRollInertia body) (piCoupled pilot) rc (fwcParams context)
-                                  (fwcServo context) (fwcBattery context) (fwcModel context)
-                                  (bodyDelta body) (bodyVel body) (bodyRates body)
-                                  (bodyGroundClearance body) (bodyUp body) (fwcState context)
+          (output, nextState) = case fwcModelBack context of
+            Nothing -> stepFirmwareVehicleWithMassInertia (fwcMass context) (bodyRollInertia body) (piCoupled pilot) rc (fwcParams context)
+                         (fwcServo context) (fwcBattery context) (fwcModel context)
+                         (bodyDelta body) (bodyVel body) (bodyRates body)
+                         (bodyGroundClearance body) (bodyUp body) (fwcState context)
+            Just backModel -> stepFirmwareVehicleQuad (fwcMass context) (bodyRollInertia body) (piCoupled pilot) rc (fwcParams context)
+                         (fwcServo context) (fwcBattery context) (fwcModel context) backModel
+                         (bodyDelta body) (bodyVel body) (bodyRates body)
+                         (bodyGroundClearance body) (bodyUp body) (fwcState context)
       if outputFlags output /= 0
         then pure 0
         else do
@@ -1162,19 +1210,21 @@ pokeFwOutput pointer output state = do
       Vec3 mx my mz = totalMomentNm output
       leftFlap = servoAngleDeg (fvServoLeft state)
       rightFlap = servoAngleDeg (fvServoRight state)
+      backLeftFlap = fvBackPrevFlapL state * 180 / pi
+      backRightFlap = fvBackPrevFlapR state * 180 / pi
       soc = fvBatterySoc state
       pe = fvPhaseEnvelope state
       rp = fvResponsePhase state
       isFlapping = fwWasFlapping (fvFirmware state)
       doubles = [fx, fy, fz, mx, my, mz, totalMechanicalPowerW output
-                , maxSeparation output, leftFlap, rightFlap, soc
+                , maxSeparation output, leftFlap, rightFlap, backLeftFlap, backRightFlap, soc
                 , phaseEnvelope pe, phaseCoverage pe
                 , rpPhaseError rp, fwKGainMod (fvFirmware state)
                 , fvFlapHz state]
       doublePointer = castPtr pointer :: Ptr CDouble
   sequence_ [pokeElemOff doublePointer index (CDouble value) | (index, value) <- zip [0 ..] doubles]
   let flags = if isFlapping then 1 else 0 :: Word32
-  pokeByteOff pointer 128 (CUInt flags)
+  pokeByteOff pointer 144 (CUInt flags)
 
 posOr :: Double -> Double -> Double
 posOr fallback value = if value > 0 then value else fallback

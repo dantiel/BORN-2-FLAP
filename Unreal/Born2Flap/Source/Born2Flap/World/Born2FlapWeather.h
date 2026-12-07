@@ -94,6 +94,10 @@ namespace Born2FlapWeather
     void Save(const FString& Level, const FBorn2FlapConditions& Conditions);
     FString TravelOptions(const FString& Level, const FBorn2FlapConditions& Conditions);
     FVector Wind(const FString& Level, const FBorn2FlapConditions& Conditions, const FVector& P, double Time, Born2FlapWind::FWaveSampler Waves = nullptr);
+    // Cheap wind approximation: base horizontal field + one gust channel. No
+    // obstacle/wave/occlusion terms — used by the thousands of foliage/insect
+    // instances that don't need flight-fidelity wind (see WindAtLite).
+    FVector WindLite(const FString& Level, const FBorn2FlapConditions& Conditions, const FVector& P, double Time);
     float Exposure(const FBorn2FlapConditions& Conditions);
     // The level's base wind heading in degrees (used as the "auto" direction
     // default and by the menu to label the wind-direction override).

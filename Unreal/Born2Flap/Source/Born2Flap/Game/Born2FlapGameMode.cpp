@@ -479,6 +479,10 @@ FVector ABorn2FlapGameMode::WindAt(const FVector& P,double Time) const
     }
     return Born2FlapWeather::Wind(GetLevelId(),Conditions,P,Time,Waves);
 }
+FVector ABorn2FlapGameMode::WindAtLite(const FVector& P,double Time) const
+{
+    return Born2FlapWeather::WindLite(GetLevelId(),Conditions,P,Time);
+}
 void ABorn2FlapGameMode::ApplyConditionsLive(const FBorn2FlapConditions& NewConditions)
 {
     // Live weather desk. Everything weather-sensitive reads GetConditions()
@@ -492,6 +496,10 @@ void ABorn2FlapGameMode::ApplyConditionsLive(const FBorn2FlapConditions& NewCond
 void ABorn2FlapGameMode::BeginPlay()
 {
     Super::BeginPlay();
+
+    // Wind occluders are registered per-level by the level director (e.g. the
+    // Jade Palace in Yunsha). Clear any stale set before the new level builds.
+    Born2FlapWind::ClearOccluders();
 
     // Apply the persisted UI scale before any semantic UI is built (the menu
     // map and every level map run through here), so fonts, spacing and element
@@ -1597,7 +1605,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         auto& S=BrainPreferences;
         bool Changed=true;
         if(Action==TEXT("bird.select")) {
-            const int32 NewModel=FMath::Clamp(FMath::RoundToInt(Value),0,8);
+            const int32 NewModel=FMath::Clamp(FMath::RoundToInt(Value),0,10);
             if(NewModel!=S.BirdModel) {
                 born2flap::MenuSettingsSave(S);              // persist the old model's edits
                 S.BirdModel=NewModel;
@@ -1836,7 +1844,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if (Action == TEXT("bird.select"))
     {
         if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
-            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 9));
+            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 10));
         return;
     }
     if (Action == TEXT("radio.play") || Action == TEXT("radio.volume") || Action == TEXT("radio.mute"))

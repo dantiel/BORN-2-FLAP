@@ -69,6 +69,10 @@ struct FMenuSettings
         Tuning.throttle_skew_rate_mix_percent = 0;
         Tuning.aileron_skew_rate_mix_percent = 0;
         Tuning.elevator_ferocity_mix_percent = 0;
+        Tuning.phase_shift_deg = 0;
+        Tuning.back_stroke_scale = 100;
+        Tuning.back_centre_deg = 0;
+        Tuning.back_aileron_scale = 100;
     }
     // -1 = never explicitly chosen → the level's default bird applies.
     int32 BirdModel = -1;

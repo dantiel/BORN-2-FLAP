@@ -63,6 +63,11 @@ private:
         // nudges; NudgeTimer is the countdown to the next random kick.
         double NudgeTimer = 0.0;
         FVector Steer = FVector::ZeroVector;   // cm/s random steering
+        // Distance-graded wind cache (m/s): near the camera it is re-sampled
+        // every frame from the full field; far away it is a cheap WindLite
+        // approximation re-sampled on a slow cadence. See WindLOD().
+        FVector CachedWind = FVector::ZeroVector;
+        double NextWindSample = 0.0;
     };
     struct FBlade
     {
@@ -70,6 +75,8 @@ private:
         FRotator Base;
         float Scale;
         double Phase;
+        FVector CachedWind = FVector::ZeroVector;   // m/s, distance-graded LOD
+        double NextWindSample = 0.0;
     };
 
     FVector CameraLocation() const;

@@ -78,6 +78,7 @@ encodeWing ws = JObject
   [ ("span_m", JNumber (wsSpanM ws))
   , ("root_height_m", JNumber (wsRootHeightM ws))
   , ("shoulder_m", JNumber (wsShoulderM ws))
+  , ("mount_x_m", JNumber (wsMountX ws))
   , ("mount_angle_deg", JNumber (wsMountAngleDeg ws))
   , ("servo_pitch_deg", JNumber (wsServoPitchDeg ws))
   , ("arm_angle_deg", JNumber (wsArmAngleDeg ws))
@@ -169,12 +170,13 @@ decodeWing value = do
   spanM <- expectNumber "span_m" =<< reqField "span_m" fields
   shoulder <- expectNumber "shoulder_m" =<< reqField "shoulder_m" fields
   rootHeight <- maybe (Right 0.04) (expectNumber "root_height_m") (lookup "root_height_m" fields)
+  mountX <- maybe (Right 0) (expectNumber "mount_x_m") (lookup "mount_x_m" fields)
   mount <- expectNumber "mount_angle_deg" =<< reqField "mount_angle_deg" fields
   servoPitch <- maybe (Right 0) (expectNumber "servo_pitch_deg") (lookup "servo_pitch_deg" fields)
   arm <- expectNumber "arm_angle_deg" =<< reqField "arm_angle_deg" fields
   wingPitch <- maybe (Right 0) (expectNumber "wing_pitch_deg") (lookup "wing_pitch_deg" fields)
   stations <- decodeStations =<< reqField "stations" fields
-  Right (WingShape spanM rootHeight shoulder mount servoPitch arm wingPitch stations)
+  Right (WingShape spanM rootHeight shoulder mountX mount servoPitch arm wingPitch stations)
 
 decodeStations :: JValue -> Either String [ShapeStation]
 decodeStations (JArray xs) = traverse decodeStation xs

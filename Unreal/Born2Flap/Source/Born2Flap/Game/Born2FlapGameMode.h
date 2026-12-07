@@ -46,6 +46,9 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     bool IsWater(double X,double Y) const;
     double WaterHeight() const;
     FVector WindAt(const FVector& P,double Time) const;
+    // Cheap wind for foliage/insects (base field + gust only). See
+    // Born2FlapWeather::WindLite — no obstacle/wave/occlusion terms.
+    FVector WindAtLite(const FVector& P,double Time) const;
     FString GetLevelId() const { return bAirportLevel ? TEXT("Murex") : bDesertLevel ? TEXT("Yunsha") : bVoidLevel ? TEXT("NeonAbyss") : (bCoastLevel ? TEXT("Shiomori") : (bNatureLevel ? TEXT("Ravenstonefield") : TEXT("Training"))); }
     const FBorn2FlapConditions& GetConditions() const { return Conditions; }
     // Live weather desk: push new conditions into the running world. Every

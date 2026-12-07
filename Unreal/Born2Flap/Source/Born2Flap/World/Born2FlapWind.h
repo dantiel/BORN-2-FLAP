@@ -76,4 +76,29 @@ namespace Born2FlapWind
     // A bird crossing the wake feels a coherent transverse push that flips sign
     // each half period. Zero over land, calm, or far from any crest.
     FVector WaveVortices(const FVector& P, const FVector& Wind, FWaveSampler Waves, double Time);
+
+    // Enclosed-building wind occlusion. A building blocks the ambient field
+    // except through its openings: a main entrance (strong) and windows (weak).
+    // Sampled points inside get a portal-driven indoor flow instead of the raw
+    // field, so the interior is sheltered but not dead-still.
+    struct FWindPortal
+    {
+        FVector Position;         // world cm, portal centre (on/just inside the wall)
+        FVector Normal;           // inward-facing unit normal (points into the interior)
+        double  Radius = 100.0;   // cm, aperture falloff scale (door ~ door width)
+        double  Flow = 0.3;       // 0..1 aperture efficiency (door ~1, window ~0.3)
+    };
+    struct FWindOccluder
+    {
+        FVector Min, Max;            // world cm, axis-aligned interior bounds
+        TArray<FWindPortal> Portals; // openings (main door + windows)
+        double Leak = 0.06;          // diffuse through-cracks fraction
+    };
+
+    // Replace the registry of occluders (level directors call this at BeginPlay).
+    void RegisterOccluders(TArray<FWindOccluder>&& In);
+    void ClearOccluders();
+
+    // Blend P's ambient wind through any occluder containing it (world cm).
+    FVector ApplyOcclusion(const FVector& P, const FVector& Ambient);
 }

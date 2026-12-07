@@ -38,11 +38,11 @@ float m=.57*N.Value(r*.57)+.27*N.Value(r*1.37)+.16*N.Value(r*3.13);
 // Intersecting contour families form one branching network, not detached
 // closed islands. Compression thickens its junctions; expansion opens holes.
 float border=min(abs(n-.5),abs(m-.5));
-float width=lerp(.012,.065,smoothstep(.02,.65,concentration));
+float width=lerp(.012,.048,smoothstep(.02,.65,concentration));
 float aa=max(fwidth(border)*1.25,.006);
 float strands=1-smoothstep(width,width+aa,border);
 float film=smoothstep(.006,.13,concentration)*strands*.88;
-float churn=smoothstep(.32,.85,concentration)*.38;
+float churn=smoothstep(.32,.85,concentration)*.20;
 // Dense, freshly aerated water at the lip opens into strands as freshness
 // decays during transport. Fine variation never cuts holes in the fresh band.
 float fresh=smoothstep(.04,.60,saturate(field.a));

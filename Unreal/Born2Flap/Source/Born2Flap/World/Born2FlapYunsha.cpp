@@ -147,6 +147,7 @@ void ABorn2FlapYunsha::BeginPlay()
     auto* GM=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());if(!GM)return;
     const auto C=GM->GetConditions();
     bTest=FParse::Param(FCommandLine::Get(),TEXT("B2FYunshaTest"));
+    TArray<Born2FlapWind::FWindOccluder> Occluders;
     for(TActorIterator<AStaticMeshActor> It(GetWorld());It;++It)
     {
         if(It->ActorHasTag(TEXT("YunshaMural")))
@@ -158,6 +159,42 @@ void ABorn2FlapYunsha::BeginPlay()
             // the enclosed hall, blending back to daylight across its doorways.
             FVector Origin,Extent;It->GetActorBounds(false,Origin,Extent);
             const double H=Extent.Z*2,Base=Origin.Z-Extent.Z;
+            // Wind occlusion: the hall is enclosed. The ambient field enters
+            // only through the main door (the wall facing the canyon-mouth
+            // approach) and the high windows — everything else is sheltered.
+            {
+                Born2FlapWind::FWindOccluder Oc;
+                Oc.Min = Origin - Extent;
+                Oc.Max = Origin + Extent;
+                const double Cx = 0.5*(Oc.Min.X+Oc.Max.X), Cy = 0.5*(Oc.Min.Y+Oc.Max.Y), Cz = 0.5*(Oc.Min.Z+Oc.Max.Z);
+                const double Wx = Oc.Max.X - Oc.Min.X, Wy = Oc.Max.Y - Oc.Min.Y;
+                const FVector FaceCentre[4] = { FVector(Oc.Min.X,Cy,Cz), FVector(Oc.Max.X,Cy,Cz), FVector(Cx,Oc.Min.Y,Cz), FVector(Cx,Oc.Max.Y,Cz) };
+                const FVector Outward[4]   = { FVector(-1,0,0),      FVector(1,0,0),       FVector(0,-1,0),      FVector(0,1,0) };
+                const double  FaceWidth[4] = { Wy, Wy, Wx, Wx };
+                // The door is the wall face nearest the canyon-mouth approach.
+                const FVector Approach(-12000.0, -42000.0, Cz);
+                int32 Door = 0; double Best = 1e18;
+                for (int32 I = 0; I < 4; ++I) { const double D = FVector::DistSquared2D(FaceCentre[I], Approach); if (D < Best) { Best = D; Door = I; } }
+                const FVector DoorNormal = -Outward[Door];
+                Born2FlapWind::FWindPortal DoorPortal;
+                DoorPortal.Position = FaceCentre[Door] + DoorNormal*200.0;
+                DoorPortal.Normal   = DoorNormal;
+                DoorPortal.Radius   = FaceWidth[Door]*0.5;
+                DoorPortal.Flow     = 1.0;
+                Oc.Portals.Add(DoorPortal);
+                for (int32 I = 0; I < 4; ++I)
+                {
+                    if (I == Door) continue;
+                    const FVector Nrm = -Outward[I];
+                    Born2FlapWind::FWindPortal Win;
+                    Win.Position = FaceCentre[I] + Nrm*200.0;
+                    Win.Normal   = Nrm;
+                    Win.Radius   = FaceWidth[I]*0.22;
+                    Win.Flow     = 0.28;
+                    Oc.Portals.Add(Win);
+                }
+                Occluders.Add(Oc);
+            }
             auto* Bounds=NewObject<UBoxComponent>(this);AddInstanceComponent(Bounds);
             Bounds->SetupAttachment(RootComponent);Bounds->SetBoxExtent(FVector(H*.33,H*.33,H*.27));
             Bounds->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -180,6 +217,7 @@ void ABorn2FlapYunsha::BeginPlay()
             }
         }
     }
+    if(Occluders.Num()) Born2FlapWind::RegisterOccluders(MoveTemp(Occluders));
     LiftMotes->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere")));
     LiftMotes->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Yunsha/Materials/M_LiftMote")));
     for(int32 I=0;I<300;++I)LiftMotes->AddInstance(FTransform());

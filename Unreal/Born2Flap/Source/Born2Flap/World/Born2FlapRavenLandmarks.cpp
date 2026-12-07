@@ -10,6 +10,8 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "World/RavenSurface.h"
+#include "Flight/Born2FlapRavenMesh.h"
+#include "Math/RandomStream.h"
 
 void ABorn2FlapValley::Part(const FString& Mesh,const FString& Material,FVector P,FVector Scale,FRotator R,bool Collision)
 {
@@ -335,6 +337,128 @@ void ABorn2FlapValley::BuildRelics()
     }
 }
 
+void ABorn2FlapValley::BuildDinosaurStatue()
+{
+    // A weathered stone sauropod on the far (north) bank, downstream of the
+    // motorway bridge — the river's own fossil guardian. Assembled entirely
+    // from BasicShapes so it travels with the procedural world.
+    const double SX=22000.;                             // cm, east of the bridge
+    const double RY=RiverCentre(SX/100.)*100.;          // river centreline (cm)
+    const double RW=RiverWidth(SX/100.)*100.;           // river width (cm)
+    const double BankY=RY+RW+800.;                      // 8 m clear of the north water edge
+    const double G=GroundHeight(SX,BankY);
+    const FVector C(SX,BankY,G);                        // ground origin, between the legs
+    const FRotator Face(0.,-25.,0.);                    // nose toward the river, downstream
+    auto P=[&](FVector L){ return C+Face.RotateVector(L); };
+    auto Ball=[&](FVector Pos,FVector Scale,const TCHAR* Mat=TEXT("Stone"),bool Solid=true)
+    { Part(TEXT("Sphere"),Mat,P(Pos),Scale,Face,Solid); };
+
+    // Pedestal slab the statue stands on.
+    Part(TEXT("Cube"),TEXT("Stone"),P(FVector(0,0,55)),FVector(17,9,1.1),Face,true);
+
+    // Body — a big horizontal ellipsoid (brachiosaur barrel).
+    Ball(FVector(0,0,1010),FVector(12.5,4.6,5.6));
+
+    // Four legs, front longer than rear (high shoulders).
+    const double FootZ=110.;
+    Beam(P(FVector(470,-240,1010)),P(FVector(470,-240,FootZ)),95,TEXT("Stone"),true);
+    Beam(P(FVector(470, 240,1010)),P(FVector(470, 240,FootZ)),95,TEXT("Stone"),true);
+    Beam(P(FVector(-430,-255,900)),P(FVector(-430,-255,FootZ)),105,TEXT("Stone"),true);
+    Beam(P(FVector(-430, 255,900)),P(FVector(-430, 255,FootZ)),105,TEXT("Stone"),true);
+    // Padded feet.
+    Ball(FVector(470,-240,FootZ),FVector(1.9,1.2,0.55));
+    Ball(FVector(470, 240,FootZ),FVector(1.9,1.2,0.55));
+    Ball(FVector(-430,-255,FootZ),FVector(2.1,1.3,0.55));
+    Ball(FVector(-430, 255,FootZ),FVector(2.1,1.3,0.55));
+
+    // Neck — a rising column to a high, forward head.
+    Beam(P(FVector(360,0,1120)),P(FVector(760,0,1500)),92,TEXT("Stone"),true);
+    // Head, snout and amber eyes.
+    Ball(FVector(820,0,1520),FVector(1.05,0.78,0.92));
+    Part(TEXT("Cube"),TEXT("Stone"),P(FVector(905,0,1505)),FVector(0.9,0.7,0.6),Face,true);
+    Ball(FVector(810,-40,1548),FVector(0.22,0.22,0.26),TEXT("Amber"),false);
+    Ball(FVector(810, 40,1548),FVector(0.22,0.22,0.26),TEXT("Amber"),false);
+
+    // Tail — a tapering cone off the haunch.
+    const FVector TA=P(FVector(-620,0,990)),TB=P(FVector(-1580,0,930)),TD=TB-TA;
+    Part(TEXT("Cone"),TEXT("Stone"),(TA+TB)*.5,FVector(1.3,1.3,TD.Size()/100),
+         FRotationMatrix::MakeFromZ(TD).Rotator(),true);
+
+    // Plaque facing the river.
+    Sign(P(FVector(0,-500,170)),FRotator(0,-90,0),TEXT("RIVER REX"),22);
+}
+
+void ABorn2FlapValley::BuildRavenMonument()
+{
+    RavenMonumentBirds.Reset();
+    // "Murder of Crows" — a hurricane of live raven-crow ornithopters spiralling
+    // off a stone plinth at the Raven Watch village entry, where the river delta
+    // opens into Raven Lake. Every bird is Born2FlapRaven design 0 (the same
+    // mesh the player flies), so restyling the base ornithopter restyles the
+    // monument automatically — no duplicated geometry left to drift out of step.
+    const FVector Gate(29000., 20500., 0.);
+    const FVector Base(Gate.X - 3700., Gate.Y - 1800., 0.);
+    const FVector C(Base.X, Base.Y, GroundHeight(Base.X, Base.Y));
+
+    // Stone plinth the storm erupts from.
+    Part(TEXT("Cube"), TEXT("Stone"), C + FVector(0, 0, 60), FVector(11.5, 11.5, 1.2), FRotator::ZeroRotator, true);
+
+    constexpr int32 Count = 56;
+    constexpr double Scale = 2.4;          // native ~1.8 m raven -> ~4.3 m
+    constexpr double H = 1700.0;           // column height (cm)
+    constexpr double R0 = 140.0;           // tight base
+    constexpr double R1 = 1080.0;          // flaring, dispersing crown
+    constexpr double Golden = 2.39996322972865332;
+    FRandomStream RS(0x0BAD5EED);
+
+    for (int32 I = 0; I < Count; ++I)
+    {
+        const double T = I / double(Count - 1);
+        const double Theta = I * Golden + RS.FRandRange(-0.18, 0.18);
+        const double Radius = R0 + (R1 - R0) * FMath::Pow(T, 1.65) + RS.FRandRange(-40., 40.);
+        const double Z = H * T + RS.FRandRange(-50., 50.);
+        const FVector Pos = C + FVector(FMath::Cos(Theta) * Radius, FMath::Sin(Theta) * Radius, 150. + Z);
+
+        TObjectPtr<USceneComponent> L, R, Tail;
+        USceneComponent* Root = Born2FlapRaven::Build(this, RootComponent, L, R, Tail, 0);
+        if (!Root) continue;
+        Root->ComponentTags.Add(TEXT("RavenGenerated"));
+        Root->SetWorldLocation(Pos);
+        Root->SetWorldScale3D(FVector(Scale));
+
+        // Forward along the vortex tangent, nose lifted, banked into the swirl.
+        const double Yaw = FMath::RadiansToDegrees(Theta) + 90.0;
+        const double Pitch = 10.0 + 16.0 * FMath::Frac(I * 0.381966);
+        const double Bank = 24.0 + 8.0 * FMath::Sin(I * 0.618034);
+        Root->SetWorldRotation(FRotator(Pitch, Yaw, Bank));
+
+        // Distinct wing positions — some mid-stroke, some fully up/down.
+        const float Centre = float(RS.FRandRange(-62.0, 62.0));
+        if (L) L->SetRelativeRotation(FRotator(0.f, 0.f, Centre));
+        if (R) R->SetRelativeRotation(FRotator(0.f, 0.f, -Centre));
+
+        FRavenMonumentBird B;
+        B.Left = L; B.Right = R; B.Centre = Centre;
+        B.Phase = float(Theta * 0.7 + RS.FRandRange(0.f, 6.28318f));
+        RavenMonumentBirds.Add(B);
+    }
+
+    Sign(C + FVector(0, -720, 40), FRotator(0, 0, 0), TEXT("MURDER OF CROWS"), 24);
+}
+
+void ABorn2FlapValley::AnimateRavenMonument(float DeltaSeconds)
+{
+    if (RavenMonumentBirds.Num() == 0) return;
+    RavenMonumentTime += DeltaSeconds;
+    const double W = 2.0 * PI * 1.9;   // ~1.9 Hz wingbeat
+    for (const FRavenMonumentBird& B : RavenMonumentBirds)
+    {
+        const float A = B.Centre + 55.0f * float(FMath::Sin(RavenMonumentTime * W + B.Phase));
+        if (B.Left)  B.Left->SetRelativeRotation(FRotator(0.f, 0.f, A));
+        if (B.Right) B.Right->SetRelativeRotation(FRotator(0.f, 0.f, -A));
+    }
+}
+
 void ABorn2FlapValley::BuildLandmarks()
 {
     BuildWorkshop();
@@ -343,7 +467,7 @@ void ABorn2FlapValley::BuildLandmarks()
     BuildBarn(FVector(27000,-15500,0),-12,1,true);
     BuildBarn(FVector(32000,-13500,0),17,.85,true);
     BuildBarn(FVector(34000,-20000,0),-35,.78,true);
-    BuildBridge();BuildCastle();BuildRelics();
+    BuildBridge();BuildCastle();BuildRelics();BuildDinosaurStatue();BuildRavenMonument();
     // Distant panel housing behind the woodland, clear of the launch meadow.
     for(int Block=0; Block<4; ++Block)
     {

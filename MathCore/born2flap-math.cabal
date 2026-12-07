@@ -49,15 +49,17 @@ foreign-library born2flap_math
   type: native-shared
   if os(windows)
     options: standalone
-    ghc-options: -optl-Wl,--export-all-symbols
+    ghc-options: -optl-Wl,--export-all-symbols -O2
   else
     ghc-options: -dynamic
   other-modules:
       Born2Flap.Math.FFI
       Born2Flap.Math.Simulation
       Born2Flap.Math.Types
+      Born2Flap.Math.Control
       Born2Flap.Math.Vehicle
       Born2Flap.Math.Wing
+      Born2Flap.Math.WingGeometry
       Born2Flap.Math.Planform
       Born2Flap.Math.Section
       Born2Flap.Math.Structure
@@ -75,6 +77,8 @@ foreign-library born2flap_math
       Born2Flap.Math.SpatialDynamics
       Born2Flap.Math.LiftField
       Born2Flap.Math.FirmwareVehicle
+      Born2Flap.Math.FerocityPrice
+      Born2Flap.Math.FlexibleSpatial
       Born2Flap.Math.Wake
       Born2Flap.Math.PhaseEnvelope
       Born2Flap.Math.ResponsePhase
@@ -224,6 +228,27 @@ executable born2flap-lever-arm-probe
 
 executable born2flap-pitch-loop-probe
   main-is: PitchLoopProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O1
+
+executable born2flap-model-force-probe
+  main-is: ModelForceProbe.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O0
+
+executable born2flap-crash-repro
+  main-is: CrashRepro.hs
+  hs-source-dirs: test
+  build-depends: base >=4.17 && <5, born2flap-math
+  default-language: GHC2021
+  ghc-options: -O0 -g -rtsopts -fno-omit-yields
+
+executable born2flap-turn-wake-audit
+  main-is: TurnWakeAudit.hs
   hs-source-dirs: test
   build-depends: base >=4.17 && <5, born2flap-math
   default-language: GHC2021

@@ -452,7 +452,7 @@ for(int wave=0;wave<3;++wave)
     float runDistance=offshore-runup.x;
     float wash=smoothstep(-45,65,runDistance)*(1-smoothstep(1200,1450,runDistance))*runup.y;
     swashCoverage=max(swashCoverage,wash);
-    swashFoam=max(swashFoam,wash*(.65+.35*exp(-pow((runDistance-90)/130,2))));
+    swashFoam=max(swashFoam,wash*(.35+.35*exp(-pow((runDistance-90)/130,2)))*lerp(1,.25,smoothstep(.32,.85,runup.z)));
     float3 previousRunup=Surf.Runup(p.x,User.SurfTime-.05,float(wave));
     swashMotion+=wash*(runup.x-previousRunup.x)/.05;
 
@@ -474,7 +474,7 @@ float2 flow=lerp(clamp(velocity,-1100,1100),float2(clamp(velocity.x,-500,500),-l
 float wet=smoothstep(0,55,offshore);
 flow*=wet;
 wet=max(wet,swashCoverage);
-flow.y=lerp(flow.y,clamp(swashMotion,-1000,700),saturate(swashCoverage));
+flow.y=lerp(flow.y,clamp(swashMotion,-1000,220),saturate(swashCoverage));
 source=max(source,swashFoam);
 float2 previousUV=clamp(uv-flow*User.SurfDelta/User.WorldGridSize,du*.5,1-du*.5);
 float previousFoam;
@@ -487,7 +487,7 @@ Emitter.WaterGrid.SetFloatValue<Attribute="CrestEmission">(ix,iy,saturate(freshC
 Emitter.WaterGrid.SetFloatValue<Attribute="LipHeight">(ix,iy,lipHeight);
 float previousFresh;
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="FreshFoam">(previousUV,previousFresh);
-Emitter.WaterGrid.FreshFoam=max(previousFresh*exp(-User.SurfDelta/.55),saturate(max(freshCrest,swashFoam*.65)))*wet;
+Emitter.WaterGrid.FreshFoam=max(previousFresh*exp(-User.SurfDelta/.55),saturate(max(freshCrest,swashFoam*.25)))*wet;
 float coordX,coordY;
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="FoamCoordX">(previousUV,coordX);
 Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="FoamCoordY">(previousUV,coordY);
@@ -507,7 +507,7 @@ Emitter.WaterGrid.SamplePreviousGridFloatValue<Attribute="Foam">(previousUV+floa
 float divergence=(vr.x-vl.x)/(2*cell.x)+(vt.y-vb.y)/(2*cell.y);
 float mixed=lerp(previousFoam,(fl+fr+fb+ft)*.25,min(.24,User.SurfDelta*9));
 float retained=mixed*exp(-User.SurfDelta*(.45+clamp(divergence,-.16,1.5)));
-CustomHLSLOutput=saturate(max(retained+source*User.SurfDelta*1.6,max(freshCrest*.85,swashFoam*.655)))*wet;
+CustomHLSLOutput=saturate(max(retained+source*User.SurfDelta*1.6,max(freshCrest*.85,swashFoam*.42)))*wet;
 )"),0);
                     if(StageName==TEXT("Update Depth"))
                     {

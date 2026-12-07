@@ -139,4 +139,9 @@ protected:
     float WindUpdateAccum = 0.0f;
     float ParamPushAccum = 0.0f;
     float TimeSeconds = 0.0f;
+
+    // Cached wind sample for the wind→ocean coupling. Sampled at a 0.25 s
+    // cadence (the easing time constant is 1.5 s), eased every frame.
+    FVector CachedWind = FVector::ZeroVector;
+    float WindSampleAccum = 0.0f;
 };

@@ -56,7 +56,7 @@ sectionFrame wp station side stroke incidence bend slope twist =
       spanRest=rotateAxis (spanDihed station) bendAxis (Vec3 (-sin sweep0) (side*cos sweep0) 0)
       bendNormal=turn(rotateAxis (spanDihed station) bendAxis (Vec3 0 0 1))
       radius=wsShoulderM wp+wsSpanM wp*spanFraction station
-      leading=add (Vec3 0 0 (wsRootHeightM wp))
+      leading=add (Vec3 (wsMountX wp) 0 (wsRootHeightM wp))
         (add (turn (add (Vec3 (-spanLeadX station) 0 0) (scale radius spanRest)))
              (scale bend bendNormal))
   in SectionFrame leading chord (turn span0) normal axis (turn bendAxis) bendNormal

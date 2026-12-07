@@ -161,6 +161,7 @@ static atomic_flag b2f_init_lock = ATOMIC_FLAG_INIT;
 extern HsWord32 hs_b2f_math_abi_version(void);
 extern HsInt32 hs_b2f_math_runtime_init(void);
 extern void hs_b2f_math_runtime_shutdown(void);
+extern void hs_b2f_math_prime_models(void);
 extern HsPtr hs_b2f_math_create_default_vehicle(void);
 extern void hs_b2f_math_destroy_vehicle(HsPtr context);
 extern HsInt32 hs_b2f_math_step_vehicle(HsPtr context, HsPtr input, HsPtr output);
@@ -200,7 +201,7 @@ B2F_EXPORT HsWord32 b2f_math_abi_version(void) {
      * constant instead of a call into the (uninitialised) Haskell RTS.
       * KEEP IN SYNC with B2F_MATH_ABI_VERSION in Native/include/born2flap_math.h
       * and b2f_math_abi_version in MathCore/src/Born2Flap/Math/FFI.hs. */
-      return 31;
+      return 32;
   }
 
 B2F_EXPORT HsInt32 b2f_math_runtime_init(void) {
@@ -249,6 +250,12 @@ B2F_EXPORT HsInt32 b2f_math_runtime_init(void) {
         hs_init_with_rtsopts(&argc, &argv);
 #endif
         b2f_rts_started = 1;
+        /* Force the built-in wing-model CAFs (planform + elasticity + inertia)
+         * to WHNF right here, on a freshly initialised RTS. In the standalone
+         * Windows build the first lazy model-CAF force inside a foreign call
+         * corrupts a closure pointer and fastfails (0xc0000409); pre-forcing
+         * keeps that lazy evaluation out of the host's hot path. */
+        hs_b2f_math_prime_models();
     }
     atomic_flag_clear_explicit(&b2f_init_lock, memory_order_release);
     return 1;

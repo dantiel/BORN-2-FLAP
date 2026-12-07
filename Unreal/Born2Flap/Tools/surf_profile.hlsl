@@ -20,8 +20,20 @@ struct B2FSurfProfile
         float angle=u<.32 ? u/.32*1.5707963 : 1.5707963+(u-.32)/.68*1.5707963;
         float reach=800-2000*sin(angle);
         reach+=90*sin(X*.0021+Wave*2.3)*sin(u*3.141593);
-        float active=smoothstep(0,.065,u)*(1-smoothstep(.88,1,u));
+        float active=smoothstep(0,.065,u)*(1-smoothstep(.78,.94,u));
         return float3(reach,active,u);
+    }
+    float Coverage(float X,float T,float Wave)
+    {
+        float phase=frac((T*640+Wave*2200+160*sin(X*.0005))/6600)*6600;
+        float3 r=Runup(X,T,Wave);
+        // Retiring wash owns this slot across the cycle wrap. Its final
+        // geometry reset occurs at phase 1600, inside a fully invisible gap.
+        if(phase<1600) return r.y;
+        float front=6100-phase;
+        float incoming=(1-smoothstep(3400,6100,front))*smoothstep(-500,350,front);
+        incoming*=smoothstep(1800,2200,phase);
+        return max(incoming,phase>=5300?r.y:0);
     }
     float WetHistory(float X,float D,float T)
     {
@@ -66,7 +78,10 @@ struct B2FSurfProfile
                 +70*abs(Claw)*BuildUp*Curl*Q+55*abs(Jag)*Q*BuildUp;
         }
         float3 r=Runup(X,T,Wave);
-        float flatten=max(1-smoothstep(100,800,Front),(1-step(.9999,r.z))*smoothstep(4400,5000,Front));
+        float phase=frac((T*640+Wave*2200+160*sin(X*.0005))/6600)*6600;
+        // Never lerp a visible retiring sheet back across the sea. Hold its
+        // beach geometry until hidden, then reset directly to the offshore slot.
+        float flatten=phase<1600?1:1-smoothstep(100,800,Front);
         float washY=r.x+(1-V)*1400;
         float thickness=2+12*sin(V*3.141593)*r.y;
         float washZ=max(0,Ground(X,washY)+50)+thickness;

@@ -24,7 +24,7 @@ airframeMasses total = (max 0.0001 (total-2*wing-tailMass),wing,tailMass)
   where
     -- Preserve the legacy minimum-weight UI range without negative body mass.
     fraction = min 1 (total/0.0121)
-    wing = 0.005*fraction
+    wing = referenceWingMassKg*fraction
     tailMass = 0.002*fraction
 
 -- Actual membrane tail polygon from Born2FlapRavenCrow.cpp, in body metres.
@@ -145,7 +145,10 @@ airframeInertia model total cgX = (ix,iy,iz)
   -- All inertias use the same centre of mass, including the vertical offset.
   -- The /25 core factor models the mass as concentrated toward the spine
   -- (battery/servo near the shoulder) rather than filling the 0.42 m feather
-  -- shell uniformly; a uniform box would be /12.
+  -- shell uniformly (a uniform box would be /12). Kept at /25 so the fuselage
+  -- stays rotationally light — lively pitch/roll from the flap stroke. The
+  -- "heavy / alive" momentum feel comes from the translational total mass
+  -- (kinetic energy), never from rotational inertia.
   bx=body*(width*width+height*height)/25 + body*bodyZ*bodyZ
   by=body*(len*len+height*height)/25 + body*((bodyX-cgX)^2+bodyZ*bodyZ)
   bz=body*(len*len+width*width)/25 + body*(bodyX-cgX)^2

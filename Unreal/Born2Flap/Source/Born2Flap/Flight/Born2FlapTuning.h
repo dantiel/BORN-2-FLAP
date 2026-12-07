@@ -55,6 +55,10 @@ FORCEINLINE const TCHAR* Key(ETuningField Field)
     case ETuningField::GearboxElevonAngle:   return TEXT("GearboxElevonAngle");
     case ETuningField::GearboxMotor:         return TEXT("GearboxMotor");
     case ETuningField::GearboxGearRatio:     return TEXT("GearboxGearRatio");
+    case ETuningField::PhaseShift:           return TEXT("PhaseShift");
+    case ETuningField::BackStrokeScale:      return TEXT("BackStrokeScale");
+    case ETuningField::BackCentre:           return TEXT("BackCentre");
+    case ETuningField::BackAileronScale:     return TEXT("BackAileronScale");
     default:                               return TEXT("");
     }
 }
@@ -169,6 +173,10 @@ static const FRow Rows[] =
     { ETuningField::GearboxElevonAngle,   TEXT("SPLIT-ELEVON V-ANGLE"),   TEXT("deg"),      -45.f,  45.f, 0, TEXT("Gearbox kestrel split tail: the V-angle of the two long elevons. +45° = dihedral tail (roll opposes yaw); -45° = anhedral tail (proverse roll-yaw coupling, better pitch authority).") },
     { ETuningField::GearboxMotor,         TEXT("GEARBOX MOTOR"),          TEXT(""),          0.f,    3.f, 0, TEXT("Gearbox kestrel outrunner preset. 0 = 1806 micro (fast, light), 1 = 2204, 2 = 2206, 3 = 2306 heavy (torque, high flywheel inertia). Determines rotor speed, torque and the flywheel spring that resonates with the flap cadence.") },
     { ETuningField::GearboxGearRatio,     TEXT("GEARBOX RATIO"),          TEXT(":1"),        2.f,   20.f, 1, TEXT("Reduction ratio (crank = rotor / ratio). Taller ratio = more crank torque and a heavier reflected flywheel (smoother, more resonant stroke), at the cost of cadence.") },
+    { ETuningField::PhaseShift,           TEXT("FRONT/BACK PHASE SHIFT"), TEXT("deg"),      -180.f, 180.f, 0, TEXT("Four-wing ornithopters only: the wing-beat phase offset between the front and back wing pairs. 0 = both pairs beat together; 180 = exactly opposite (counter-beat, the dragonfly's signature).") },
+    { ETuningField::BackStrokeScale,      TEXT("BACK STROKE SCALE"),      TEXT("%"),          0.f,  100.f, 0, TEXT("Four-wing ornithopters only: the back pair's stroke amplitude as a percentage of the front pair. 100 = equal; 0 = the back wings hold still.") },
+    { ETuningField::BackCentre,           TEXT("BACK CENTRE TRIM"),       TEXT("deg"),       -40.f,   40.f, 1, TEXT("Four-wing ornithopters only: the back pair's flap-centre trim offset, added to the common pitch trim. Biases the back wings' mean incidence independently of the front.") },
+    { ETuningField::BackAileronScale,     TEXT("BACK AILERON SCALE"),     TEXT("%"),          0.f,  100.f, 0, TEXT("Four-wing ornithopters only: how much of the aileron differential the back pair carries. 50 = front and back roll together; 100 = all roll authority on the back pair.") },
 };
 
 FORCEINLINE const FRow& Row(ETuningField Field)
@@ -224,7 +232,11 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
     T.throttle_skew_rate_mix_percent = 0;
     T.aileron_skew_rate_mix_percent = 0;
     T.elevator_ferocity_mix_percent = 0;
-
+    T.phase_shift_deg = 0;
+    T.back_stroke_scale = 100;
+    T.back_centre_deg = 0;
+    T.back_aileron_scale = 100;
+   
     switch (Model)
     {
     case 0:  // RAVENCROW — big night hunter: stronger servo, heavier.
@@ -254,6 +266,11 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
     case 7:  // ARTICULATED COMMON KESTREL — kestrel physics, articulated wings.
         break;
     case 8:  // GEARBOX KESTREL — kestrel physics, fixed gearbox flap + split elevon tail.
+        break;
+    case 10: // DUNE — four-wing helicopter-dragonfly (two wing pairs, no tail).
+        T.body_mass_kg = 0.100;      // duneModel mass (front pair; back pair carries the rest)
+        T.tail_elevator_angle_deg = 0;   // no tail fan to trim
+        T.phase_shift_deg = 180;     // counter-rotating: back pair opposite the front pair
         break;
     default:
         break;

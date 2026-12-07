@@ -6,6 +6,7 @@
   "battery.warn_custom": "⚠ OVER-VOLTAGE  ·  %.1f V pack over-drives the servo — every listed servo is rated at most 8.4 V.",
   "battery.warn_preset": "⚠ OVER-VOLTAGE  ·  %.1f V pack over-drives the %s (max %.1f V) — the actuator runs faster and hotter than rated.",
   "bird.articulated_kestrel": "ARTICULATED KESTREL  /  articulated falcon",
+  "bird.dune": "DUNE  /  four-wing helicopter-dragonfly",
   "bird.gearbox_kestrel": "GEARBOX KESTREL  /  one-motor crank",
   "bird.gearbox_articulated": "GEARBOX ARTICULATED  /  crank + wrist fold",
   "bird.kestrel": "COMMON KESTREL  /  falcon",

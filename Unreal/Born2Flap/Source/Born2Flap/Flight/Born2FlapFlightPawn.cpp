@@ -60,6 +60,15 @@ constexpr double MathDt = 1.0 / 120.0;
 // horizontal plane (back-sweep positive), so the neutral fin span sweeps aft.
 // Matches aetherMantaMountAngleDeg in MathCore/src/Born2Flap/Math/Model.hs.
 constexpr float MantaMountSweepDeg = 13.0f;
+// Dune four-wing mount geometry (mirrors duneFrontWing / duneBackWing in
+// MathCore/src/Born2Flap/Math/Model.hs): the front pair sweeps BACK 20° and
+// pitches nose-down 2°, the back pair sweeps FORWARD 22° and pitches nose-up
+// 10° — the counter-rotating helicopter-dragonfly look. The mount X positions
+// live in Born2FlapRavenCrow.cpp (BuildDune).
+constexpr float DuneFrontSweepDeg = 20.0f;   // wsMountAngleDeg 12 + wsArmAngleDeg 8
+constexpr float DuneFrontPitchDeg = -2.0f;   // wsServoPitchDeg -8 + wsWingPitchDeg 6
+constexpr float DuneBackSweepDeg = -22.0f;   // wsMountAngleDeg -14 + wsArmAngleDeg -8
+constexpr float DuneBackPitchDeg = 10.0f;    // wsServoPitchDeg 6 + wsWingPitchDeg 4
 bool Finite(const FVector &V)
 {
     return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
@@ -245,6 +254,10 @@ ABorn2FlapFlightPawn::ABorn2FlapFlightPawn()
     Tuning.throttle_skew_rate_mix_percent = 0;
     Tuning.aileron_skew_rate_mix_percent = 0;
     Tuning.elevator_ferocity_mix_percent = 0;
+    Tuning.phase_shift_deg = 0;
+    Tuning.back_stroke_scale = 100;
+    Tuning.back_centre_deg = 0;
+    Tuning.back_aileron_scale = 100;
 }
 ABorn2FlapFlightPawn::~ABorn2FlapFlightPawn() = default;
 namespace
@@ -290,6 +303,10 @@ float TuningClamp(ETuningField Field, float Value)
     case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
     case ETuningField::GearboxMotor:         return FMath::Clamp(Value, 0.f, 3.f);
     case ETuningField::GearboxGearRatio:     return FMath::Clamp(Value, 2.f, 20.f);
+    case ETuningField::PhaseShift:           return FMath::Clamp(Value, -180.f, 180.f);
+    case ETuningField::BackStrokeScale:      return FMath::Clamp(Value, 0.f, 100.f);
+    case ETuningField::BackCentre:           return FMath::Clamp(Value, -40.f, 40.f);
+    case ETuningField::BackAileronScale:     return FMath::Clamp(Value, 0.f, 100.f);
     default: return 0.f;
     }
 }
@@ -335,6 +352,10 @@ float ABorn2FlapFlightPawn::GetTuning(ETuningField Field) const
     case ETuningField::GearboxElevonAngle:   return GearboxElevonAngleDeg;
     case ETuningField::GearboxMotor:         return float(GearboxMotorIndex);
     case ETuningField::GearboxGearRatio:     return GearboxGearRatioValue;
+    case ETuningField::PhaseShift:           return float(Tuning.phase_shift_deg);
+    case ETuningField::BackStrokeScale:      return float(Tuning.back_stroke_scale);
+    case ETuningField::BackCentre:           return float(Tuning.back_centre_deg);
+    case ETuningField::BackAileronScale:     return float(Tuning.back_aileron_scale);
     default: return 0.f;
     }
 }
@@ -381,6 +402,10 @@ void ABorn2FlapFlightPawn::SetTuning(ETuningField Field, float Value)
     case ETuningField::GearboxElevonAngle:   GearboxElevonAngleDeg = Value; break;
     case ETuningField::GearboxMotor:         GearboxMotorIndex = FMath::RoundToInt(Value); ApplyPropulsion(); break;
     case ETuningField::GearboxGearRatio:     GearboxGearRatioValue = Value; ApplyPropulsion(); break;
+    case ETuningField::PhaseShift:           Tuning.phase_shift_deg = Value; break;
+    case ETuningField::BackStrokeScale:      Tuning.back_stroke_scale = Value; break;
+    case ETuningField::BackCentre:           Tuning.back_centre_deg = Value; break;
+    case ETuningField::BackAileronScale:     Tuning.back_aileron_scale = Value; break;
     default: return;
     }
     ApplyTuning();
@@ -523,12 +548,26 @@ void ABorn2FlapFlightPawn::ApplyTuning()
             const FVector Tensor(Props.dry_inertia_kg_m2[0], Props.dry_inertia_kg_m2[1], Props.dry_inertia_kg_m2[2]);
             DryRollInertiaKgM2 = Props.dry_inertia_kg_m2[0];
             MathBridge->SetMassFrame(-double(CgOffsetMm)/1000.0, Props.dry_inertia_kg_m2[1], Props.dry_inertia_kg_m2[2]);
-            FPhysicsCommand::ExecuteWrite(Body->GetBodyInstance()->ActorHandle, [&](const FPhysicsActorHandle& Actor)
+            // Defensive guard: a degenerate dry tensor (NaN/Inf or any axis <= 0,
+            // e.g. a backend that returned an uninitialised/garbage struct) turns a
+            // 0.001 Nm aero torque into ~3000°/s of tumble and re-trips the safety
+            // reset every tick. When the tensor is bad, keep Chaos' geometric
+            // inertia instead of overwriting it with garbage.
+            const bool bTensorOk = !Tensor.ContainsNaN() && Tensor.X > 0.0 && Tensor.Y > 0.0 && Tensor.Z > 0.0;
+            if (bTensorOk)
             {
-                FPhysicsInterface::SetMassSpaceInertiaTensor_AssumesLocked(Actor, Tensor * 10000.0);
-            });
-            UE_LOG(LogTemp, Display, TEXT("FlightComponentMass total=%.4f fuselage=%.4f eachWing=%.4f tail=%.4f dryInertia=%s"),
-                Props.total_mass_kg, Props.fuselage_mass_kg, Props.wing_mass_kg, Props.tail_mass_kg, *Tensor.ToString());
+                FPhysicsCommand::ExecuteWrite(Body->GetBodyInstance()->ActorHandle, [&](const FPhysicsActorHandle& Actor)
+                {
+                    FPhysicsInterface::SetMassSpaceInertiaTensor_AssumesLocked(Actor, Tensor * 10000.0);
+                });
+            }
+            else
+            {
+                UE_LOG(LogTemp, Warning, TEXT("FlightComponentMass DEGENERATE tensor=%s — keeping Chaos geometric inertia"), *Tensor.ToString());
+            }
+            UE_LOG(LogTemp, Display, TEXT("FlightComponentMass total=%.4f fuselage=%.4f eachWing=%.4f tail=%.4f dryInertia=%s bodyInertiaKgM2=%s"),
+                Props.total_mass_kg, Props.fuselage_mass_kg, Props.wing_mass_kg, Props.tail_mass_kg, *Tensor.ToString(),
+                *(Body->GetInertiaTensor() / 10000.0).ToString());
         }
     }
 }
@@ -640,7 +679,18 @@ void ABorn2FlapFlightPawn::BeginPlay()
     Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness = false;
     Camera->PostProcessSettings.bOverride_AutoExposureMaxBrightness = false;
     Camera->PostProcessSettings.bOverride_AutoExposureBias = false;
+#if PLATFORM_ANDROID || PLATFORM_IOS
+    // SkyAtmosphere is SM5-only and is skipped on mobile -> black sky. Show the
+    // camera-following dome with the authored unlit gradient instead.
+    if (SkyDome)
+    {
+        if (auto* SkyMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_MobileSky")))
+            SkyDome->SetMaterial(0, SkyMat);
+        SkyDome->SetVisibility(true);
+    }
+#else
     if (SkyDome) SkyDome->SetVisibility(false);
+#endif
     Camera->PostProcessSettings.AutoExposureBias = 0;
     MotionBlurAmount = Born2FlapGraphics::LoadMotionBlur();
     Camera->PostProcessSettings.bOverride_MotionBlurAmount = true;
@@ -687,7 +737,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     if (!bFlightTest && !bDesktopInputTest)
         RcController = MakeUnique<FBorn2FlapRcController>();
     FParse::Value(FCommandLine::Get(), TEXT("B2FVectorView="), VectorView);
-    VectorView = FMath::Clamp(VectorView, 0, 3);
+    VectorView = FMath::Clamp(VectorView, 0, 4);
     bVectors = VectorView != 0;
     BuildRavenCrow();
     for (int32 Side : {-1,1})
@@ -729,7 +779,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         int32 TestBirdModel = BirdModel;
         if (FParse::Value(FCommandLine::Get(), TEXT("B2FTestBirdModel="), TestBirdModel))
-            BirdModel = FMath::Clamp(TestBirdModel, 0, 8);
+            BirdModel = FMath::Clamp(TestBirdModel, 0, 10);
     }
     SelectBirdModel(BirdModel);   // applies the loaded mass + CG for this model
     // Sparse wind motes: a few tiny specks advected by the atmospheric field so
@@ -2363,6 +2413,8 @@ bool ABorn2FlapFlightPawn::StepMath(float DeltaSeconds)
         }
         LeftFlap = O.left_flap_deg;
         RightFlap = O.right_flap_deg;
+        BackLeftFlap = O.back_left_flap_deg;    // four-wing back pair (0 on two-wing birds)
+        BackRightFlap = O.back_right_flap_deg;
         BatterySoc = O.battery_soc;
         LastMechanicalPower = O.mechanical_power_w;
         LastPhaseError = O.phase_error;
@@ -2831,7 +2883,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         }
         if (PC->WasInputKeyJustPressed(Get(TEXT("ToggleVectors"))))
         {
-            VectorView = (VectorView + 1) % 4;
+            VectorView = (VectorView + 1) % 5;
             bVectors = VectorView != 0;
         }
         if (PC->WasInputKeyJustPressed(Get(TEXT("ToggleUi"))))
@@ -3211,6 +3263,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             if(TurtleRightShoulder) TurtleRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
             if(MantaLeftShoulder) MantaLeftShoulder->SetRelativeRotation(FRotator(0, -MantaMountSweepDeg, FlapL));
             if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0, +MantaMountSweepDeg, -FlapR));
+            if(DuneFrontLeftShoulder)  DuneFrontLeftShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, -DuneFrontSweepDeg, FlapL));
+            if(DuneFrontRightShoulder) DuneFrontRightShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, +DuneFrontSweepDeg, -FlapR));
+            if(DuneBackLeftShoulder)   DuneBackLeftShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, -DuneBackSweepDeg, BackLeftFlap));
+            if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, +DuneBackSweepDeg, -BackRightFlap));
             UpdateArticulatedWings(Dt);
         }
         return;
@@ -3677,24 +3733,32 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             ResetFlight();return;
         }
     }
-    // Flight-safety reset: the velocity/angular-rate caps are configurable
-    // (0 = off, 1 = very low / acro-friendly, 2 = normal). NaN/Inf and the hard
-    // world bounds always stay — those are genuine glitch guards, not acro trips.
+    // Flight-safety reset. FlightSafety == 0 disables the WHOLE reset — no
+    // velocity/angular caps, no NaN/Inf glitch guard and no hard world bounds —
+    // the bird is left exactly where the physics puts it. This is the intended
+    // escape hatch while tuning mass/inertia: a tumbling bird would otherwise
+    // re-trip this guard every ~1s, and each ResetFlight()→Load() re-initialises
+    // the whole firmware backend (the "backend ready ×100" FPS killer). At 1 and
+    // 2 the caps are active and the NaN/Inf + world-bound guards stay as genuine
+    // glitch protection (1 = very low / acro-friendly, 2 = normal).
     const int32 Safety = FMath::Clamp(FMath::RoundToInt(FlightSafety), 0, 2);
-    double SafetySpeed = 120.0, SafetyOmega = 40.0;  // normal
-    if (Safety == 1) { SafetySpeed = 180.0; SafetyOmega = 55.0; }  // very low (more acro)
-    const bool bSpeedReset = Safety > 0 && (V.Size() > SafetySpeed || Omega.Size() > SafetyOmega);
-    const bool bVoid = Mode && Mode->IsVoidLevel();
-    const double FloorZ = bVoid ? -4500.0 : (Mode ? Mode->GroundHeight(P.X, P.Y) : 0.0) - 300.0;
-    const double CeilZ = bVoid ? 15000.0 : 300000.0;
-    const double BoundR = bVoid ? 40000.0 : 480000.0;
-    if (!Finite(P) || !Finite(V) || !Finite(Omega) || bSpeedReset ||
-        (P.Z < FloorZ && !bTerrainWait && !bWaterborne) || P.Z > CeilZ || P.Size2D() > BoundR)
+    if (Safety > 0)
     {
-        UE_LOG(LogTemp, Warning, TEXT("FlightSafetyReset pos=%s vel=%s omega=%s"), *P.ToString(), *V.ToString(),
-               *Omega.ToString());
-        ResetFlight(true);
-        return;
+        double SafetySpeed = 120.0, SafetyOmega = 40.0;  // normal
+        if (Safety == 1) { SafetySpeed = 180.0; SafetyOmega = 55.0; }  // very low (more acro)
+        const bool bSpeedReset = (V.Size() > SafetySpeed || Omega.Size() > SafetyOmega);
+        const bool bVoid = Mode && Mode->IsVoidLevel();
+        const double FloorZ = bVoid ? -4500.0 : (Mode ? Mode->GroundHeight(P.X, P.Y) : 0.0) - 300.0;
+        const double CeilZ = bVoid ? 15000.0 : 300000.0;
+        const double BoundR = bVoid ? 40000.0 : 480000.0;
+        if (!Finite(P) || !Finite(V) || !Finite(Omega) || bSpeedReset ||
+            (P.Z < FloorZ && !bTerrainWait && !bWaterborne) || P.Z > CeilZ || P.Size2D() > BoundR)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("FlightSafetyReset pos=%s vel=%s omega=%s"), *P.ToString(), *V.ToString(),
+                   *Omega.ToString());
+            ResetFlight(true);
+            return;
+        }
     }
     if (Mode && Mode->IsWater(P.X, P.Y) &&
         P.Z < Mode->WaterHeight() + 10 && !bWaterborne)
@@ -3918,6 +3982,13 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // span sweeps aft instead of lying straight outboard.
     if(MantaLeftShoulder) MantaLeftShoulder->SetRelativeRotation(FRotator(0, -MantaMountSweepDeg, FlapL));
     if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0, +MantaMountSweepDeg, -FlapR));
+    // Dune four-wing: front pair flaps with the front stroke, the back pair
+    // follows the phase-shifted back stroke (BackLeftFlap / BackRightFlap from
+    // the quad-wing firmware) on its own forward-swept, nose-up mount.
+    if(DuneFrontLeftShoulder)  DuneFrontLeftShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, -DuneFrontSweepDeg, FlapL));
+    if(DuneFrontRightShoulder) DuneFrontRightShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, +DuneFrontSweepDeg, -FlapR));
+    if(DuneBackLeftShoulder)   DuneBackLeftShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, -DuneBackSweepDeg, BackLeftFlap));
+    if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, +DuneBackSweepDeg, -BackRightFlap));
     // Gearbox kestrel: wings flap on a fixed crank, elevons hold their V-angle.
     UpdateGearboxKestrel(DeltaSeconds);
     // Read the physics tail incidence. The tail is FIXED to the fuselage and
@@ -4186,7 +4257,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 const float Fade = FMath::Clamp(1.f - float(Age) / 1.5f, 0.f, 1.f);
                 const FColor LoopColor = Gamma >= 0.0 ? FColor(255, 70, 70) : FColor(70, 120, 255);
                 for (int32 C = 0; C < 4; ++C)
-                    DrawDebugLine(GetWorld(), Corners[C], Corners[(C + 1) % 4], LoopColor, false, 0.f, 0, 3.f * Fade + 0.4f);
+                    DrawDebugLine(GetWorld(), Corners[C], Corners[(C + 1) % 4], LoopColor, false, 0.05f, 0, 3.f * Fade + 0.4f);
                 const FVector Dir = Corners[1] - Corners[0];
                 if (!Dir.IsNearlyZero())
                     DrawDebugDirectionalArrow(GetWorld(), Corners[0], Corners[0] + Dir.GetSafeNormal() * 14.f * Fade, 3.f, LoopColor, false, 0.f, 0, 1.4f);
@@ -4213,6 +4284,11 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 WakeNiagaraComp->SetAsset(WakeNiagaraSystem);
             WakeNiagaraComp->SetVariableInt(TEXT("WakeLoopCount"), LoopCount);
             WakeNiagaraComp->SetVariableVec3(TEXT("WakeOrigin"), Origin);
+            // Feed the ambient wind (cm/s) so NS_Wake's User.Wind-linked
+            // AddVelocity advects the wake downwind exactly like the real
+            // vortex loops — the wake bends with the air, not trailing rigidly.
+            if (const auto* WindMode = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
+                WakeNiagaraComp->SetVariableVec3(TEXT("Wind"), WindMode->WindAt(Origin, WorldTime) * 100.0f);
             WakeNiagaraComp->SetVisibility(true);
             WakeNiagaraComp->Activate();
         }
@@ -4260,6 +4336,68 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         VectorTotals = FString::Printf(TEXT("Live vortex loops %d | Age fade 0→1.5 s | Far-field cutoff 10× loop radius"), LoopCount);
         VectorAverage = TEXT("Shielding is emergent: the inside wing samples the disturbed wake field, never a bank-angle boost.");
         VectorFlow = TEXT("Field grid 12×8×6 = 576 probes | x -3..+2 m, y ±1.5 m, z +0.5..-2.5 m (body frame) | 200 cm per m/s");
+        VectorTail.Empty(); VectorBody.Empty(); VectorPitch.Empty();
+    }
+    if (bVectors && VectorView == 4)
+    {
+        // Ambient wind-field streamlines: trace the full analytic wind (mean +
+        // gusts + thermals + edge/wave vortices + downbursts + ground reflection)
+        // through world space so F5 shows the field the bird actually flies
+        // through — the same Born2FlapWeather::Wind the flight solver, foliage
+        // and insects sample, NOT the (unconsumed) GPU volume. Each seed is
+        // advected along the field direction for a fixed arc length; colour
+        // encodes speed (blue → yellow) and the lines curl/bunch around
+        // obstacles, thermal columns and the Kármán streets.
+        const auto* WindMode = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
+        const FVector C = Body->GetComponentLocation();
+        const double T = WorldTime;
+        const int32 SeedX = 6, SeedY = 4, SeedZ = 2;
+        const double SpanX = 3600.0, SpanY = 2400.0, SpanZ = 700.0; // cm
+        const int32 Steps = 30;
+        const double StepLen = 45.0; // cm per integration step
+        // The analytic wind is expensive (curl-noise octaves + Kármán streets
+        // + thermals + downburst + ground reflection): 48 seeds × 30 steps =
+        // 1440 samples per frame collapses the game thread to a crawl. Re-trace
+        // the streamline set at a low rate and let the polylines persist until
+        // the next recompute, amortising the cost from 60 Hz to ~4 Hz.
+        static double LastWindTrace = -1e9;
+        const double TraceInterval = 0.25; // s between recomputes
+        if (T - LastWindTrace >= TraceInterval)
+        {
+            LastWindTrace = T;
+            const float LineLife = float(TraceInterval) * 1.6f; // persist past the next recompute
+            const auto SampleWind = [&](const FVector& Pos) -> FVector
+            {
+                return WindMode ? WindMode->WindAt(Pos, T) : Born2FlapWind::Sample(Pos, T); // m/s
+            };
+            for (int32 sz = 0; sz < SeedZ; ++sz)
+            for (int32 sx = 0; sx < SeedX; ++sx)
+            for (int32 sy = 0; sy < SeedY; ++sy)
+            {
+                FVector TracePos(
+                    C.X - SpanX * 0.5 + SpanX * sx / FMath::Max(1, SeedX - 1),
+                    C.Y - SpanY * 0.5 + SpanY * sy / FMath::Max(1, SeedY - 1),
+                    C.Z - SpanZ * 0.5 + SpanZ * sz / FMath::Max(1, SeedZ - 1));
+                FVector Prev = TracePos;
+                for (int32 s = 0; s < Steps; ++s)
+                {
+                    const FVector WindVec = SampleWind(TracePos);
+                    const double Speed = WindVec.Size();
+                    if (Speed < 0.02) break;
+                    TracePos += (WindVec / Speed) * StepLen;
+                    const float Norm = FMath::Clamp(float(Speed) / 8.0, 0.f, 1.f);
+                    const FColor Col(uint8(60 + Norm * 175.f), uint8(140 + Norm * 80.f), uint8(255 - Norm * 170.f));
+                    DrawDebugLine(GetWorld(), Prev, TracePos, Col, false, LineLife, 0, 1.1f);
+                    Prev = TracePos;
+                }
+            }
+        }
+        VectorLegend = TEXT("F5 4/4 | WIND FIELD | Streamlines = ambient wind (mean + gusts + thermals + edge/wave vortices + downburst + ground reflection)");
+        VectorDetail = TEXT("Traced through Born2FlapWeather::Wind — the field the flight solver, foliage and insects sample (not the unused GPU volume).");
+        VectorTotals = FString::Printf(TEXT("Seeds %d×%d×%d = %d | %d steps × %.0f cm | colour = speed (blue→yellow, 0→8 m/s)"),
+            SeedX, SeedY, SeedZ, SeedX * SeedY * SeedZ, Steps, StepLen);
+        VectorAverage = TEXT("Lee/windward asymmetry, thermal columns and Kármán streets appear as the lines curl, bunch and separate.");
+        VectorFlow = TEXT("Re-traced at 4 Hz so the game thread stays responsive; raise SeedZ/SpanZ here for a fuller 3D volume.");
         VectorTail.Empty(); VectorBody.Empty(); VectorPitch.Empty();
     }
     LogTime += DeltaSeconds;
@@ -4443,7 +4581,7 @@ void ABorn2FlapFlightPawn::DrawVectorOverlay(UCanvas* Canvas, APlayerController*
     const TArray<FString> Lines{VectorLegend, VectorDetail, VectorTotals, VectorAverage, VectorFlow, VectorTail, VectorBody, VectorPitch,
         FString::Printf(TEXT("CG %+.1f cm (orange marker; +aft) | CG pitch-moment correction %+.4f Nm (+nose-down)"),
             CgOffsetMm / 10., CgPitchMomentCorrection),
-        TEXT("Body arrows: white = host force, red = gravity (100 cm/N). F5: forces > airflow/torque > free wake > off.")};
+        TEXT("Body arrows: white = host force, red = gravity (100 cm/N). F5: forces > airflow/torque > free wake > wind field > off.")};
     UFont* Font = GEngine->GetSmallFont();
     float MaxWidth = 1.f, TextHeight = 0.f;
     for (const FString& Line : Lines)

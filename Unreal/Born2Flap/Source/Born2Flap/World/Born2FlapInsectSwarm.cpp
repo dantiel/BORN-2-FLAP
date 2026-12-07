@@ -11,6 +11,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Kismet/GameplayStatics.h"
+#include "GameFramework/Pawn.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Math/RandomStream.h"
 
@@ -48,6 +49,13 @@ FVector ABorn2FlapInsectSwarm::WindAt(const FVector& P, double Time) const
 {
     if (const auto* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
         return GM->WindAt(P, Time);
+    return FVector::ZeroVector;
+}
+
+FVector ABorn2FlapInsectSwarm::WindAtLite(const FVector& P, double Time) const
+{
+    if (const auto* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
+        return GM->WindAtLite(P, Time);
     return FVector::ZeroVector;
 }
 
@@ -317,6 +325,8 @@ void ABorn2FlapInsectSwarm::BeginPlay()
 void ABorn2FlapInsectSwarm::TickSwarm(float DeltaSeconds)
 {
     const double Time = GetWorld()->GetTimeSeconds();
+    const APawn* Pawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
+    const FVector Cam = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
     int32 BoidIdx = 0;
     for (int32 T = 0; T < (int32)EInsectType::Count; ++T)
     {
@@ -343,7 +353,16 @@ void ABorn2FlapInsectSwarm::TickSwarm(float DeltaSeconds)
                 FMath::Sin(Time * flapHz * 1.1 + B.Phase) * 25.0,
                 FMath::Sin(Time * flapHz * 2.0 + B.Phase) * 40.0);
 
-            FVector TargetVel = Dir * S->Speed + Flutter + WindAt(B.Pos, Time) * 100.0;
+            FVector Wind;
+            if (Time >= B.NextWindSample)
+            {
+                const double D = Cam.IsZero() ? 0.0 : FVector::Dist(B.Pos, Cam);
+                const double Interval = D < 6000.0 ? 0.0 : FMath::Lerp(0.10, 0.30, FMath::Clamp((D - 6000.0) / 8000.0, 0.0, 1.0));
+                B.NextWindSample = Time + Interval;
+                B.CachedWind = WindAtLite(B.Pos, Time);
+            }
+            Wind = B.CachedWind;
+            FVector TargetVel = Dir * S->Speed + Flutter + Wind * 100.0;
 
             // No camera attraction — each insect keeps its own territory and
             // only drifts back toward "home" when it strays too far.
@@ -391,6 +410,8 @@ void ABorn2FlapInsectSwarm::TickSwarm(float DeltaSeconds)
 void ABorn2FlapInsectSwarm::TickHeroes(float DeltaSeconds)
 {
     const double Time = GetWorld()->GetTimeSeconds();
+    const APawn* Pawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
+    const FVector Cam = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
 
     for (FHero& H : Heroes)
     {
@@ -420,7 +441,16 @@ void ABorn2FlapInsectSwarm::TickHeroes(float DeltaSeconds)
         if (FVector::Dist(H.Target, H.Pos) < 250.0)
             H.Target = PickPerch(H.Home);
 
-        const FVector Desired = (H.Target - H.Pos).GetSafeNormal() * S->Speed + WindAt(H.Pos, Time) * 100.0;
+        FVector Wind;
+        if (Time >= H.NextWindSample)
+        {
+            const double D = Cam.IsZero() ? 0.0 : FVector::Dist(H.Pos, Cam);
+            const double Interval = D < 6000.0 ? 0.0 : FMath::Lerp(0.10, 0.30, FMath::Clamp((D - 6000.0) / 8000.0, 0.0, 1.0));
+            H.NextWindSample = Time + Interval;
+            H.CachedWind = WindAtLite(H.Pos, Time);
+        }
+        Wind = H.CachedWind;
+        const FVector Desired = (H.Target - H.Pos).GetSafeNormal() * S->Speed + Wind * 100.0;
         H.Vel = FMath::VInterpTo(H.Vel, Desired, DeltaSeconds, 1.0f);
         H.Pos += H.Vel * DeltaSeconds;
 

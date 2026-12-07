@@ -69,9 +69,12 @@ EXPORTS=(
     b2f_math_get_external_force b2f_math_set_mass_frame
     b2f_math_set_wing_camber_bias b2f_math_set_solver_quality
     b2f_math_set_wake_resolution b2f_math_set_strip_resolution
-    b2f_math_set_aero_detail b2f_math_get_strip_count
+    b2f_math_set_aero_detail b2f_math_set_wake_model b2f_math_get_strip_count
     b2f_math_get_wing_loads b2f_math_get_mass_properties
     b2f_math_get_wake_loops b2f_math_get_wake_field
+    b2f_math_load_model b2f_math_set_wing_model_by_name
+    b2f_math_get_model_count b2f_math_get_model_name
+    b2f_math_get_roll_balance b2f_math_get_hang_state
 )
 EXPORT_FLAGS=()
 for name in "${EXPORTS[@]}"; do

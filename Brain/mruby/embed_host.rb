@@ -82,7 +82,12 @@ module Born2Flap
       @transport.flush
       true
     rescue => e
-      B2FHost.log("brain tick error: #{e.inspect}")
+      bt = begin
+        e.respond_to?(:backtrace) ? Array(e.backtrace).join("\n") : "(no backtrace)"
+      rescue
+        "(backtrace unavailable)"
+      end
+      B2FHost.log("brain tick error: #{e.inspect}\n#{bt}")
       false
     end
   end

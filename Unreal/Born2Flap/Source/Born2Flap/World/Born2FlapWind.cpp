@@ -315,4 +315,50 @@ FVector WaveVortices(const FVector& P, const FVector& Wind, FWaveSampler Waves, 
     V.Z = 0.5 * A * FMath::Cos(Phase) * Decay;
     return V;
 }
+
+namespace
+{
+    // Enclosed-building occluders, registered once per level at BeginPlay and
+    // sampled every wind query. A building blocks the ambient field except
+    // through its portals (main door + windows).
+    TArray<FWindOccluder> GOccluders;
+}
+
+void RegisterOccluders(TArray<FWindOccluder>&& In)
+{
+    GOccluders = MoveTemp(In);
+}
+
+void ClearOccluders()
+{
+    GOccluders.Reset();
+}
+
+FVector ApplyOcclusion(const FVector& P, const FVector& Ambient)
+{
+    for (const FWindOccluder& O : GOccluders)
+    {
+        if (P.X < O.Min.X || P.X > O.Max.X ||
+            P.Y < O.Min.Y || P.Y > O.Max.Y ||
+            P.Z < O.Min.Z || P.Z > O.Max.Z) continue;
+
+        // Inside: the ambient horizontal wind is replaced by a portal-driven
+        // indoor flow. The main door admits a strong directional jet; windows
+        // admit weak side leakage; the deep interior decays toward near-still
+        // (plus the O.Leak crack term). Vertical motion is heavily damped —
+        // roofs and floors block thermals and downwash.
+        const FVector H(Ambient.X, Ambient.Y, 0.0);
+        FVector Indoor = H * O.Leak;
+        for (const FWindPortal& Prt : O.Portals)
+        {
+            const double Dist = FVector::Dist(P, Prt.Position) / 100.0;   // metres
+            const double Inflow = FMath::Max(0.0, H | Prt.Normal);        // only flow INTO the opening
+            const double Falloff = FMath::Max(1.0, Prt.Radius / 100.0);   // metres
+            Indoor += Prt.Normal * (Inflow * Prt.Flow * FMath::Exp(-Dist / Falloff));
+        }
+        Indoor.Z = Ambient.Z * O.Leak;
+        return Indoor;
+    }
+    return Ambient;
+}
 }

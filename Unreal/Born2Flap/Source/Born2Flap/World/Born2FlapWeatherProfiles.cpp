@@ -48,7 +48,7 @@ const TArray<FBorn2FlapSeason>& Seasons()
         { TEXT("summer"), TEXT("Summer"),   8.f, 12.f, 1.20f, FLinearColor(1.00f,.91f,.76f), 1.20f,  .000f,  .30f, 1.65f, 1.00f,  .40f, FLinearColor(.18f,.62f,.22f), TEXT("sunny"),  0.00f, TEXT("summer"), 0.15f, .80f, .70f, .60f, 1.50f,  0.f },
         { TEXT("autumn"), TEXT("Autumn"),  15.f, -3.f, 1.00f, FLinearColor(1.00f,.84f,.62f), 1.00f,  .004f,  0.0f,  .80f, 1.85f, 1.60f, FLinearColor(.78f,.45f,.15f), TEXT("mist"),   0.00f, TEXT("autumn"), 0.70f, 1.35f, 1.50f, 1.50f, .80f, 12.f },
         { TEXT("winter"), TEXT("Winter"), -20.f, -7.f,  .85f, FLinearColor(.80f,.88f,1.00f),  1.00f,  .004f, -.05f,  .55f,  .45f,  .10f, FLinearColor(.62f,.60f,.58f), TEXT("snow"),   1.00f, TEXT("winter"), 0.40f, 1.45f, 1.20f, .50f, .30f, -18.f },
-        { TEXT("dry"), TEXT("Dry"), 0.f, 6.f, 1.15f, FLinearColor(1.f,.91f,.76f), .9f, .001f, .1f, 0.f, 0.f, 0.f, FLinearColor(.7f,.6f,.3f), TEXT("sunny"), 0.f, TEXT("dry"), 0.08f, 1.10f, 1.35f, 1.30f, 1.60f,  0.f },
+        { TEXT("dry"), TEXT("Dry"), 0.f, 6.f, 1.15f, FLinearColor(1.f,.91f,.76f), 1.30f, .001f, .1f, 0.f, 0.f, 0.f, FLinearColor(.7f,.6f,.3f), TEXT("sunny"), 0.f, TEXT("dry"), 0.08f, 1.10f, 1.35f, 1.30f, 1.60f,  0.f },
         { TEXT("monsoon"), TEXT("Monsoon"), 0.f, -3.f, .6f, FLinearColor(.72f,.79f,1.f), .8f, .009f, -.2f, .1f, .1f, 0.f, FLinearColor(.4f,.6f,.2f), TEXT("rain"), 0.f, TEXT("monsoon"), 0.85f, 1.50f, 1.60f, 1.10f, .40f, 25.f },
         { TEXT("cool"), TEXT("Cool"), -12.f, -12.f, .75f, FLinearColor(.83f,.9f,1.f), 1.f, -.001f, 0.f, 0.f, 0.f, 0.f, FLinearColor(.5f,.6f,.3f), TEXT("sunny"), 0.f, TEXT("cool"), 0.60f, .70f, .60f, .80f, .60f,  0.f },
     };
@@ -241,6 +241,37 @@ FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P
             Result += Born2FlapWind::WaveVortices(P, Result, Waves, Time);
         }
     }
-    return Result;
+    // Enclosed buildings (e.g. the Jade Palace) shelter the interior: the
+    // ambient field is redirected through the main door and windows instead of
+    // blowing straight through the walls.
+    return Born2FlapWind::ApplyOcclusion(P, Result);
+}
+
+// Cheap wind for the foliage/insect instances: the base horizontal field plus
+// a single vertical gust channel. Omits the expensive obstacle sampling
+// (windward lift, lee draft, ground reflection, Kármán edge vortices,
+// downbursts), the Gerstner wave coupling and the building-occlusion pass —
+// each is O(sampler) work that only matters for the bird and the audio.
+// ~10-20× cheaper per call than Wind().
+FVector WindLite(const FString& Level, const FBorn2FlapConditions& C, const FVector& P, double Time)
+{
+    const auto& W = Profile(C.Weather);
+    const auto& D = DayTime(C.Time);
+    const auto& S = Season(C.Season);
+    const double SpeedScale   = C.WindSpeed>=0.   ? (double)C.WindSpeed   : 1.;
+    const double GustScale    = C.WindGust>=0.    ? (double)C.WindGust    : 1.;
+    const double RandomScale  = C.WindRandom>=0.  ? (double)C.WindRandom  : 1.;
+    const double Strength = W.WindSpeed*S.WindSpeedScale*(Level==TEXT("Training") ? .5 : 1.)*(D.Night ? .65 : 1.)*SpeedScale;
+    const double HeadingDeg = (C.WindDir>=0. ? (double)C.WindDir : (double)DefaultWindDirection(Level)) + (double)S.WindDirBias;
+    const double Heading = FMath::DegreesToRadians(HeadingDeg);
+    const double Wander = S.WindRandom*RandomScale;
+    const double Drift = .12*Wander*FMath::Sin(Time*.018)+.06*Wander*FMath::PerlinNoise1D((float)(Time*.05));
+    const double GX = FMath::PerlinNoise3D(FVector(P.X*.0008, P.Y*.0008, Time*.18));
+    const double GY = FMath::PerlinNoise3D(FVector(P.X*.0008+71, P.Y*.0008-24, Time*.15+18));
+    const double GZ = FMath::PerlinNoise3D(FVector(P.X*.0008+200, P.Y*.0008+200, Time*.30+100));
+    const double GustMag = W.Gust*S.WindGustScale*GustScale;
+    return FVector(FMath::Cos(Heading+Drift)*Strength+GX*GustMag,
+                   FMath::Sin(Heading+Drift)*Strength+GY*GustMag,
+                   GZ*GustMag*0.6);
 }
 }

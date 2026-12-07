@@ -6,6 +6,7 @@
 class UHierarchicalInstancedStaticMeshComponent;
 class UAudioComponent;
 class ACameraActor;
+class USceneComponent;
 
 UCLASS()
 class BORN2FLAP_API ABorn2FlapValley : public AActor
@@ -45,6 +46,9 @@ class BORN2FLAP_API ABorn2FlapValley : public AActor
     void BuildBridge();
     void BuildCastle();
     void BuildRelics();
+    void BuildDinosaurStatue();
+    void BuildRavenMonument();
+    void AnimateRavenMonument(float DeltaSeconds);
     void SetPhotoView(int32 Index);
     void ValidateWorld();
     UHierarchicalInstancedStaticMeshComponent *Group(const FString &Mesh, const FString &Material,
@@ -58,6 +62,18 @@ class BORN2FLAP_API ABorn2FlapValley : public AActor
     UPROPERTY(Transient)
     TObjectPtr<ACameraActor> PhotoCamera;
     TMap<FString, UHierarchicalInstancedStaticMeshComponent *> Groups;
+    // The Raven Monument's live flock: each entry holds the two flap shoulders
+    // of one raven-crow ornithopter so Tick can drive a travelling wing-stroke
+    // wave through the "hurricane of ravens" vortex column.
+    struct FRavenMonumentBird
+    {
+        TObjectPtr<USceneComponent> Left;
+        TObjectPtr<USceneComponent> Right;
+        float Centre = 0.f;   // static flap bias (degrees)
+        float Phase = 0.f;    // travelling-wave phase (radians)
+    };
+    TArray<FRavenMonumentBird> RavenMonumentBirds;
+    double RavenMonumentTime = 0.0;
     int32 PhotoIndex = -1;
     double CaptureTime = 0;
     int32 CaptureStage = 0;

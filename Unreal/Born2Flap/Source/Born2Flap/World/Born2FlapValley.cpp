@@ -231,6 +231,8 @@ void ABorn2FlapValley::PlantForest()
         if(X>-20000 && X<38500 && Y>-14000 && Y<RiverCentre(X/100)*100+1000) return true;
         if(Y>-30000&&Y<16000&&FMath::Abs(X-FootpathX(Y))<1200)return true;
         if(FMath::Abs(X-18500)<3300 && Y>-33000 && Y<51000) return true;
+        if(FVector2D(X-22000.,Y-(RiverCentre(220.)*100.+RiverWidth(220.)*100.+800.)).Size()<3200.) return true;
+        if(FVector2D(X-25300.,Y-18700.).Size()<1800.) return true;  // Raven Monument plinth
         if(X>-62000 && X<47000 && FMath::Abs(Y-RiverWalkY(X))<260) return true;
         for(const FVector2D& Site:{FVector2D(-16000,-15500),FVector2D(-27000,-19000),FVector2D(-8500,-21000),
                                   FVector2D(27000,-15500),FVector2D(32000,-13500),FVector2D(29000,20500)})
@@ -524,6 +526,7 @@ void ABorn2FlapValley::SetPhotoView(int32 Index)
 void ABorn2FlapValley::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    AnimateRavenMonument(DeltaSeconds);
     CaptureTime+=DeltaSeconds;
     if(FParse::Param(FCommandLine::Get(),TEXT("B2FRavenTest"))&&CaptureStage==0&&CaptureTime>1)
     {ValidateWorld();CaptureStage=1;}

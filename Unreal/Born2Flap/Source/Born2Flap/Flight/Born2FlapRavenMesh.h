@@ -41,4 +41,15 @@ namespace Born2FlapRaven
                            TObjectPtr<USceneComponent>* OutRightTailV=nullptr,
                            TObjectPtr<USceneComponent>* OutLeftElevon=nullptr,
                            TObjectPtr<USceneComponent>* OutRightElevon=nullptr);
+
+    // Builds the Dune ornithopter (a four-wing helicopter-dragonfly): a long
+    // narrow dragonfly fuselage (large compound eyes, tapered abdomen, NO tail
+    // fan) plus two wing pairs — front (back-swept, mounted forward) and back
+    // (forward-swept, mounted aft). Each pair owns its left/right shoulder so
+    // the pawn can flap them independently (front/back phase shift).
+    USceneComponent* BuildDune(AActor* Owner, USceneComponent* Parent,
+                               TObjectPtr<USceneComponent>& OutFrontLeftShoulder,
+                               TObjectPtr<USceneComponent>& OutFrontRightShoulder,
+                               TObjectPtr<USceneComponent>& OutBackLeftShoulder,
+                               TObjectPtr<USceneComponent>& OutBackRightShoulder);
 }

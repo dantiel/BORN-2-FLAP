@@ -6,6 +6,7 @@ class UProceduralMeshComponent;
 class UNiagaraComponent;
 class UMaterialInstanceDynamic;
 class UTexture2D;
+class AShiomoriWaterDirector;
 
 namespace Born2FlapSurf
 {
@@ -69,4 +70,13 @@ private:
     // Spray/mist/foam activation gates (9 foam spray + 9 water + 9 foam + 1 mist).
     TArray<bool> FxOn;
     int32 BuiltNX=0, BuiltNY=0, BuiltWaves=0;
+
+    // Cached coast director + fluid-surface presence: the per-frame world-actor
+    // iteration (TActorIterator) in AShiomoriWaterDirector::Get and
+    // ABorn2FlapFluidWater::HasActiveSurface was the main per-frame CPU cost.
+    UPROPERTY() TObjectPtr<AShiomoriWaterDirector> CachedDirector;
+    float FluidCheckTimer = 0.0f;
+    bool bCachedFluidFoam = false;
+    double LastCX = 0.0;
+    bool bHasCX = false;
 };

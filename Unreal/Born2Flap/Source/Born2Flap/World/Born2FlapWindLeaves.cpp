@@ -9,6 +9,30 @@ FVector WeatherWind(const AActor* Actor,const FVector& P,double Time)
     const auto* GM=Cast<ABorn2FlapGameMode>(Actor->GetWorld()->GetAuthGameMode());
     return GM ? GM->WindAt(P,Time) : Born2FlapWind::Sample(P,Time);
 }
+FVector WeatherWindLite(const AActor* Actor,const FVector& P,double Time)
+{
+    const auto* GM=Cast<ABorn2FlapGameMode>(Actor->GetWorld()->GetAuthGameMode());
+    return GM ? GM->WindAtLite(P,Time) : Born2FlapWind::Sample(P,Time);
+}
+// Distance-graded wind sampling for the thousands of foliage/insect instances.
+// They only ever read the CHEAP WindLite field (base wind + gust) — the full
+// flight-fidelity field (windward lift, lee draft, Kármán street, wave coupling,
+// occlusion) is O(sampler) work that only the bird and the wind-line debug view
+// need. Distance controls the sampling cadence instead: near instances update
+// every frame (accurate motion), far instances re-sample on a slow cadence (the
+// field is spatially low-frequency, so a cached value reads as smooth drift).
+// Returns m/s (call sites scale to cm/s where needed).
+FVector WindLOD(const AActor* Actor,const FVector& Pos,const FVector& Cam,double Time,FVector& Cache,double& NextSample)
+{
+    if (Time >= NextSample)
+    {
+        const double D = Cam.IsZero() ? 0.0 : FVector::Dist(Pos, Cam);
+        const double Interval = D < 6000.0 ? 0.0 : FMath::Lerp(0.10, 0.30, FMath::Clamp((D - 6000.0) / 8000.0, 0.0, 1.0));
+        NextSample = Time + Interval;
+        Cache = WeatherWindLite(Actor, Pos, Time);
+    }
+    return Cache;
+}
 }
 
 #include "World/Born2FlapValley.h"
@@ -323,7 +347,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
                 continue;
             }
 
-            const FVector Wind = WeatherWind(this, L.Pos, Time) * 100.0;  // m/s → cm/s
+            const FVector Wind = WindLOD(this, L.Pos, Cam, Time, L.CachedWind, L.NextWindSample) * 100.0;  // m/s → cm/s
             L.Vel = FMath::VInterpTo(L.Vel, Wind, DeltaSeconds, 1.5f);
 
             // Independent turbulence — the "free flurry" fix. Each leaf carries
@@ -385,8 +409,8 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
     {
         for (int32 I = 0; I < BladePool.Num(); ++I)
         {
-            const FBlade& B = BladePool[I];
-            const FVector Wind = WeatherWind(this,B.Anchor, Time);        // m/s
+            FBlade& B = BladePool[I];
+            const FVector Wind = WindLOD(this, B.Anchor, Cam, Time, B.CachedWind, B.NextWindSample);   // m/s
             const double Strength = Wind.Size();
             const double K = FMath::Min(1.0, Strength / 8.0);
             const double Flutter = FMath::Sin(Time * 5.0 + B.Phase) * 4.0 * K;
@@ -464,7 +488,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
 
             if (D.Life <= 0.0f)
                 D = SpawnDust(R, Cam, Bird, BirdLow > 0.05f);
-            const FVector Wind = WeatherWind(this, D.Pos, Time) * 100.0;  // m/s → cm/s
+            const FVector Wind = WindLOD(this, D.Pos, Cam, Time, D.CachedWind, D.NextWindSample) * 100.0;  // m/s → cm/s
             D.Vel = FMath::VInterpTo(D.Vel, Wind, DeltaSeconds, 2.0f);
             D.Vel.Z -= (D.bCloud ? 120.0f : 980.0f) * DeltaSeconds;   // puffs float, grains settle
             D.Pos += D.Vel * DeltaSeconds;

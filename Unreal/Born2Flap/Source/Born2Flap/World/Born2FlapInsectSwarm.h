@@ -83,6 +83,8 @@ private:
         double Phase;
         double Life;
         float Scale;
+        FVector CachedWind = FVector::ZeroVector;   // m/s, distance-graded LOD
+        double NextWindSample = 0.0;
     };
 
     struct FHeroWing
@@ -104,6 +106,8 @@ private:
         double FlapPhase;
         float Scale;
         double NextRelocate = 0.0;
+        FVector CachedWind = FVector::ZeroVector;   // m/s, distance-graded LOD
+        double NextWindSample = 0.0;
         USceneComponent* Root = nullptr;
         UStaticMeshComponent* Body = nullptr;
         TArray<FHeroWing> Wings;
@@ -111,6 +115,7 @@ private:
 
     double GroundHeight(const FVector& P) const;
     FVector WindAt(const FVector& P, double Time) const;
+    FVector WindAtLite(const FVector& P, double Time) const;
     FVector PickPerch(const FVector& Home) const;
     FVector PickVegetationHome(FRandomStream& R) const;
     float WeatherActivity(EInsectType Type) const;

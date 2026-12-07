@@ -61,6 +61,10 @@ float MenuSettingsTuningClamp(ETuningField Field, float Value)
     case ETuningField::GearboxFlapAmplitude: return FMath::Clamp(Value, 5.f, 70.f);
     case ETuningField::GearboxFlapDihedral:  return FMath::Clamp(Value, -20.f, 20.f);
     case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
+    case ETuningField::PhaseShift:           return FMath::Clamp(Value, -180.f, 180.f);
+    case ETuningField::BackStrokeScale:      return FMath::Clamp(Value, 0.f, 100.f);
+    case ETuningField::BackCentre:           return FMath::Clamp(Value, -40.f, 40.f);
+    case ETuningField::BackAileronScale:     return FMath::Clamp(Value, 0.f, 100.f);
     default: return 0.f;
     }
 }
@@ -104,6 +108,10 @@ float MenuSettingsGetTuning(const FMenuSettings& S, ETuningField Field)
     case ETuningField::GearboxFlapAmplitude: return S.GearboxFlapAmplitudeDeg;
     case ETuningField::GearboxFlapDihedral:  return S.GearboxFlapDihedralDeg;
     case ETuningField::GearboxElevonAngle:   return S.GearboxElevonAngleDeg;
+    case ETuningField::PhaseShift:           return float(S.Tuning.phase_shift_deg);
+    case ETuningField::BackStrokeScale:      return float(S.Tuning.back_stroke_scale);
+    case ETuningField::BackCentre:           return float(S.Tuning.back_centre_deg);
+    case ETuningField::BackAileronScale:     return float(S.Tuning.back_aileron_scale);
     default: return 0.f;
     }
 }
@@ -149,13 +157,17 @@ void MenuSettingsSetTuning(FMenuSettings& S, ETuningField Field, float Value)
     case ETuningField::GearboxFlapAmplitude: S.GearboxFlapAmplitudeDeg = Value; break;
     case ETuningField::GearboxFlapDihedral:  S.GearboxFlapDihedralDeg = Value; break;
     case ETuningField::GearboxElevonAngle:   S.GearboxElevonAngleDeg = Value; break;
+    case ETuningField::PhaseShift:           S.Tuning.phase_shift_deg = Value; break;
+    case ETuningField::BackStrokeScale:      S.Tuning.back_stroke_scale = Value; break;
+    case ETuningField::BackCentre:           S.Tuning.back_centre_deg = Value; break;
+    case ETuningField::BackAileronScale:     S.Tuning.back_aileron_scale = Value; break;
     default: return;
     }
 }
 
 FString MenuSettingsModelTuningSection(int32 Model)
 {
-    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 8));
+    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 10));
 }
 
 namespace
@@ -193,7 +205,7 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model)
 
 void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
 {
-    if (Model < 0 || Model > 8)
+    if (Model < 0 || Model > 10)
         return;
     // Control authority is global (CONTROL SETTINGS) — preserved across the
     // per-model load so a silhouette can never shadow the shared rates.
@@ -331,7 +343,7 @@ void MenuSettingsLoad(FMenuSettings& Out)
     // Bird model: only persist an explicit choice. -1 means "level default".
     int32 Model = -1;
     Config.GetInt(TEXT("Flight"), TEXT("BirdModel"), Model);
-    Out.BirdModel = (Model >= 0 && Model <= 8) ? Model : -1;
+    Out.BirdModel = (Model >= 0 && Model <= 10) ? Model : -1;
 
     // Per-model profile: a saved override wins; otherwise this model starts from
     // its factory defaults (not another model's edits).
@@ -461,7 +473,7 @@ void MenuSettingsSave(const FMenuSettings& In)
         if (born2flap::tuning::IsControlField(Field))
             Config.SetFloat(TEXT("Controls"), born2flap::tuning::Key(Field), MenuSettingsGetTuning(In, Field));
     }
-    if (In.BirdModel >= 0 && In.BirdModel <= 7)
+    if (In.BirdModel >= 0 && In.BirdModel <= 10)
     {
         const FString Section = MenuSettingsModelTuningSection(In.BirdModel);
         for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
@@ -475,7 +487,7 @@ void MenuSettingsSave(const FMenuSettings& In)
         Config.SetFloat(*Section, TEXT("CgOffsetMm"), In.CgOffsetMm);
         Config.SetInt64(*Section, born2flap::tuning::FlightProfileKey(), In.FlightProfile);
     }
-    if (In.BirdModel >= 0 && In.BirdModel <= 7)
+    if (In.BirdModel >= 0 && In.BirdModel <= 10)
         Config.SetInt64(TEXT("Flight"), TEXT("BirdModel"), In.BirdModel);
     Config.SetBool(TEXT("Avatar"), TEXT("Enabled"), In.bAvatarEnabled);
     Config.SetInt64(TEXT("Avatar"), TEXT("Person"), In.AvatarPerson);
@@ -530,7 +542,7 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
         Pawn->SetTuning(ETuningField(I), MenuSettingsGetTuning(In, ETuningField(I)));
     // Select the model first so the CG offset is clamped to the correct
     // length-derived range (a larger craft allows a wider CG travel).
-    if (In.BirdModel >= 0 && In.BirdModel <= 9)
+    if (In.BirdModel >= 0 && In.BirdModel <= 10)
         Pawn->SelectBirdModel(In.BirdModel);
     Pawn->SetAvatarEnabled(In.bAvatarEnabled);
     Pawn->SetAvatarPerson(In.AvatarPerson);

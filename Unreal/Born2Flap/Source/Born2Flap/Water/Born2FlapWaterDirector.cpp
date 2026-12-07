@@ -290,7 +290,16 @@ void AShiomoriWaterDirector::Tick(float DeltaSeconds)
     }
     if(auto* GM=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
     {
-        const FVector Wind=GM->WindAt(GetActorLocation(),TimeSeconds);
+        // Wind→ocean coupling is eased over a 1.5 s time constant; sampling the
+        // full analytic wind field (thermals + Kármán street + wave draft/vortices)
+        // every frame is pure waste. Sample at a 0.25 s cadence, ease every frame.
+        WindSampleAccum += DeltaSeconds;
+        if (WindSampleAccum >= 0.25f)
+        {
+            WindSampleAccum = 0.0f;
+            CachedWind = GM->WindAt(GetActorLocation(), TimeSeconds);
+        }
+        const FVector Wind = CachedWind;
                 // Atmospheric samples may arrive discretely. Ease the spectrum toward
                 // them, rather than reshaping every swell on each new sample.
                 Parameters.WindSpeed=FMath::Lerp(Parameters.WindSpeed,float(Wind.Size2D()),

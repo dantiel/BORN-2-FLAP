@@ -608,7 +608,9 @@ def build_reed_meshes():
 
 # Authored architecture preserves its source geometry, UVs and weathering.
 def imported(name):
-    objects=[u.load_asset(p) for p in E.list_assets('/Game/WorldAssets/Yunsha/'+name)]
+    assembled='/Game/WorldAssets/Yunsha/AtlanteanAssembled/'+name
+    folder=assembled if E.does_directory_exist(assembled) else '/Game/WorldAssets/Yunsha/'+name
+    objects=[u.load_asset(p) for p in E.list_assets(folder)]
     found=[o for o in objects if isinstance(o,u.StaticMesh)]
     assert len(found)==1, 'Missing retained architectural asset '+name
     return found[0]
@@ -719,7 +721,9 @@ except (AssertionError, RuntimeError) as _e:
     u.log_warning('YUNSHA_ATLANTEAN_SKIP (models not imported yet): ' + str(_e))
 for i in range(54):
     y=rng.uniform(-67000,13000);x=cliff_front(y,0)-80000+rng.uniform(200,3800)
-    place_asset('Escarpment fallen rock %d'%i,scan,x,y,ground(x,y)-100,rng.uniform(400,1500),rng.uniform(0,360))
+    fallen=place_asset('Escarpment fallen rock %d'%i,scan,x,y,ground(x,y)-100,rng.uniform(400,1500),rng.uniform(0,360))
+    for slot in range(fallen.static_mesh_component.get_num_materials()):
+        fallen.static_mesh_component.set_material(slot,u.load_asset(ROOT+'/Materials/M_AeolianOchre'))
 for i,(x,y,z,r) in enumerate(peaks):
     for j in range(9):
         a=math.tau*j/9+rng.uniform(-.15,.15)
@@ -800,7 +804,7 @@ for name,seconds in [('DesertWind',12),('WindHarp',12),('TempleBell',6)]:
 
 sun=u.EditorLevelLibrary.spawn_actor_from_class(u.DirectionalLight,u.Vector(0,0,80000),u.Rotator(pitch=-25,yaw=-75))
 sun.light_component.set_mobility(u.ComponentMobility.MOVABLE);sun.light_component.set_intensity(80000);sun.light_component.set_atmosphere_sun_light(True)
-sky=u.EditorLevelLibrary.spawn_actor_from_class(u.SkyLight,u.Vector());sky.light_component.set_mobility(u.ComponentMobility.MOVABLE);sky.light_component.set_editor_property('real_time_capture',False);sky.light_component.set_intensity(1.)
+sky=u.EditorLevelLibrary.spawn_actor_from_class(u.SkyLight,u.Vector());sky.light_component.set_mobility(u.ComponentMobility.MOVABLE);sky.light_component.set_editor_property('real_time_capture',True);sky.light_component.set_intensity(1.)
 u.EditorLevelLibrary.spawn_actor_from_class(u.SkyAtmosphere,u.Vector())
 fog=u.EditorLevelLibrary.spawn_actor_from_class(u.ExponentialHeightFog,u.Vector());fog.component.set_editor_property('fog_density',.0018)
 yunsha_sky_material()

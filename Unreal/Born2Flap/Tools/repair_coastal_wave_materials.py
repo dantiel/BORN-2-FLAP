@@ -53,7 +53,7 @@ float LiquidZ=OceanLevel+max(H*smoothstep(100.0,3000.0,Yoff),-.03*max(0,Yoff));
 # The renderer and secondary emitters evaluate this same curl profile.
 profile=(here/'surf_profile.hlsl').read_text()
 a=code.index('if(Kind==0){'); b=code.index('\nelse{',a)
-code=code[:a]+"if(Kind==0){float3 S=Surf.Sample(X,T,float(Wave),V,Strength);Yoff=S.x;Zc=S.y-52+RockH;float3 R=Surf.Runup(X,T,float(Wave));Alpha=EdgeFade*max(Growth*Collapse,R.y)*smoothstep(0,.1,V)*(1-smoothstep(.95,1,V));}"+code[b:]
+code=code[:a]+"if(Kind==0){float3 S=Surf.Sample(X,T,float(Wave),V,Strength);Yoff=S.x;Zc=S.y-52+RockH;float3 R=Surf.Runup(X,T,float(Wave));Alpha=EdgeFade*Surf.Coverage(X,T,float(Wave))*smoothstep(0,.1,V)*(1-smoothstep(.95,1,V));}"+code[b:]
 code=profile+code
 
 m = scope['material']('M_BreakingSurf')

@@ -22,6 +22,10 @@ module Born2Flap.Math.Model
   , turtleModel
   , kestrelLightModel
   , aetherMantaModel
+  , duneModel
+  , duneBackModel
+  , duneFrontWing
+  , duneBackWing
   , withWingCamberBias
   , mkWingModel
   , mkWingModelN
@@ -390,3 +394,67 @@ prototypeSparList =
   , Spar "diagonal"   SparBrace 0.72e-3 191.7e-3 189.9e-3 0.0 spliceFrac
   , Spar "mid chord"  SparBrace 0.72e-3 159.3e-3 153.9e-3 0.0 spliceFrac
   ]
+
+-- ── Dune ornithopter (dragonfly) ──────────────────────────────────────────
+-- Two wing PAIRS (four wings) and no tail: four mount points on a glider-like,
+-- helicopter-dragonfly fuselage. Each pair carries its OWN horizontal + vertical
+-- servo mount angles and its OWN horizontal + vertical wing mount angles (the
+-- four 'wsMount*' degrees of freedom already in 'WingShape'), plus a fore/aft
+-- position 'wsMountX'. The front and back pairs are the SAME long, narrow,
+-- tapered high-aspect-ratio outline — the dragonfly's four near-identical
+-- membranes — differing only in mount angles and position.
+
+-- | The shared Dune membrane: long, narrow, tapered (root 70 mm → tip 20 mm over
+-- a 0.42 m half-span). Aspect ratio ≈ 0.42² / 0.0189 ≈ 9.3, the dragonfly's long
+-- straight wing (cf. the kestrel's broad 0.55 m × 0.28 m armwing).
+duneWing :: WingShape
+duneWing = defaultBirdWing
+  { wsSpanM = 0.42
+  , wsRootHeightM = 0.03
+  , wsShoulderM = 0.015
+  , wsStations = zipWith at [0 ..] outline }
+  where
+    outline = [ (0.000, 0.070)  -- root chord 70 mm, no LE offset
+              , (0.085, 0.052)  -- mid: chord narrows, LE sweeps aft
+              , (0.170, 0.034)
+              , (0.235, 0.020)  -- tapered tip: 20 mm chord, pointed
+              ]
+    at i (le, ch) =
+      let f = fromIntegral (i :: Int) / 3
+          profile = shapeSection defaultBirdWing f
+          structure = shapeStructure defaultBirdWing f
+      in ShapeStation f le ch (negate (2.0 * f)) 0 profile structure
+
+-- | Front wing pair: mounted FORWARD (+x) with a back-swept, nose-down servo
+-- hinge and the wing itself swept further back + pitched up on the arm.
+duneFrontWing :: WingShape
+duneFrontWing = duneWing
+  { wsMountX = 0.085
+  , wsMountAngleDeg = 12   -- horizontal servo mount: back-sweep + (nose-high drag rudder)
+  , wsServoPitchDeg = -8   -- vertical servo mount: hinge nose-down
+  , wsArmAngleDeg = 8      -- horizontal wing mount: wing swept further back
+  , wsWingPitchDeg = 6     -- vertical wing mount: wing incidence nose-up
+  }
+
+-- | Back wing pair: mounted AFT (-x) with a forward-swept, nose-up servo hinge
+-- — the counter-rotating "tail rotor" of the dragonfly, opposite phase to the
+-- front pair.
+duneBackWing :: WingShape
+duneBackWing = duneWing
+  { wsMountX = -0.115
+  , wsMountAngleDeg = -14  -- horizontal servo mount: forward-sweep (mirrors front)
+  , wsServoPitchDeg = 6    -- vertical servo mount: hinge nose-up
+  , wsArmAngleDeg = -8     -- horizontal wing mount: wing forward of the arm
+  , wsWingPitchDeg = 4     -- vertical wing mount
+  }
+
+-- | The canonical "dune" model the host selects: carries the FRONT pair outline
+-- and the whole-bird mass; the firmware vehicle attaches 'duneBackModel' as the
+-- second pair (see 'Born2Flap.Math.FFI' modelById / 'FwContext').
+duneModel :: WingModel
+duneModel = mkWingModel "dune" duneFrontWing kestrelSpars 0.100
+
+-- | The BACK pair as its own model (also selectable standalone for testing the
+-- counter-rotated tail-rotor pair in isolation).
+duneBackModel :: WingModel
+duneBackModel = mkWingModel "dune-back" duneBackWing kestrelSpars 0.050

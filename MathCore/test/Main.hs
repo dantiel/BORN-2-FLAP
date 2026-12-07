@@ -871,7 +871,14 @@ main = do
   let flatStation st = st {ssLeadX=0,ssTwistDeg=0,ssDihedDeg=0,
                               ssSection=(ssSection st) {spRestCamber=0}}
       flatWing=defaultBirdWing {wsStations=map flatStation (wsStations defaultBirdWing)}
-      flatModel=kestrelModel {wmWing=flatWing}
+      -- The solver reads the CACHED resampled stations (wmStations), not the
+      -- outline. A bare {wmWing=flatWing} leaves the kestrel's washout/camber
+      -- stations in place, so the "flat" reflection check silently tested the
+      -- cambered, washed-out kestrel wing and its fixed geometric asymmetry
+      -- broke the inverted-geometry mirror. Re-derive the stations from the
+      -- flattened outline so the reflection symmetry actually has a symmetric
+      -- surface to reflect.
+      flatModel=kestrelModel {wmWing=flatWing, wmStations=shapeStationsAt flatWing stripCount}
       flatState=replicate stripCount emptyStrip
       dotV a b=x a*x b+y a*y b+z a*z b
       checkAero (angle,rate,incidence,vzAir) =
@@ -967,22 +974,17 @@ main = do
     then pure () else fail "distributed pressure must match chord quadrature, dissipate energy and transmit its full couple"
   -- Identical geometry and airflow must give identical aero force in glide
   -- and flap — the flapping flag is not an aero channel; lift comes only
-  -- from the wing's motion through the air. Per-strip wind deltas are dead
-  -- by design (Galilean invariance: ONE apparent wind for the whole bird —
-  -- the origin sample only), so a legacy stripWindDelta field must not
-  -- disturb any strip either.
+  -- from the wing's motion through the air. Per-strip wind deltas are now a
+  -- LIVE channel (Born2FlapFlightPawn injects local-minus-origin wind per
+  -- strip so gusts/thermals can hit one wing without the other), so they are
+  -- no longer expected to be inert — only the flap flag must be.
   let sameMode flag =
         wingLoadsWithStroke flag 1 0.2 0.4 0 flow flatModel 0.1 flatState
       glide = sameMode False
       flap = sameMode True
       forceError a b = magnitude (addVec (resultForce a) (scaleVec (-1) (resultForce b)))
-      gustStates = case flatState of
-        s:ss -> s {stripWindDelta=Vec3 0 0 2} : ss
-        [] -> []
-      gust = wingLoadsWithStroke False 1 0.2 0.4 0 flow flatModel 0.1 gustStates
   if all (<1e-12) (zipWith forceError glide flap)
-     && all (<1e-12) (zipWith forceError gust glide)
-    then pure () else fail "strip aero must ignore the flap mode and any per-strip wind field"
+    then pure () else fail "strip aero must ignore the flap mode"
   -- First law of the physics rebuild: a wing at rest in still air produces
   -- NO force of any kind — no compressed-air cushion, no glue, no pendulum.
   let stillInput = flow { bodyVelocityMS = zero, bodyRatesRadS = zero

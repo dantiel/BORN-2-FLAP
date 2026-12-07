@@ -63,6 +63,7 @@ data WingShape = WingShape
   { wsSpanM     :: !Double          -- ^ half-span (spanwise extent) [m]
   , wsRootHeightM :: !Double        -- ^ shoulder height above the body origin [m]
   , wsShoulderM :: !Double          -- ^ shoulder distance: wing-root hinge offset from body centreline [m]
+  , wsMountX    :: !Double          -- ^ wing-root hinge fore/aft position along the body X axis [m], nose positive
   , wsMountAngleDeg :: !Double      -- ^ horizontal SERVO mount angle: yaw of the flap-hinge axis [deg], back-sweep positive
   , wsServoPitchDeg :: !Double      -- ^ vertical SERVO mount angle: pitch of the flap-hinge axis [deg], nose-up positive
   , wsArmAngleDeg   :: !Double      -- ^ horizontal WING mount angle: wing yaw relative to the servo arm [deg], back-sweep positive
@@ -126,6 +127,7 @@ defaultBirdWing = WingShape
   { wsSpanM = 0.55
   , wsRootHeightM = 0.04
   , wsShoulderM = 0.0127  -- 1.27 cm shoulder: parallel-flapping ornithopter flies best with almost no shoulder width
+  , wsMountX = 0          -- wing root hinge at the body origin (no fore/aft offset)
   , wsMountAngleDeg = 0   -- horizontal servo mount: flap hinge unyawed (pure dihedral)
   , wsServoPitchDeg = 0   -- vertical servo mount: hinge un-pitched
   , wsArmAngleDeg = 0     -- horizontal wing mount: wing unyawed relative to the arm
