@@ -19,6 +19,10 @@ float GWindSwayIntensity = 1.0f;
 // and spray amount 0..1. Read every rebuild by the breaking-surf actor.
 int32 GSurfDetail = 2;
 float GSurfSpray = 1.0f;
+// Volumetric cloud quality tier (seeded in ApplySavedOrDefault): 0=Low..3=Epic.
+// Cached live so the weather actor derives its per-component sample scales from
+// the same value the menu just set.
+int32 GCloudQuality = 2;
 // Master wave-simulation toggle (seeded in ApplySavedOrDefault): gates both the
 // Niagara Fluids shallow-water sim AND the WPO breaking-surf strip + foam/spray.
 bool GWaveSim = true;
@@ -131,6 +135,19 @@ void Apply(const FSettings& S)
 #else
     SetCVar(TEXT("r.Shadow.FilterMethod"), 0);
 #endif
+
+    // Foliage / geometry detail ladder. Every Nature + Yunsha flora mesh
+    // carries auto-generated 4-level LODs (grass/leaf/fern 100/35/12/3.5%
+    // triangles; trees 100/65/25/6%). LOW pulls those low-poly LODs in early
+    // (cheap silhouettes), EPIC holds full-detail LOD0 further out. The scale
+    // is the engine's LOD switch-distance multiplier: <1 switches closer.
+    float LODDistScale = 0.5f;                 // LOW
+    if (S.bVolumetricFog)       LODDistScale = 0.75f;   // MEDIUM
+    if (S.bHardwareRayTracing)  LODDistScale = 1.0f;    // HIGH
+    if (S.bHardwareLumenGI)     LODDistScale = 1.35f;   // EPIC
+    SetCVarF(TEXT("r.StaticMeshLODDistanceScale"), LODDistScale);
+    SetCVarF(TEXT("r.FoliageLODDistanceScale"), LODDistScale);
+    SetCVarF(TEXT("foliage.LODDistanceScale"), LODDistScale);
 }
 
 int32 LoadQuality()
@@ -286,7 +303,14 @@ int32 LoadSurfDetail()
     const FString Path = PreferencesPath();
     FConfigFile Config;
     Config.Read(Path);
+#if PLATFORM_ANDROID || PLATFORM_IOS
+    // Mobile: default to the minimal breaking-surf tier. The GPU-WPO surf strip
+    // + foam mesh is the dominant Shiomori-Bay cost on tiled mobile GPUs, so we
+    // ship LOW unless the player explicitly raises it. Desktop keeps HIGH.
+    int32 V = 0;
+#else
     int32 V = 2;
+#endif
     Config.GetInt(TEXT("Graphics"), TEXT("SurfDetail"), V);
     return FMath::Clamp(V, 0, 2);
 }
@@ -317,7 +341,12 @@ float LoadSurfSpray()
     const FString Path = PreferencesPath();
     FConfigFile Config;
     Config.Read(Path);
+#if PLATFORM_ANDROID || PLATFORM_IOS
+    // Mobile: no Niagara surf spray by default (each anchor is a pooled emitter).
+    float V = 0.0f;
+#else
     float V = 1.0f;
+#endif
     Config.GetFloat(TEXT("Graphics"), TEXT("SurfSpray"), V);
     return FMath::IsFinite(V) ? FMath::Clamp(V, 0.f, 1.f) : 1.0f;
 }
@@ -341,6 +370,56 @@ void ApplySurfSpray(float V)
 float GetSurfSpray()
 {
     return GSurfSpray;
+}
+
+int32 LoadCloudQuality()
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    // Default HIGH: full-resolution reconstruction (no pixelation) without the
+    // cinematic full-res tracing cost of EPIC.
+    int32 Q = 2;
+    Config.GetInt(TEXT("Graphics"), TEXT("CloudQuality"), Q);
+    return FMath::Clamp(Q, 0, 3);
+}
+
+void SaveCloudQuality(int32 Q)
+{
+    const FString Path = PreferencesPath();
+    FConfigFile Config;
+    Config.Read(Path);
+    Config.bCanSaveAllSections = true;
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    Config.SetInt64(TEXT("Graphics"), TEXT("CloudQuality"), FMath::Clamp(Q, 0, 3));
+    Config.Write(Path);
+}
+
+void ApplyCloudQuality(int32 Q)
+{
+    Q = FMath::Clamp(Q, 0, 3);
+    GCloudQuality = Q;
+
+    // r.VolumetricRenderTarget.Mode is THE pixelation lever. The engine default
+    // [0] traces at quarter resolution and reconstructs at half resolution,
+    // which reads as coarse, blocky clouds. [2] reconstructs at FULL resolution
+    // (sharp, but cannot intersect opaque meshes); [3] is cinematic — full
+    // resolution tracing, sharpest of all. [1] sits between 0 and 2.
+    static const int32 Modes[4] = { 0, 1, 2, 3 };
+    SetCVar(TEXT("r.VolumetricRenderTarget.Mode"), Modes[Q]);
+    // Bilateral upsampling keeps cloud edges soft at every resolution.
+    SetCVar(TEXT("r.VolumetricRenderTarget.UpsamplingMode"), 4);
+
+    // Per-ray sample budget cap (the component multiplies its base 96 samples
+    // by ViewSampleCountScale; this max only caps the result). Raise it for the
+    // higher tiers so the extra samples actually land instead of being clamped.
+    static const float Caps[4] = { 128.f, 256.f, 384.f, 768.f };
+    SetCVarF(TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), Caps[Q]);
+}
+
+int32 GetCloudQuality()
+{
+    return GCloudQuality;
 }
 
 static TAutoConsoleVariable<int32> CVarB2FWaveSim(
@@ -474,6 +553,10 @@ void ApplySavedOrDefault()
     GSurfDetail = LoadSurfDetail();
     GSurfSpray = LoadSurfSpray();
     GWaveSim = LoadWaveSim();
+    // Volumetric cloud quality drives a set of render-thread CVars, so it must
+    // be applied (not just cached) at startup — otherwise the first frame falls
+    // back to the quarter-res engine default and clouds look pixelated.
+    ApplyCloudQuality(LoadCloudQuality());
     // Seed the input-visualizer behaviour so the F9 overlay honours the menu.
     GMouseVisualizerAuto = LoadMouseVisualizerAuto();
     GRcVisualizerAlwaysOn = LoadRcVisualizerAlwaysOn();

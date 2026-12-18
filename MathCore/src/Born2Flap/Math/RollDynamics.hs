@@ -5,7 +5,7 @@
 -- weight is carried by the vehicle mass budget in the spatial solve, never by
 -- a flap-gated cushion, and gravity acts at the CG — no pendulum torques.
 {-# LANGUAGE BangPatterns #-}
-module Born2Flap.Math.RollDynamics (stepRoll, rollMomentum, rollEnergy, stepRollWithMass, solveImplicitSystem, solveImplicitSystemCached, SolverSpec(..), defaultSolverSpec) where
+module Born2Flap.Math.RollDynamics (stepRoll, rollMomentum, rollEnergy, stepRollWithMass, solveImplicitSystem, solveImplicitSystemCached, solveImplicitSystemPrepared, SolverSpec(..), defaultSolverSpec) where
 
 import Born2Flap.Math.Types (Vec3(..))
 import Data.List (maximumBy, transpose)
@@ -35,34 +35,46 @@ solveImplicitSystem residual initial = fmap fst (solveImplicitSystemCached defau
 -- A previous tangent is only a convergence accelerator. Every accepted result
 -- still satisfies the current complete residual; a stale tangent is rebuilt.
 solveImplicitSystemCached :: SolverSpec -> Maybe [[Double]] -> ([Double] -> [Double]) -> [Double] -> Maybe ([Double],Maybe [[Double]])
-solveImplicitSystemCached spec previous residual initial = go (0::Int) initial (residual initial) previous
+solveImplicitSystemCached spec previous residual initial = do
+  (v, jac, ()) <- solveImplicitSystemPrepared spec previous (const ()) (const . residual) initial ()
+  pure (v,jac)
+
+-- Share the wing loads with the initial drive estimate and the final commit.
+-- Finite-difference probes need only their residual, so their loads can die immediately.
+solveImplicitSystemPrepared :: SolverSpec -> Maybe [[Double]] -> ([Double] -> a)
+  -> ([Double] -> a -> [Double]) -> [Double] -> a -> Maybe ([Double],Maybe [[Double]],a)
+solveImplicitSystemPrepared spec previous prepare residual initial initialLoads =
+  go (0::Int) initial (residual initial initialLoads) initialLoads previous
  where
   size = length initial
   norm xs = maximum (0:map abs xs)
   finite v = not (isNaN v || isInfinite v)
   tol = solverTolerance spec
   maxIter = solverMaxIterations spec
-  go n v f cached
+  go n v f loads cached
     | not (all finite (v++f)) = Nothing
-    | norm f < tol = Just (v,cached)
+    | norm f < tol = Just (v,cached,loads)
     -- Graceful budget exhaustion: the iterate v is monotonically improving
     -- (a trial is only accepted when its residual norm strictly decreases), so
     -- at the iteration cap v is the best-so-far. Returning it keeps a low
     -- max-iterations setting physically valid instead of NaN-ing the state.
-    | n >= maxIter = Just (v,cached)
+    | n >= maxIter = Just (v,cached,loads)
     | otherwise =
       let h=1e-4
-          shifted i amount = residual [x+(if j==i then amount else 0) | (j,x)<-zip [0..] v]
+          shifted i amount = let u = [x+(if j==i then amount else 0) | (j,x)<-zip [0..] v]
+                             in residual u (prepare u)
           column i = zipWith (\a b -> (a-b)/(2*h)) (shifted i h) (shifted i (-h))
           fresh=transpose [column i | i<-[0..size-1]]
           jac=case cached of Just m -> m; _ -> fresh
       in case eliminate (zipWith (\row rhs -> row++[rhs]) jac f) of
-           Nothing -> case cached of Just _ -> go (n+1) v f Nothing; _ -> Nothing
+           Nothing -> case cached of Just _ -> go (n+1) v f loads Nothing; _ -> Nothing
            Just delta ->
-             let trials=[let next=zipWith (\x d -> x-g*d) v delta in (next,residual next)
+             let trials=[let next=zipWith (\x d -> x-g*d) v delta
+                             nextLoads=prepare next
+                         in (next,residual next nextLoads,nextLoads)
                          | g<-[1,0.5,0.25,0.125,0.0625,0.03125]]
-             in case filter (\(_,r) -> all finite r && norm r<norm f) trials of
-                  (next,r):_ ->
+             in case filter (\(_,r,_) -> all finite r && norm r<norm f) trials of
+                  (next,r,nextLoads):_ ->
                     -- Broyden's secant update reuses the force evaluations we
                     -- already made. Rebuilding seven central-difference columns
                     -- every third iteration dominated the frame time. The full
@@ -75,8 +87,8 @@ solveImplicitSystemCached spec previous residual initial = go (0::Int) initial (
                             let error=y-sum(zipWith (*) row step)
                             in zipWith (\a s -> a+error*s/square) row step) jac change
                         usable=if all (all finite) updated then Just updated else Nothing
-                    in go (n+1) next r usable
-                  [] -> case cached of Just _ -> go (n+1) v f Nothing; _ -> Nothing
+                    in go (n+1) next r nextLoads usable
+                  [] -> case cached of Just _ -> go (n+1) v f loads Nothing; _ -> Nothing
   eliminate [] = Just []
   eliminate rows =
     let (index,pivot)=maximumBy (comparing (abs.head.snd)) (zip [0::Int ..] rows)

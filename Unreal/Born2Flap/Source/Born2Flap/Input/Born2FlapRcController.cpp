@@ -92,6 +92,8 @@ FBorn2FlapRcController::FBorn2FlapRcController()
     Config.Read(ConfigPath);
     Config.GetString(TEXT("Selection"), TEXT("Device"), DeviceId);
     Config.GetBool(TEXT("Selection"), TEXT("Enabled"), bEnabled);
+    Config.GetInt(TEXT("Selection"), TEXT("Page"), UiPage);
+    LoadConfiguredList(Config);
     LoadCalibration();
 }
 FBorn2FlapRcController::~FBorn2FlapRcController() = default;
@@ -152,6 +154,8 @@ void FBorn2FlapRcController::SaveCalibration()
     }
     SetCleanInt(Config, *Section, TEXT("LaunchButton"), LaunchButton);
     SetCleanInt(Config, *Section, TEXT("ResetButton"), ResetButton);
+    RegisterConfigured(DeviceId, DeviceName);
+    SaveConfiguredList(Config);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
     UE_LOG(LogTemp, Display, TEXT("RcCalibration saved device=%s enabled=%d"), *DeviceName, bEnabled);
@@ -164,6 +168,8 @@ void FBorn2FlapRcController::SaveButtons()
     const FString Section = DeviceSection(DeviceId);
     SetCleanInt(Config, *Section, TEXT("LaunchButton"), LaunchButton);
     SetCleanInt(Config, *Section, TEXT("ResetButton"), ResetButton);
+    RegisterConfigured(DeviceId, DeviceName);
+    SaveConfiguredList(Config);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
 }
@@ -174,6 +180,55 @@ void FBorn2FlapRcController::SaveEnabled()
     Config.bCanSaveAllSections = true;
     SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
     SetCleanBool(Config, TEXT("Selection"), TEXT("Enabled"), bEnabled);
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
+    Config.Write(ConfigPath);
+}
+void FBorn2FlapRcController::RegisterConfigured(const FString &Id, const FString &Name)
+{
+    if (Id.IsEmpty())
+        return;
+    for (int32 I = 0; I < ConfiguredIds.Num(); ++I)
+        if (ConfiguredIds[I] == Id)
+        {
+            if (!Name.IsEmpty())
+                ConfiguredNames[I] = Name;
+            return;
+        }
+    ConfiguredIds.Add(Id);
+    ConfiguredNames.Add(Name);
+}
+void FBorn2FlapRcController::LoadConfiguredList(const FConfigFile &Config)
+{
+    ConfiguredIds.Reset();
+    ConfiguredNames.Reset();
+    int32 Count = 0;
+    Config.GetInt(TEXT("Controllers"), TEXT("Count"), Count);
+    for (int32 I = 0; I < FMath::Clamp(Count, 0, 128); ++I)
+    {
+        FString Id, Name;
+        Config.GetString(TEXT("Controllers"), *FString::Printf(TEXT("Device%d"), I), Id);
+        if (Id.IsEmpty())
+            continue;
+        Config.GetString(TEXT("Controllers"), *FString::Printf(TEXT("Device%dName"), I), Name);
+        RegisterConfigured(Id, Name);
+    }
+}
+void FBorn2FlapRcController::SaveConfiguredList(FConfigFile &Config)
+{
+    SetCleanInt(Config, TEXT("Controllers"), TEXT("Count"), ConfiguredIds.Num());
+    for (int32 I = 0; I < ConfiguredIds.Num(); ++I)
+    {
+        SetCleanString(Config, TEXT("Controllers"), *FString::Printf(TEXT("Device%d"), I), *ConfiguredIds[I]);
+        SetCleanString(Config, TEXT("Controllers"), *FString::Printf(TEXT("Device%dName"), I), *ConfiguredNames[I]);
+    }
+}
+void FBorn2FlapRcController::SetUiPage(int32 Page)
+{
+    UiPage = FMath::Clamp(Page, 0, 2);
+    FConfigFile Config;
+    Config.Read(ConfigPath);
+    Config.bCanSaveAllSections = true;
+    SetCleanInt(Config, TEXT("Selection"), TEXT("Page"), UiPage);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
 }
@@ -198,11 +253,14 @@ void FBorn2FlapRcController::SelectDevice(int32 Index)
     // Persist the device selection immediately so a reconnect (or a device whose
     // HID id changes across ports/boots) re-selects this transmitter even before
     // a (re)calibration has been stored. This is what made the RC require a
-    // fresh calibration every launch.
+    // fresh calibration every launch. Also register the device in the
+    // configured-controller list so the overview can show it even when unplugged.
     FConfigFile Config;
     Config.Read(ConfigPath);
     Config.bCanSaveAllSections = true;
     SetCleanString(Config, TEXT("Selection"), TEXT("Device"), *DeviceId);
+    RegisterConfigured(DeviceId, DeviceName);
+    SaveConfiguredList(Config);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
     UE_LOG(LogTemp, Display, TEXT("RcDevice selected=%s connected=%d id=%s"), *DeviceName, bConnected, *DeviceId);
@@ -291,12 +349,26 @@ void FBorn2FlapRcController::NextDevice()
     auto &D = Platform->Devices;
     if (D.devices.empty())
         return;
-    int32 Next = 0;
+    // Cycle through the *stable* (name-sorted) device order. DirectInput
+    // enumeration order is not guaranteed stable between scans, so an index
+    // round-robin would otherwise jump around ("next device vs enable rc"
+    // reordering bug).
+    TArray<int32> Order;
     for (int32 I = 0; I < int32(D.devices.size()); ++I)
-        if (DeviceId == D.devices[I].id.c_str())
-            Next = (I + 1) % int32(D.devices.size());
-    bEnabled = false;
+        Order.Add(I);
+    Order.Sort([&D](int32 A, int32 B) {
+        return FString(D.devices[A].name.c_str()) < FString(D.devices[B].name.c_str());
+    });
+    int32 Next = Order.Num() ? Order[0] : 0;
+    for (int32 I = 0; I < Order.Num(); ++I)
+        if (DeviceId == D.devices[Order[I]].id.c_str())
+            Next = Order[(I + 1) % Order.Num()];
     SelectDevice(Next);
+    // A freshly selected transmitter is armed only when its calibration is
+    // already known — the exact same rule the auto-select uses on connect, so
+    // NEXT DEVICE and ENABLE RC can never disagree about the row order/state.
+    bEnabled = Calibration.Valid();
+    SaveEnabled();
     Notice.Empty();
 #endif
 }
@@ -354,8 +426,83 @@ TArray<FString> FBorn2FlapRcController::GetDeviceNames() const
 #if PLATFORM_WINDOWS
     for (const auto &D : Platform->Devices.devices)
         Out.Add(FString(D.name.c_str()));
+    Out.Sort();
 #endif
     return Out;
+}
+bool FBorn2FlapRcController::IsDeviceConnected(const FString &Id) const
+{
+#if PLATFORM_WINDOWS
+    for (const auto &D : Platform->Devices.devices)
+        if (Id == D.id.c_str())
+            return true;
+#endif
+    return false;
+}
+TArray<FBorn2FlapRcDeviceSummary> FBorn2FlapRcController::GetDeviceOverview() const
+{
+    TArray<FBorn2FlapRcDeviceSummary> Out;
+    // Persisted registry first — these are the controllers the user has ever
+    // set up, so they keep a stable place in the list even when unplugged.
+    for (int32 I = 0; I < ConfiguredIds.Num(); ++I)
+    {
+        FBorn2FlapRcDeviceSummary S;
+        S.Id = ConfiguredIds[I];
+        S.Name = ConfiguredNames[I];
+        S.bConfigured = true;
+        S.bConnected = IsDeviceConnected(S.Id);
+        S.bSelected = S.Id == DeviceId;
+        Out.Add(S);
+    }
+    // Any currently-attached device not yet in the registry (a brand-new
+    // transmitter that was never selected) so the user can still pick it.
+#if PLATFORM_WINDOWS
+    for (const auto &D : Platform->Devices.devices)
+    {
+        const FString Id = D.id.c_str();
+        bool bKnown = false;
+        for (const auto &S : Out)
+            if (S.Id == Id)
+            {
+                bKnown = true;
+                break;
+            }
+        if (bKnown)
+            continue;
+        FBorn2FlapRcDeviceSummary S;
+        S.Id = Id;
+        S.Name = D.name.c_str();
+        S.bConnected = true;
+        S.bSelected = S.Id == DeviceId;
+        Out.Add(S);
+    }
+#endif
+    // Stable order: selected first, then connected, then configured, then name.
+    Out.Sort([](const FBorn2FlapRcDeviceSummary &A, const FBorn2FlapRcDeviceSummary &B) {
+        if (A.bSelected != B.bSelected) return A.bSelected;
+        if (A.bConnected != B.bConnected) return A.bConnected;
+        if (A.bConfigured != B.bConfigured) return A.bConfigured;
+        return A.Name < B.Name;
+    });
+    return Out;
+}
+void FBorn2FlapRcController::SelectDeviceById(const FString &Id)
+{
+#if PLATFORM_WINDOWS
+    auto &D = Platform->Devices;
+    for (int32 I = 0; I < int32(D.devices.size()); ++I)
+        if (Id == D.devices[I].id.c_str())
+        {
+            SelectDevice(I);
+            return;
+        }
+#endif
+}
+void FBorn2FlapRcController::SelectDeviceByOverviewIndex(int32 Index)
+{
+    const auto Overview = GetDeviceOverview();
+    if (Index >= 0 && Index < Overview.Num())
+        SelectDeviceById(Overview[Index].Id);
 }
 void FBorn2FlapRcController::Tick(APlayerController *Player, float Dt)
 {
@@ -548,6 +695,8 @@ void FBorn2FlapRcController::WriteChannel(int32 Channel)
     SetCleanDouble(Config, *Section, *(Prefix + TEXT("Centre")), C.centre);
     SetCleanDouble(Config, *Section, *(Prefix + TEXT("High")), C.high);
     SetCleanBool(Config, *Section, *(Prefix + TEXT("Invert")), C.inverted);
+    RegisterConfigured(DeviceId, DeviceName);
+    SaveConfiguredList(Config);
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(ConfigPath), true);
     Config.Write(ConfigPath);
 }
@@ -612,9 +761,11 @@ void FBorn2FlapRcController::LearnChannelAxis(int32 Channel)
     if (Channel < 0 || Channel >= 6)
         return;
     // Pick the most-deflected, still-unassigned axis. The user holds the stick
-    // for this channel at full deflection and clicks LEARN.
+    // for this channel at full deflection and clicks LEARN. A second-best
+    // nearly-deflected axis means the gesture is ambiguous (e.g. two sticks
+    // moved at once) — refuse rather than guess.
     int32 Best = -1;
-    double Peak = 0.15;
+    double Peak = 0.15, Second = 0.0;
     for (int32 Axis = 0; Axis < 8; ++Axis)
     {
         bool Used = false;
@@ -626,13 +777,21 @@ void FBorn2FlapRcController::LearnChannelAxis(int32 Channel)
         const double Delta = FMath::Abs(RawAxes[Axis] - 0.5);
         if (Delta > Peak)
         {
+            Second = Peak;
             Peak = Delta;
             Best = Axis;
         }
+        else
+            Second = FMath::Max(Second, Delta);
     }
     if (Best < 0)
     {
         Notice = FString::Printf(TEXT("%s: Knueppel bis zum Anschlag halten und LERNEN klicken."), *GetChannelName(Channel));
+        return;
+    }
+    if (Second > Peak * .65)
+    {
+        Notice = FString::Printf(TEXT("%s: Nur den gewuenschten Knueppel auslenken (andere neutral)."), *GetChannelName(Channel));
         return;
     }
     AssignChannelAxis(Channel, Best);

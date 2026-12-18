@@ -55,6 +55,12 @@ main=do
         (dry,wet)=flexibleMasses model 0.05 0.049 inertia airDensity 0.08 ((angle,0.02,twist),(angle,0.02,twist))
         actual=wet!!7!!7-dry!!7!!7
         quadratic v=sum(zipWith (*) v(multiply wet v))
+    let unitFrame r =
+          let (_,chord,spanDir,normal,_,_) = resultFrame r
+              axes = [chord,spanDir,normal]
+          in all (\v -> abs (norm v - 1) < 1e-12) axes &&
+             all ((<1e-12).abs) [G.dot chord spanDir,G.dot chord normal,G.dot spanDir normal]
+    check "bent strip has orthonormal aerodynamic axes" (all unitFrame rs)
     check ("deformed fluid quadrature "++show(angle,twist,actual,direct)) (abs(actual-direct)<1e-12)
     check "symmetric coupled mass" (and[abs(wet!!i!!j-wet!!j!!i)<1e-12|i<-[0..11],j<-[0..11]])
     check "positive kinetic energy" (and[quadratic[sin(fromIntegral(i*k)+0.4)|i<-[1..12::Int]]>0|k<-[1..24::Int]])
@@ -133,6 +139,21 @@ main=do
                   (VehicleOutput zeroVec zeroVec 0 0 (-1) 0,defaultFirmwareVehicleState{fvMassFrame=Just(0.049,iy,iz)})))
       sample=run 0.4
   check "coupled flapping with live wake converges" (all((==0).outputFlags.fst)sample)
+  let glideStep (_,s) = stepFirmwareVehicleWithMassInertia 0.05 ix False defaultRcChannels
+            defaultFirmwareParams defaultServoSpec defaultBatterySpec model (1/480)
+            (Vec3 8 0 (-1)) zeroVec 1000 (Vec3 0 0 1) s
+      glide = snd (iterate glideStep (VehicleOutput zeroVec zeroVec 0 0 (-1) 0,
+                     defaultFirmwareVehicleState {fvMassFrame=Just(0,iy,iz)}) !! 240)
+      tips = filter (not . vortexClosed) (reverse (wakeVortices (fvWake glide)))
+      newest side = take 1 (filter ((==side) . vortexSide) tips)
+      pair = newest (-1) ++ newest 1
+      points = concatMap vortexCorners pair
+      mid = G.scale (1 / fromIntegral (length points)) (foldr G.add zeroVec points)
+  check ("positive-lift tip vortices induce downwash between the wings " ++
+         show (map vortexGamma pair, map (z . stripLift) (fvRightStrips glide),
+               wakeVelocity ((fvWake glide){wakeVortices=pair}) mid))
+    (length pair == 2 && sum (map (z . stripLift) (fvLeftStrips glide ++ fvRightStrips glide)) > 0 &&
+     z (wakeVelocity ((fvWake glide){wakeVortices=pair}) mid) < 0)
   check "roll impulse closes with elastic inertia" (all(\(_,s)->case fvRollBalance s of
        [a,g,b,p,h,e,_,_]->abs(a+g-b-p-h-e)<1e-6; _->False)sample)
   end<-getCPUTime
@@ -224,7 +245,7 @@ main=do
                     defaultServoSpec defaultBatterySpec model (1/480)
                     vel zeroVec 1000 (Vec3 0 0 1) s)
                     (VehicleOutput zeroVec zeroVec 0 0 (-1) 0,
-                     (if useWake then baseSlip else baseSlip { fvWake = emptyWake }))))
+                     (if useWake then baseSlip else baseSlip { fvWakeModel = 0 }))))
       baseSlip = defaultFirmwareVehicleState { fvMassFrame = Just (0.049, iy, iz) }
       settledSlip = drop 200
       rollSlip run = sum [ x (fvSolvedBodyRates (snd st)) | st <- settledSlip run ]
@@ -233,6 +254,8 @@ main=do
       slipL = flapSlip True (Vec3 6 (-1) 0)
       slipRNoWake = flapSlip False (Vec3 6 1 0)
       slipLNoWake = flapSlip False (Vec3 6 (-1) 0)
+  printf "Sideslip roll step, wake on (R,L) = (%.5f,%.5f), off = (%.5f,%.5f) rad/s\n"
+    (rollSlip slipR) (rollSlip slipL) (rollSlip slipRNoWake) (rollSlip slipLNoWake)
   check "banked turn: sideslip drives a strong dihedral roll" (abs (rollSlip slipR) > 0.05)
   check "banked turn: dihedral roll flips with sideslip" (signum (rollSlip slipR) == - signum (rollSlip slipL))
   check "banked turn: wake adds no spurious roll" (abs (rollSlip slipR - rollSlip slipRNoWake) < 0.005)

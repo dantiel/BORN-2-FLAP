@@ -91,8 +91,16 @@ double ABorn2FlapValley::TopHeight(double X,double Y)
     // meadow stays cleared so the launch field stays calm.
     const bool Cleared = X>-20000 && X<38500 && Y>-14000 && Y<RiverCentre(X/100.)*100.+1000.;
     const bool Banded = X>-47000 && X<-20500 && Y>-46000 && Y<18000;
-    if(!Cleared && G>=70 && (Noise(X*.000047,Y*.000047)>=-.14 || Banded))
-        H+=2000.;
+    // Smooth canopy: the stand ramps 0..1 across the noise threshold so the
+    // treeline has a real, graded edge (and the wind field can read a forest
+    // edge gradient for leading-edge lift instead of a binary step). The
+    // flyable band stays fully wooded.
+    if(!Cleared && G>=70)
+    {
+        const double ForestField=Noise(X*.000047,Y*.000047);
+        const double Density=Banded ? 1.0 : FMath::SmoothStep(-0.18, 0.02, ForestField);
+        if(Density>0.0) H+=2000.0*Density;
+    }
     // Key structures read as tall obstacles for windward upwash. Positions and
     // rough tops mirror Born2FlapRavenLandmarks (barns, panel housing, the
     // ornithopter works, Raven Watch) — keep them in step together.

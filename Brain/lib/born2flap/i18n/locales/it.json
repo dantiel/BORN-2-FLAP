@@ -139,7 +139,7 @@
   "race.best": "MIGLIORE",
   "race.complete": "GARA COMPLETATA",
   "radio.default": "RADIO DA CAMPO",
-  "radio.play_tooltip": "Avvia o metti in pausa la radio.",
+  "radio.mute_tooltip": "Silenzia o riattiva la radio.",
   "radio.vol": "VOL",
   "radio.volume_tooltip": "Volume della radio.",
   "rc.axis": "ASSE",

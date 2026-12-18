@@ -174,7 +174,7 @@ skewMax = 100
 skewRateGain, skewRateLpfTau, rollRateGain :: Double
 skewRateGain = 10
 skewRateLpfTau = 0.10
-rollRateGain = 0.1
+rollRateGain = 0.10
 
 anchorGainDefault, cadenceGainDefault :: Double
 anchorGainDefault = 0
@@ -212,9 +212,9 @@ data FlightProfile = FlightProfile
 -- inactive until the flight desk raises it.
 defaultFlightProfiles :: [FlightProfile]
 defaultFlightProfiles =
-  [ FlightProfile 30 50 (-4) (-2.3) 40 60 50 60 0 0 0 0 0 0 0 60 0 0
-  , FlightProfile 62 42 (-4) (-2.3) 40 60 50 60 0 0 0 0 0 0 0 60 0 0
-  , FlightProfile 70 50   2  (-2.3) 40 60 50 60 0 0 0 0 0 0 0 60 0 0
+  [ FlightProfile 30 50 (-4) (-2.3) 60 60 50 70 0 0 0 0 0 0 0 60 0 0
+  , FlightProfile 62 42 (-4) (-2.3) 60 60 50 70 0 0 0 0 0 0 0 60 0 0
+  , FlightProfile 70 50   2  (-2.3) 60 60 50 70 0 0 0 0 0 0 0 60 0 0
   ]
 
 -- ── Runtime mixer params ───────────────────────────────────────────
@@ -260,6 +260,20 @@ defaultFirmwareParams = FirmwareParams
   , fwBackCentreDeg = 0
   , fwBackAileronScale = 100
   }
+ 
+-- | Maximum aileron-driven fan tilt about the body X axis [deg].
+-- Its yaw moment depends on the signed load at the aft moment arm.
+tailRollAuthorityDeg :: Double
+tailRollAuthorityDeg = 25
+
+-- | Differential wing incidence (wing-warp) the aileron stick commands in both
+-- glide and flapping. This is the PRIMARY roll channel: a real bird rolls by
+-- twisting its wings (differential angle of attack), NOT by differential
+-- dihedral. The glide flap-differential (aileronDiff) only changes dihedral,
+-- which produces ~zero first-order roll without sideslip; this twist gives the
+-- aileron an incidence differential that directly banks the bird into the turn.
+wingTwistAuthorityDeg :: Double
+wingTwistAuthorityDeg = 5
 
 -- Servo no-load slew rate [deg/s] from the ms-per-60° selection.
 servoDegPerSec :: FirmwareParams -> Double
@@ -318,7 +332,9 @@ data MixerOutput = MixerOutput
   , mixBackLeftFlapDevDeg :: !Double  -- back-left flap deviation (deg)
   , mixBackRightFlapDevDeg:: !Double  -- back-right flap deviation (deg)
   , mixRudderUs        :: !Double   -- crest rudder command (µs)
-  , mixStrokeFerL      :: !Double   -- 0..8 post-mix downstroke ferocity (L)
+  , mixTailRollDeg     :: !Double   -- ^ bird-tail roll tilt from aileron stick (deg, proverse yaw)
+  , mixWingTwistDeg    :: !Double   -- ^ differential wing incidence twist (wing-warp roll, deg)
+  , mixStrokeFerL      :: !Double   -- ^ 0..8 post-mix downstroke ferocity (L)
   , mixReturnFerL      :: !Double   -- 0..8 post-mix upstroke ferocity (L)
   , mixPhase           :: !Double   -- flap phase [rad], in [0, 2π)
   } deriving stock (Eq, Show)
@@ -433,6 +449,8 @@ glideBranch prof aileronNorm elevatorNorm rc params state _dt =
         , mixBackRightWingDeg = neutralAngleDeg + backRight * angularMultiplier
         , mixBackLeftFlapDevDeg = backLeft, mixBackRightFlapDevDeg = backRight
         , mixRudderUs = 1500 + rudderMix * 500
+        , mixTailRollDeg = -aileronNorm * profAileronScale prof * 0.01 * tailRollAuthorityDeg
+        , mixWingTwistDeg = aileronNorm * wingTwistAuthorityDeg
         , mixStrokeFerL = 0, mixReturnFerL = 0
         , mixPhase = oscPhase (fwOscillator state)
         }
@@ -539,10 +557,10 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
 
       -- Aileron + aileron-rate → opposite stroke/return timing skew. Rudder
       -- owns amplitude differential. Both mechanisms act on the same wings.
-      aileronRollShift = orniAileronRollShift aileronNorm (profAileronSkewMix prof)
+      aileronRollShift = orniAileronRollShift (negate aileronNorm) (profAileronSkewMix prof)
       (prevAileron, aileronLPF) = slewUpdate (fwPrevAileronNorm state)
                                     (fwAileronRateLPF state) aileronNorm dt
-      aileronRateBoost = orniAileronRollRateShift aileronLPF (profAileronSkewRateMix prof)
+      aileronRateBoost = orniAileronRollRateShift (negate aileronLPF) (profAileronSkewRateMix prof)
       rollSkew = clamp (-80) 80 (-100 * (aileronRollShift + aileronRateBoost))
       -- Aileron also skews the downstroke/return duration in opposite
       -- directions. Equal-amplitude wings can then have different downstroke
@@ -674,6 +692,8 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
         , mixBackLeftFlapDevDeg = backLeft
         , mixBackRightFlapDevDeg = backRight
         , mixRudderUs = rudderUs
+        , mixTailRollDeg = -aileronNorm * profAileronScale prof * 0.01 * tailRollAuthorityDeg
+        , mixWingTwistDeg = aileronNorm * wingTwistAuthorityDeg
         , mixStrokeFerL = strokeFerL
         , mixReturnFerL = returnFerL
         , mixPhase = phase
@@ -690,34 +710,38 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
 -- realises that cadence against the summed wing resistance. There is no
 -- servo-speed ceiling here — the motor sags under load instead.
 
--- | Gearbox mixer output: cadence command + flap state, no wing positions.
+-- | Gearbox mixer output: linear throttle command + flap state, no wing
+-- positions. The gearbox has ONE motor and no position servos, so the throttle
+-- IS the motor-speed command — it is not run through the servo path's quartic
+-- throttle/CH6 frequency-coupling blend (that coupling exists to shape a servo
+-- cadence, not a motor).
 data GearboxMix = GearboxMix
   { gbIsFlapping  :: !Bool
-  , gbFlapHz      :: !Double   -- ^ commanded crank cadence [Hz] (motor-limited later)
-  , gbThrottlePct :: !Double   -- ^ 0..1
-  , gbSpeedFactor :: !Double   -- ^ 0.5..1.5 speed-modifier multiplier
+  , gbThrottlePct :: !Double   -- ^ 0..1 linear throttle (ESC duty command)
+  , gbSpeedFactor :: !Double   -- ^ 0.5..1.5 speed-modifier cadence trim
+  , gbTargetHz    :: !Double   -- ^ commanded no-load cadence [Hz] (telemetry)
   } deriving stock (Eq, Show)
 
 computeGearboxMixer :: Bool -> RcChannels -> FirmwareParams -> FirmwareState -> Double
                     -> (GearboxMix, FirmwareState)
-computeGearboxMixer coupled rc params state _dt =
+computeGearboxMixer _coupled rc params state _dt =
   let throttleUsF = rcThrottle rc
       armed = rcArm rc > 992
       wasFlapping = fwWasFlapping state
       threshold = if wasFlapping then flapThresholdUs - flapHysteresisUs
                                  else flapThresholdUs
       isFlapping = armed && throttleUsF > threshold
-      speedMod01 = clamp 0 1 (crsfToNorm (rcFreq rc) * 0.5 + 0.5)
+      -- Linear throttle → cadence command. The motor's torque-speed line (see
+      -- advanceGearboxVehicle) realises this cadence against the summed wing
+      -- resistance; the quartic shaping above the servo path was removed here
+      -- because it pinned the motor near full speed for the whole upper half
+      -- of the stick travel.
       throttlePct = clamp 0 1 ((throttleUsF - flapThresholdUs) / (crsfRawMax - flapThresholdUs))
-      coupling = if coupled then 100 else 0
-      freqThrottle = let u = 1 - throttlePct in 1 - u*u*u*u
-      freq01 = orniThrottleFrequencyCommand speedMod01 freqThrottle coupling
+      speedMod01 = clamp 0 1 (crsfToNorm (rcFreq rc) * 0.5 + 0.5)
       speedFactor = 0.5 + speedMod01
-      freqMax = fwFlapBaseFreqDh params * 0.1 * speedFactor
-      requestedHz = freqMinHz + freq01 * (freqMax - freqMinHz)
-      freqHz = if isFlapping then requestedHz else 0
+      targetHz = throttlePct * fwFlapBaseFreqDh params * 0.1 * speedFactor
       nextState = state { fwWasFlapping = isFlapping }
-  in (GearboxMix isFlapping freqHz throttlePct speedFactor, nextState)
+  in (GearboxMix isFlapping throttlePct speedFactor (if isFlapping then targetHz else 0), nextState)
 
 -- | Shared low-pass slew for throttle-rate and aileron-rate transients.
 -- Returns @(newPrev, newLPF)@. The sentinel seeds without a kick.

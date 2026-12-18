@@ -1,11 +1,13 @@
-// Born2FlapWindField.usf — GPU curl-noise wind field (visual/consumer layer).
+// Born2FlapWindField.usf — GPU curl-noise wind field — the SINGLE wind authority.
 //
 // A divergence-free turbulence field baked into a 3D volume each frame. This is
-// the GPU half of the wind: materials, foliage, leaves, insects and particles
-// sample it per-instance/per-pixel WITHOUT a CPU round-trip. The FLIGHT physics
-// deliberately does NOT read this back — it keeps its own deterministic CPU
-// field (Born2FlapWind, which owns the obstacle-aware effects: edge vortices,
-// downbursts, ground reflection) for the bit-exact replay contract.
+// now the ONLY wind: materials, foliage, leaves, insects and particles sample it
+// per-instance/per-pixel WITHOUT a CPU round-trip, AND the flight physics reads
+// it back from the volume (one-frame lag, non-deterministic — the bit-exact
+// replay contract is deliberately surrendered in favour of one unified field).
+// The compute shader owns the FULL atmospheric field: prevailing base wind +
+// directional wander, curl-noise gusts, thermal columns, ocean-wave drafts and
+// volcanic-obstacle drafts. No CPU wind sampler feeds it any more.
 //
 // Curl of a scalar potential is exactly divergence-free (∇·v = 0), which is the
 // mathematical definition of incompressible turbulence — physically correct
@@ -41,7 +43,37 @@ float  WindWaveDecay;        // draft decay height above the surface (cm)
 float  WindShearLayer;       // surface-layer thickness for the shear profile (cm)
 float  WindShearStrength;    // 0..1 — horizontal wind reduction at the surface
 
+// Volcanic obstacle coupling (Shiomori islet + rock clusters) — mirrors the
+// wave coupling: wind piles against land, drafts off its slopes and is damped
+// inside solid rock, so the field treats the islet/rocks exactly like the sea.
+float  WindObstacleEnabled;        // 0 = off, 1 = on
+float  WindObstacleDecay;          // draft decay height above rock (cm)
+float  WindObstacleShearLayer;     // surface-layer thickness for the shear profile (cm)
+float  WindObstacleShearStrength;  // 0..1 — horizontal wind reduction at the surface
+
+// Self-contained base wind (the field is THE authority — no CPU sampler feed).
+float  WindHeading;         // prevailing heading (radians, 0 = +X)
+float  WindWander;          // directional wander amplitude (radians)
+float  WindThermalScale;    // thermal updraft strength multiplier (0 = none)
+float  WindGustLevel;       // 0..1 gust magnitude (gates downburst; reserved)
+
 RWTexture3D<float4> WindFieldOutput;   // RGB = velocity (m/s), A = disturbance magnitude
+uint3 WindFieldSize;                   // voxels per axis (for the flattened copy)
+RWTexture2D<float4> WindFieldOutput2D; // flattened linear copy (width = X*Y, height = Z)
+                                       // for the CPU readback — the engine's 3D-volume
+                                       // readback has a known footprint race, so the
+                                       // field is read back as a plain 2D texture.
+
+// Deterministic 32-bit hash → [0,1) — mirrors Born2FlapWind::Hash01 (uint32
+// multiply/xor/shift chain) so the thermal columns match the legacy placement.
+float Hash01(int I, int Salt)
+{
+    uint H = uint(I) * 2654435761u ^ uint(Salt) * 40503u;
+    H ^= H >> 13;
+    H *= 0x5bd1e995u;
+    H ^= H >> 15;
+    return float(H) * (1.0 / 4294967295.0);
+}
 
 // Deterministic hash → [0,1).
 float Hash13(float3 p)
@@ -77,6 +109,26 @@ float3 Noise3Vec(float3 p)
     return float3(Noise3(p),
                   Noise3(p + float3(11.0, 7.0, 3.0)),
                   Noise3(p + float3(5.0, 13.0, 9.0)));
+}
+
+// 48 drifting thermal columns (mirrors Born2FlapWind::Sample). X,Y,Z in metres.
+// Anchored in WORLD metres near the origin; each column breathes a buoyant
+// updraft peaking at ~80 m altitude and fading above.
+float ThermalUpdraft(float X, float Y, float Z, float Time)
+{
+    float updraft = 0.0;
+    for (int I = 0; I < 48; ++I)
+    {
+        float Tx = (Hash01(I, 0) * 2.0 - 1.0) * 320.0 + (Hash01(I, 2) - 0.5) * 2.0 * Time;
+        float Ty = (Hash01(I, 1) * 2.0 - 1.0) * 380.0 + (Hash01(I, 3) - 0.5) * 2.0 * Time;
+        float R  = 18.0 + Hash01(I, 4) * 30.0;
+        float Strength = 1.2 + Hash01(I, 5) * 1.8;
+        float Dx = X - Tx, Dy = Y - Ty;
+        float Radial = exp(-(Dx * Dx + Dy * Dy) / (R * R));
+        float Zp = Z <= 0.0 ? 0.0 : (Z / 80.0) * exp(1.0 - Z / 80.0);
+        updraft += Strength * Radial * Zp;
+    }
+    return updraft;
 }
 
 // Curl of the potential → divergence-free vector field.
@@ -150,6 +202,41 @@ float GerstnerHeight(float2 P, float Time, out float2 Grad)
     return H;
 }
 
+// Shiomori volcanic landmasses (shiomori_volcanic.py): the western islet, the
+// eastern shoal and the scanned rock clusters are hand-placed meshes the
+// analytic shore/sea profile cannot see. Model them as smooth gaussian mounds
+// so the wind lifts/drafts off them exactly like the waves. Grad = dH/dx,dH/dy.
+float IslandRockHeight(float2 P, out float2 Grad)
+{
+    // A*exp(-r^2/(2s^2))  ->  grad = -bump * (P - center)/s^2  (sum is exact).
+    float H = 0.0;
+    float Gx = 0.0;
+    float Gy = 0.0;
+    [unroll]
+    for (int i = 0; i < 7; ++i)
+    {
+        float2 C;
+        float S;
+        float A;
+        if (i == 0) { C = float2(-45200.0, 18800.0); S = 2200.0; A = 900.0; } // western islet
+        else if (i == 1) { C = float2( 45200.0, 18200.0); S = 2400.0; A = 260.0; } // eastern shoal
+        else if (i == 2) { C = float2(-39500.0, 28500.0); S = 700.0;  A = 520.0; } // rock clusters
+        else if (i == 3) { C = float2(-36800.0, 24800.0); S = 620.0;  A = 460.0; }
+        else if (i == 4) { C = float2(-42000.0, 31600.0); S = 620.0;  A = 420.0; }
+        else if (i == 5) { C = float2(-43800.0, 22500.0); S = 500.0;  A = 320.0; } // sea-stack chain
+        else              { C = float2(-40500.0, 24500.0); S = 500.0;  A = 300.0; }
+
+        float2 D = P - C;
+        float r2 = dot(D, D);
+        float bump = A * exp(-r2 / (2.0 * S * S));
+        H  += bump;
+        Gx += -bump * D.x / (S * S);
+        Gy += -bump * D.y / (S * S);
+    }
+    Grad = float2(Gx, Gy);
+    return H;
+}
+
 [numthreads(4,4,4)]
 void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
 {
@@ -159,8 +246,23 @@ void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
     float3 p = world * 0.03;
     float3 turb = CurlNoise(p + float3(0.0, 0.0, WindFieldTime * 0.35));
     float3 turb2 = CurlNoise(p * 2.7 + float3(WindFieldTime * 0.6, 0.0, 0.0));
-    float3 turbulence = turb + 0.5 * turb2;
-    float3 wind = WindFieldBaseDir * WindFieldSpeed + turbulence * WindFieldGust;
+    // Curl noise is NOT unit-magnitude (typical |curl| ≈ 1.5–3.5), so a raw
+    // `turbulence * WindFieldGust` made gusts several × the prevailing wind —
+    // the "wind too strong" report. Attenuate to ~unit magnitude so WindFieldGust
+    // (m/s) is the true gust amplitude; the spatial gustiness survives.
+    float3 turbulence = (turb + 0.5 * turb2) * 0.35;
+
+    // Prevailing base wind with slow directional wander (self-contained — the
+    // field no longer takes Speed/BaseDir from the CPU sampler; it derives its
+    // own base wind from heading + strength + wander uniforms).
+    float wander = 0.12 * WindWander * sin(WindFieldTime * 0.018)
+                 + 0.06 * WindWander * (Hash13(float3(floor(WindFieldTime * 0.05), 0.0, 0.0)) * 2.0 - 1.0);
+    float hd = WindHeading + wander;
+    float3 base = float3(cos(hd), sin(hd), 0.0) * WindFieldSpeed;
+    float3 wind = base + turbulence * WindFieldGust;
+
+    // Thermal columns: world cm → metres, scaled by the weather/season factor.
+    wind.z += ThermalUpdraft(world.x * 0.01, world.y * 0.01, world.z * 0.01, WindFieldTime) * WindThermalScale;
 
     float wWave = 0.0;   // wave-induced vertical draft (m/s)
     float shear = 1.0;   // surface-layer horizontal wind multiplier
@@ -189,8 +291,38 @@ void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
         }
     }
 
-    wind.xy *= shear;
-    wind.z += wWave;
+    float wRock = 0.0;     // obstacle-induced vertical draft (m/s)
+    float rockShear = 1.0; // obstacle surface horizontal-wind multiplier
+    float rockBlock = 1.0; // solid-rock interior damping
 
-    WindFieldOutput[DTid] = float4(wind, length(turbulence) + abs(wWave));
+    if (WindObstacleEnabled > 0.5)
+    {
+        float2 GradR;
+        float HR = IslandRockHeight(world.xy, GradR);
+        float HeightAbove = world.z - HR;
+        float Above = saturate(sign(HeightAbove + 1.0));
+
+        // No-penetration: the horizontal wind rides the rock slope into a
+        // vertical draft (upwind face up, leeward face down), decaying upward —
+        // the exact analogue of the wave slope coupling.
+        float wSurface = dot(GradR, wind.xy);
+        wRock = wSurface * exp(-max(HeightAbove, 0.0) / max(WindObstacleDecay, 1.0)) * Above;
+
+        // Surface shear: horizontal wind slowed by friction near the rock.
+        rockShear = lerp(WindObstacleShearStrength, 1.0,
+            saturate(max(HeightAbove, 0.0) / max(WindObstacleShearLayer, 1.0)));
+
+        // Interior: solid rock damps the ambient field almost fully, with a thin
+        // smoothstep so the boundary stays continuous rather than a hard clip.
+        rockBlock = lerp(0.06, 1.0, smoothstep(-300.0, 300.0, HeightAbove));
+    }
+
+    wind.xy *= shear * rockShear * rockBlock;
+    wind.z += wWave + wRock;
+
+    WindFieldOutput[DTid] = float4(wind, length(turbulence) + abs(wWave) + abs(wRock));
+
+    // Flattened 2D copy for the CPU readback: uv.x = x + X*y (0..X*Y-1), uv.y = z.
+    WindFieldOutput2D[uint2(DTid.x + WindFieldSize.x * DTid.y, DTid.z)] =
+        float4(wind, length(turbulence) + abs(wWave) + abs(wRock));
 }

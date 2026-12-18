@@ -117,7 +117,7 @@ FString ABorn2FlapHarvestWatch::Status() const
 {
     if(Round.Finished)return FString::Printf(TEXT("HARVEST WATCH | %s | %.0f / 1000 points | ENTER: retry"),Round.Score>0?TEXT("HARVEST SAVED"):TEXT("CROP LOST"),Round.Score);
     if(!Round.Running)return TEXT("HARVEST WATCH | Launch the kestrel to begin a 3-minute patrol");
-    return FString::Printf(TEXT("HARVEST WATCH | %02d:%02d | %.0f / 1000 crop points | %d scattered"),FMath::CeilToInt(Round.Remaining)/60,FMath::CeilToInt(Round.Remaining)%60,Round.Score,Round.Scares);
+    return FString::Printf(TEXT("HARVEST WATCH | %02d:%02d | %.0f / 1000 crop points | %d scattered"),FMath::CeilToInt32(Round.Remaining)/60,FMath::CeilToInt32(Round.Remaining)%60,Round.Score,Round.Scares);
 }
 FString ABorn2FlapHarvestWatch::PlotStatus() const
 {

@@ -26,7 +26,7 @@ import Born2Flap.Math.Json (parseJson)
 import Born2Flap.Math.B2fModel (ModelManifest(..), decodeManifest)
 import Born2Flap.Math.Model
   ( WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel
-  , duneModel, duneBackModel )
+  , duneModel, duneBackModel, arthurModel )
 
 -- | The built-in models. Names are unique; later inserts with the same name
 -- overwrite (a loaded @.b2f-model@ may replace a built-in).
@@ -40,6 +40,7 @@ builtins =
   , aetherMantaModel
   , duneModel
   , duneBackModel
+  , arthurModel
   ]
 
 {-# NOINLINE globalCatalog #-}
@@ -65,6 +66,7 @@ builtinSolvers =
   , ("aether-manta", ["servo", "tail-flexible"])
   , ("dune", ["servo", "quad-wing", "no-tail"])
   , ("dune-back", ["servo", "quad-wing", "no-tail"])
+  , ("arthurdactylus", ["gearbox", "no-tail"])
   ]
 
 lookupModelSolvers :: String -> IO [String]

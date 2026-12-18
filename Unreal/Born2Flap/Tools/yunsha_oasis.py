@@ -55,13 +55,21 @@ def plant(imported,ground):
     groves=[(-17300,-52000),(-13500,-60000),(-10000,-43000),
             (-2000,-64000),(0,-41000),(21500,-54000),(23000,-44000),
             (4000,-54000),(5000,-45000),(-4000,-50500)]
+    # A richer, more realistic mixed oasis: two broadleaf tree species, two
+    # broadleaf understory plants (calathea + anthurium), a low grass and the
+    # original fern/grass/meadow fill. Imported Nature variants that are absent
+    # on a fresh checkout are skipped so the guaranteed core still generates.
     specs=[('Palm',imported('OasisPalm'),135,1000,1900),
-           ('Broadleaf',u.load_asset('/Game/Nature/SM_Tree1'),150,700,1400),
+           ('TreeJacaranda',u.load_asset('/Game/Nature/SM_Tree0'),80,900,1600),
+           ('TreeIsland',u.load_asset('/Game/Nature/SM_Tree1'),90,700,1400),
+           ('Calathea',u.load_asset('/Game/Nature/SM_Leaf0'),300,120,260),
+           ('Anthurium',u.load_asset('/Game/Nature/SM_Leaf1'),260,100,220),
            ('Fern',u.load_asset('/Game/Nature/SM_Fern0'),650,65,155),
+           ('GrassLow',u.load_asset('/Game/Nature/SM_Grass0'),900,30,75),
            ('Grass',u.load_asset('/Game/Nature/SM_Grass1'),1800,35,85),
            ('Meadow',u.load_asset('/Game/Nature/SM_Grass2'),1400,30,65)]
     for name,sm,count,low,high in specs:
-        assert sm,name
+        if not sm:continue
         a=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
         a.set_actor_label('Yunsha lush oasis '+name);a.tags=['Yunsha','YunshaOasisPlanting']
         c=a.instances;c.set_static_mesh(sm);c.set_collision_profile_name('BlockAll' if name=='Palm' else 'NoCollision')
@@ -121,3 +129,30 @@ def plant_lake(imported,ground,reeds=None):
         scatter([reeds['sedge']],1500,(0.98,1.12),20,100,(45,90),False)                                 # rushes up the damp slope
     scatter([fern],700,(1.02,1.30),40,160,(50,140),False)                                                # leafy weeds up the bank
     scatter([palm],26,(1.06,1.45),90,180,(700,1400),True)                                                # palms on the high bank
+    # Floating water-lily pads + low blooms sit ON the water near the shore.
+    # They are flat, so a fixed scale replaces the height-derived scale the
+    # emergent scatter uses (a flat pad has no vertical extent to derive from).
+    if reeds and reeds.get('lily_pad'):
+        pad_batches=[]
+        for sm in (reeds['lily_pad'],reeds['lily_flower']):
+            a=u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch,u.Vector())
+            a.set_actor_label('Yunsha lake lily '+sm.get_name());a.tags=['Yunsha','YunshaLakeFlora']
+            c=a.instances;c.set_static_mesh(sm);c.set_collision_profile_name('NoCollision')
+            pad_batches.append(c)
+        placed=0
+        for _ in range(2200):
+            if placed>=240:break
+            x=rng.uniform(-17200,17200);y=rng.uniform(-62600,-41800)
+            r=radius(x,y)
+            if not(0.88<r<1.0):continue
+            if ground(x,y)>-4:continue
+            sc=rng.uniform(.8,1.5);yaw=rng.uniform(0,360)
+            tr=u.Transform(location=u.Vector(x,y,0),rotation=u.Rotator(yaw=yaw),scale=u.Vector(sc,sc,sc))
+            for c in pad_batches:c.add_instance(tr,False)
+            placed+=1
+    # Emergent water plants in the shallow margin: pickerelweed (purple spike)
+    # and arrowhead (broad leaves + white flower spike), base at local Z=0 on
+    # the bed so the shared transform keeps stem and spike aligned.
+    if reeds and reeds.get('pickerel_stem'):
+        scatter([reeds['pickerel_stem'],reeds['pickerel_spike']],420,(0.93,1.02),-30,15,(150,215),False)
+        scatter([reeds['arrow_leaf'],reeds['arrow_spike']],560,(0.95,1.06),-15,30,(55,80),False)

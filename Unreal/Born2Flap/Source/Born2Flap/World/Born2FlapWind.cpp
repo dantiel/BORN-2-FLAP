@@ -193,15 +193,15 @@ FVector EdgeVortices(const FVector& P, const FVector& Wind, FHeightSampler Heigh
     const double EdgeSize = FMath::Clamp(BestSlope * 6.0, 6.0, 60.0);
     const double Freq = 0.20 * W / EdgeSize;
     const double Uadv = 0.8 * W;
-    const double Phase = Freq * (Time - BestD / Uadv);
+    const double PhaseRad = Freq * (Time - BestD / Uadv);
     const double WakeLen = FMath::Max(30.0, EdgeSize * 10.0);
     const double Decay = FMath::Exp(-BestD / WakeLen) * FMath::Exp(-FMath::Max(0.0, Z - BestTop) / 40.0);
     const double A = FMath::Clamp(0.5 * W * BestSlope * Decay, 0.0, 3.0);
 
     FVector V;
-    V.X = Dir.X * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.X * (A * FMath::Sin(Phase));
-    V.Y = Dir.Y * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.Y * (A * FMath::Sin(Phase));
-    V.Z = 0.5 * A * FMath::Cos(Phase) * Decay;
+    V.X = Dir.X * (-0.35 * A * FMath::Sin(2.0 * PhaseRad)) + Nrm.X * (A * FMath::Sin(PhaseRad));
+    V.Y = Dir.Y * (-0.35 * A * FMath::Sin(2.0 * PhaseRad)) + Nrm.Y * (A * FMath::Sin(PhaseRad));
+    V.Z = 0.5 * A * FMath::Cos(PhaseRad) * Decay;
     return V;
 }
 
@@ -304,16 +304,80 @@ FVector WaveVortices(const FVector& P, const FVector& Wind, FWaveSampler Waves, 
     const double CrestSize = FMath::Clamp(BestSlope * 40.0, 2.0, 40.0);
     const double Freq = 0.20 * W / CrestSize;
     const double Uadv = 0.8 * W;
-    const double Phase = Freq * (Time - BestD / Uadv);
+    const double PhaseRad = Freq * (Time - BestD / Uadv);
     const double WakeLen = FMath::Max(15.0, CrestSize * 8.0);
     const double Decay = FMath::Exp(-BestD / WakeLen) * FMath::Exp(-FMath::Max(0.0, Z - BestTop) / 12.0);
     const double A = FMath::Clamp(0.6 * W * BestSlope * Decay, 0.0, 3.5);
 
     FVector V;
-    V.X = Dir.X * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.X * (A * FMath::Sin(Phase));
-    V.Y = Dir.Y * (-0.35 * A * FMath::Sin(2.0 * Phase)) + Nrm.Y * (A * FMath::Sin(Phase));
-    V.Z = 0.5 * A * FMath::Cos(Phase) * Decay;
+    V.X = Dir.X * (-0.35 * A * FMath::Sin(2.0 * PhaseRad)) + Nrm.X * (A * FMath::Sin(PhaseRad));
+    V.Y = Dir.Y * (-0.35 * A * FMath::Sin(2.0 * PhaseRad)) + Nrm.Y * (A * FMath::Sin(PhaseRad));
+    V.Z = 0.5 * A * FMath::Cos(PhaseRad) * Decay;
     return V;
+}
+
+namespace
+{
+// Forest density 0..1 from canopy depth (obstacle-top minus ground, metres).
+// Scattered trees (<= 3 m of canopy) read as open ground; a closed ~20 m stand
+// reads as full forest. This single scalar drives drag, thermal and edge lift.
+double ForestDensity(double TopM, double GroundM)
+{
+    const double Canopy = TopM - GroundM;
+    if (Canopy <= 3.0) return 0.0;
+    return FMath::Clamp((Canopy - 3.0) / 17.0, 0.0, 1.0);
+}
+}
+
+FForestWind ForestWind(const FVector& P, const FVector& Wind, FHeightSampler TopHeight, FHeightSampler GroundHeight, double Time)
+{
+    FForestWind Out;
+    if (!TopHeight || !GroundHeight) return Out;
+
+    const double W = FMath::Sqrt(Wind.X * Wind.X + Wind.Y * Wind.Y);
+    const double Z = P.Z / 100.0;
+    const double Ground = GroundHeight(P.X, P.Y) / 100.0;
+    const double Top = TopHeight(P.X, P.Y) / 100.0;
+    const double D = ForestDensity(Top, Ground);
+    if (D <= 0.0 && W < 0.25) return Out;
+
+    // (1) Canopy drag — "trees dampen wind, but are slightly transient to it".
+    //     A dense stand blocks more (reads solid); a thin wood is porous. The
+    //     shelter is full within the crown and fades on a tree-height scale
+    //     above it; below the crown the trunk space stays partly open.
+    const double Above = FMath::Exp(-FMath::Max(0.0, Z - Top) / 8.0);
+    const double Below = FMath::Clamp(1.0 - FMath::Max(0.0, (Top - 18.0) - Z) / 18.0, 0.0, 1.0);
+    const double DampMax = 0.20 + 0.45 * D;   // 0.20 (thin) .. 0.65 (dense)
+    Out.Damp = 1.0 - DampMax * (Above * Below);
+
+    // (2) Always-on foliage thermal — trees vent heat and moisture upward even
+    //     in calm air. Peaks just above the canopy top; denser/taller stands
+    //     vent harder and from a broader plume.
+    const double ThermalPeak = Top + 4.0;
+    const double ThermalSigma = FMath::Max(6.0, 6.0 + D * 10.0);
+    const double Thermal = (0.35 + 1.05 * D) * FMath::Exp(-FMath::Square((Z - ThermalPeak) / ThermalSigma));
+
+    // (3) Windward-edge deflection — the "beginning of the forest" is where the
+    //     density rises in the wind direction (grad D · wind > 0): the impinging
+    //     flow is forced up the leading edge. Stronger with wind speed, taller
+    //     canopy and a sharper edge; decays above the canopy top.
+    double Edge = 0.0;
+    if (W >= 0.25)
+    {
+        const FVector2D Dir = FVector2D(Wind.X, Wind.Y).GetSafeNormal();
+        const double Step = FMath::Clamp(4.0 + 20.0 * D, 6.0, 24.0);   // metres
+        const double Dp = ForestDensity(TopHeight(P.X + Dir.X * Step * 100.0, P.Y + Dir.Y * Step * 100.0) / 100.0,
+                                        GroundHeight(P.X + Dir.X * Step * 100.0, P.Y + Dir.Y * Step * 100.0) / 100.0);
+        const double Dm = ForestDensity(TopHeight(P.X - Dir.X * Step * 100.0, P.Y - Dir.Y * Step * 100.0) / 100.0,
+                                        GroundHeight(P.X - Dir.X * Step * 100.0, P.Y - Dir.Y * Step * 100.0) / 100.0);
+        const double GradW = (Dp - Dm) / (2.0 * Step);                 // density / metre
+        const double TreeH = FMath::Clamp(Top - Ground, 6.0, 24.0);    // metres
+        const double EdgeWindow = FMath::Exp(-FMath::Max(0.0, Z - Top) / 6.0);
+        Edge = 1.4 * W * TreeH * FMath::Max(0.0, GradW) * EdgeWindow;
+    }
+
+    Out.Lift = Thermal + FMath::Clamp(Edge, 0.0, 5.0);
+    return Out;
 }
 
 namespace

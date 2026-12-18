@@ -1,9 +1,11 @@
 // Born2FlapPoiBeacon.cpp — implementation. See the header for the design note.
 
 #include "Game/Born2FlapPoiBeacon.h"
-#include "Game/Born2FlapGameMode.h"
-#include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 
 ABorn2FlapPoiBeacon::ABorn2FlapPoiBeacon()
 {
@@ -12,18 +14,25 @@ ABorn2FlapPoiBeacon::ABorn2FlapPoiBeacon()
     Root = CreateDefaultSubobject<USceneComponent>(TEXT("PoiRoot"));
     SetRootComponent(Root);
 
-    // A warm amber glow marks the reset point from far away. No external
-    // material or mesh is needed, so it survives a clean cook and all levels.
-    Light = CreateDefaultSubobject<UPointLightComponent>(TEXT("PoiLight"));
-    Light->SetupAttachment(Root);
-    Light->SetRelativeLocation(FVector(0, 0, 400));
-    Light->SetIntensity(4000.f);
-    Light->SetAttenuationRadius(4000.f);
-    Light->SetLightColor(FLinearColor(1.f, 0.62f, 0.24f)); // cinnabar
-    Light->bUseInverseSquaredFalloff = false;
-    Light->SetLightFalloffExponent(2.5f);
-    Light->SetCastShadows(false);
-    Light->SetMobility(EComponentMobility::Movable);
+    // A flat highlight circle (disc) marks the spot from above — no glowing
+    // blob, no external mesh/material, so it survives a clean cook and every
+    // level. The engine's basic cylinder scaled paper-thin reads as a circle.
+    Disc = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PoiDisc"));
+    Disc->SetupAttachment(Root);
+    Disc->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Disc->SetCastShadow(false);
+    if (UStaticMesh* Cyl = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")))
+    {
+        Disc->SetStaticMesh(Cyl);
+    }
+    // Cylinder radius is 50 cm; scale X/Y to the desired radius, Z thin.
+    Disc->SetRelativeScale3D(FVector(16.f, 16.f, 0.02f)); // radius 800 cm
+    if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+    {
+        DiscMaterial = UMaterialInstanceDynamic::Create(Base, this);
+        Disc->SetMaterial(0, DiscMaterial);
+        DiscMaterial->SetVectorParameterValue(TEXT("Color"), BaseColor);
+    }
 
     // The floating name. Text render needs no material and matches the existing
     // generated signage (Sign() in Born2FlapRavenLandmarks.cpp).
@@ -48,13 +57,22 @@ void ABorn2FlapPoiBeacon::Initialize(const FString& InLabel, const FVector& InPo
 
 void ABorn2FlapPoiBeacon::SetSelected(bool bSelected)
 {
-    // The active reset point glows white-hot; inactive points stay cinnabar.
+    // The active reset point reads white-hot; inactive points stay cinnabar.
     Label->SetTextRenderColor(bSelected ? FColor(255, 244, 214) : FColor(212, 202, 169));
-    Light->SetLightColor(bSelected ? FLinearColor(1.f, 0.92f, 0.70f) : FLinearColor(1.f, 0.62f, 0.24f));
-    // These navigation markers were tuned for daylight exposure. Keep their
-    // apparent brightness stable when the player chooses dawn or night.
-    float ExposureScale=1.f;
-    if(const auto* GM=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
-        ExposureScale=FMath::Clamp(FMath::Pow(2.f,Born2FlapWeather::Exposure(GM->GetConditions())-13.2f),.001f,1.f);
-    Light->SetIntensity((bSelected ? 9000.f : 4000.f)*ExposureScale);
+    const FLinearColor C = bSelected ? FLinearColor(1.f, 0.95f, 0.75f) : BaseColor;
+    if (DiscMaterial)
+        DiscMaterial->SetVectorParameterValue(TEXT("Color"), C);
+}
+
+void ABorn2FlapPoiBeacon::SetMarkerColor(const FLinearColor& InColor)
+{
+    BaseColor = InColor;
+    if (DiscMaterial)
+        DiscMaterial->SetVectorParameterValue(TEXT("Color"), InColor);
+}
+
+void ABorn2FlapPoiBeacon::SetMarkerRadius(float RadiusCm)
+{
+    const float S = FMath::Max(RadiusCm / 50.f, 0.1f);
+    Disc->SetRelativeScale3D(FVector(S, S, 0.02f));
 }

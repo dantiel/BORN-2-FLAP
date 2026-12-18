@@ -269,8 +269,21 @@ void ABorn2FlapTouchControls::Tick(float DeltaSeconds)
 
     const ABorn2FlapGameMode* GM = GetWorld() ? Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     const bool bModalUp = (GM && (GM->IsMenuMode() || GM->IsMenuOpen()))
-        || (CachedBird && (CachedBird->IsPoiOverlayOpen() || CachedBird->IsFlightSettingsOpen()));
+        || (CachedBird && (CachedBird->IsPoiOverlayOpen() || CachedBird->IsFlightSettingsOpen() || CachedBird->IsMapViewOpen()));
     SyncMenuVisibility(bModalUp);
+
+    // Hide the engine's virtual joysticks while a modal surface (menu / POI /
+    // map / settings) is up, so its buttons sit on top and stay tappable instead
+    // of being swallowed by the thumbsticks. The Brain renderer is mounted BELOW
+    // the sticks (ViewportZOrder -20) on mobile, so this is what actually frees
+    // the POI / map overlay buttons.
+    const bool bWantJoysticks = !bModalUp;
+    if (bWantJoysticks != bJoysticksVisible)
+    {
+        bJoysticksVisible = bWantJoysticks;
+        if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+            PC->SetVirtualJoystickVisibility(bWantJoysticks);
+    }
 
     if (!CachedBird)
         return;

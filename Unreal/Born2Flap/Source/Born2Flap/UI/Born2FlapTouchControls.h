@@ -46,4 +46,7 @@ private:
     float LastThrottleSlider = -1.f;
     bool bButtonsHidden = false;
     bool bMenuHidden = false;
+    // Tracks the engine virtual-joystick visibility so we only toggle it on a
+    // modal-surface change (menu / POI / map / settings), not every frame.
+    bool bJoysticksVisible = true;
 };

@@ -167,11 +167,11 @@ kestrelSpars = SparInventory
     -- prototype + kestrel-light + turtle); manta overrides it for its foam
     -- membrane. Correct physical rod diameters live in kestrelSparList.
     -- Deformation is solved dynamically, without an angle clamp.
-    , siBendScale     = 6.00   -- global carbon bend calibration
-    , siTwistScale    = 2.33   -- global carbon twist calibration
+    , siBendScale     = 1.65   -- softer bend: engage earlier, deeper flex (bounded by softSaturate)
+    , siTwistScale    = 0.40   -- softer torsion: earlier washout (bounded by softSaturate)
     , siMembraneGJ    = 1.0e-2
     , siBraceScale    = 0.4
-    , siDampingRatio  = 0.02
+    , siDampingRatio  = 0.095  -- damped recoil: alive but flutter-resistant with the softer springs
   , siSpars         = kestrelSparList
   }
 
@@ -316,6 +316,7 @@ data WingElasticTable = WingElasticTable
   , etCrossMass   :: !Double     -- ^ bend/twist inertial coupling
   , etCb          :: !Double     -- ^ bend modal damping coefficient
   , etCt          :: !Double     -- ^ twist modal damping coefficient
+  , etFlapTwistGain :: !Double   -- ^ free-trailing-edge flap-twist lag [s] (0 = braced TE)
   } deriving stock (Eq, Show)
 
 -- | Build the elasticity table from the spar inventory and the resampled
@@ -352,8 +353,16 @@ mkWingElasticTable inv refMass rho chords spanM n =
       twistMass = dotList pitchInertias (map (\x -> x * x) twistShape)
       cb = 2 * siDampingRatio inv * sqrt (bendMass * bendK)
       ct = 2 * siDampingRatio inv * sqrt (twistMass * twistK)
+      -- Free-trailing-edge flap-twist lag: a wing with NO chordwise/diagonal
+      -- braces (pterosaur/arthurdactylus) leaves its hind edge free, so the
+      -- membrane trailing edge LAGS the leading edge during the flap stroke -
+      -- the flap rate drives spanwise twist (downstroke -> wash-in, upstroke ->
+      -- wash-out). A braced wing (kestrel) has its TE restrained by the
+      -- chordwise spar, so this coupling is suppressed. Gain is a lag [s]; 0
+      -- disables it.
+      flapTwistGain = if null (braceSpars inv) then 0.02 else 0.0
   in WingElasticTable dr bendShape slopeShape twistShape weights bendK twistK
-       bendMass twistMass crossMass cb ct
+       bendMass twistMass crossMass cb ct flapTwistGain
 
 -- | Cantilever (clamped root) out-of-plane bending under a distributed load.
 -- Given per-station vertical forces @fz@ (root → tip, [N]) and bending

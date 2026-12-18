@@ -13,7 +13,13 @@ OasisPalm), then flags the meshes for ISM use + CPU access for the batch actors.
 Expected files (any subset):
     LotusPlants.glb   - "Lotus flower plants 3d model free" (CC-BY, Sketchfab)
     LotusFlower02.glb - "Lotus Flower #02" (Standard license - check rights)
+    LotusLeafCluster.glb - lotus leaf cluster (CC0 preferred)
     Cattails.glb      - realistic cattail/reed cluster (CC0 preferred)
+    Reeds.glb         - Phragmites/sedge reed tuft (CC0 preferred)
+    WaterLily.glb     - floating water-lily pad + bloom (Nymphaea, CC0)
+    Pickerelweed.glb  - emergent purple-spike water plant (Pontederia, CC0)
+    Arrowhead.glb     - emergent sagittate-leaf water plant (Sagittaria, CC0)
+    Duckweed.glb      - floating surface mat (Lemna, CC0)
 """
 from pathlib import Path
 import os
@@ -110,7 +116,12 @@ if __name__ == '__main__':
     for name_, file_ in [('LotusPlants', 'LotusPlants.glb'),
                          ('LotusFlower02', 'LotusFlower02.glb'),
                          ('LotusLeafCluster', 'LotusLeafCluster.glb'),
-                         ('Reeds', 'Reeds.glb')]:
+                         ('Cattails', 'Cattails.glb'),
+                         ('Reeds', 'Reeds.glb'),
+                         ('WaterLily', 'WaterLily.glb'),
+                         ('Pickerelweed', 'Pickerelweed.glb'),
+                         ('Arrowhead', 'Arrowhead.glb'),
+                         ('Duckweed', 'Duckweed.glb')]:
         if os.environ.get('B2F_YUNSHA_FLORA_ONLY', '') and name_ not in os.environ['B2F_YUNSHA_FLORA_ONLY'].split(','):
             continue
         import_one(name_, file_)

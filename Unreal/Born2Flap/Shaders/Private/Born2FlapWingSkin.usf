@@ -1,0 +1,269 @@
+#include "/Engine/Public/Platform.ush"
+
+// Born2FlapWingSkin.usf — GPU compute-skinning of the wing membrane/airfoil.
+//
+// Replaces the CPU per-vertex ApplyShape loop with a compute pass that deforms
+// the REST mesh from the solver's 16 spanwise stations. The chordwise camber is
+// a NACA 4-digit mean camber line whose apex tracks the local centre of
+// pressure (the "local aerodynamic pressure gradient"): the apex sits at
+// CamberApexBase (~40% chord) unloaded and sweeps FORWARD toward the thin-airfoil
+// suction peak (~25% chord) as the strip loads up, steepening the forward arc.
+//
+// Two passes:
+//   DeformCS — one thread per vertex: elastic-axis twist + camber + cantilever
+//              bend, written into OutPosition (tight float3).
+//   NormalCS — one thread per vertex: gathers incident triangles (CSR adjacency)
+//              and writes the area-weighted face-normal sum, packed as
+//              FPackedNormal, into the tangent buffer's normal slot.
+//
+// All positions are in MESH-LOCAL centimetres (the component bakes the design's
+// authored->cm scale into the per-vertex attributes before upload).
+
+// ---- Inputs (read-only SRVs) ----
+Buffer<float4> RestPosition;    // xyz = rest position (cm), w = unused
+Buffer<float4> DeformAttrib;    // x = U (chord frac), y = V (span frac), z = ChordCm, w = LeadingCm
+Buffer<uint>   IndexBuffer;     // triangle indices (3 per triangle)
+Buffer<uint>   TriStart;        // CSR: per-vertex offset into TriList (NumVertices+1 entries)
+Buffer<uint>   TriList;         // CSR: incident triangle indices
+
+// ---- Solver station coefficients (uniform arrays, one float4 per station) ----
+float4 Stations[16];    // (bend_m, twist_geo_rad, twist_elastic_rad, camber f/c)
+float4 StationAux[16];  // (span_fraction, load_norm, 0, 0)
+
+// ---- Outputs (UAVs) ----
+RWBuffer<float> OutPosition;    // tight float3 (3 floats per vertex), stride 12
+RWBuffer<uint>  TangentNormal;  // interleaved TangentX + normal (2x FPackedNormal per vertex)
+
+// ---- Per-wing constants ----
+uint  NumVertices;
+uint  NumTriangles;
+uint  NumStations;
+uint  Design;              // 0..7 (mirrors UBorn2FlapWingMesh::WingDesign)
+float Side;                // +1 right, -1 left
+float MountIncidenceRad;
+float AeroBendGain;        // 1.65
+float AeroBendDownGain;    // 1.65
+float AeroTwistGain;       // 1.3
+float ElasticAxisC0;       // 0.30 membrane, 0.15 turtle/folded
+float ElasticAxisA;        // smoothstep start (span frac)
+float ElasticAxisB;        // smoothstep end   (span frac)
+float RootSpanFraction;    // Shape[0].span_fraction (root-clamp ramp)
+float WingSpanOrigin;      // articulated band origin (0 or KestrelWristSpan)
+float WingSpanLength;      // articulated band length (else 100)
+float bArticulated;        // 1 for design 7
+float CamberApexBase;      // 0.40
+float CamberApexShiftPerLoad; // 0.15
+float MeshScale;           // raw authored->cm scale (0.55 kestrel, 0.477 manta, 1.0 else) — only for bend slope
+
+// Fritsch–Carlson tangent: harmonic-mean limited so the interpolant cannot
+// overshoot a local extremum (strictly monotone between stations).
+float MonoTangent(float A, float B)
+{
+    return (A * B <= 0.0) ? 0.0 : 2.0 * A * B / (A + B);
+}
+
+// Monotone cubic (Fritsch–Carlson) interpolation of a float4 field through 4
+// consecutive stations.
+float4 MonoSample(float4 Pm, float4 P0, float4 P1, float4 Pp, float t)
+{
+    float t2 = t * t;
+    float t3 = t2 * t;
+    float h00 =  2.0 * t3 - 3.0 * t2 + 1.0;
+    float h10 =        t3 - 2.0 * t2 + t;
+    float h01 = -2.0 * t3 + 3.0 * t2;
+    float h11 =        t3 -       t2;
+
+    float4 d0 = P0 - Pm;
+    float4 d1 = P1 - P0;
+    float4 d2 = Pp - P1;
+
+    float4 m0, m1;
+    m0.x = MonoTangent(d0.x, d1.x);
+    m0.y = MonoTangent(d0.y, d1.y);
+    m0.z = MonoTangent(d0.z, d1.z);
+    m0.w = MonoTangent(d0.w, d1.w);
+    m1.x = MonoTangent(d1.x, d2.x);
+    m1.y = MonoTangent(d1.y, d2.y);
+    m1.z = MonoTangent(d1.z, d2.z);
+    m1.w = MonoTangent(d1.w, d2.w);
+
+    return h00 * P0 + h10 * m0 + h01 * P1 + h11 * m1;
+}
+
+// Sample a station field at span fraction V. Station coordinate matches the CPU
+// mapping S = V*NumStations - 0.5 (stations treated as uniformly spaced).
+float4 SampleStations(float V)
+{
+    float S = clamp(V * (float)NumStations - 0.5, 0.0, (float)(NumStations - 1));
+    int i = (int)floor(S);
+    float t = S - (float)i;
+    int im = max(i - 1, 0);
+    int ip = min(i + 1, (int)NumStations - 1);
+    int ipp = min(i + 2, (int)NumStations - 1);
+    return MonoSample(Stations[im], Stations[i], Stations[ip], Stations[ipp], t);
+}
+
+float4 SampleAux(float V)
+{
+    float S = clamp(V * (float)NumStations - 0.5, 0.0, (float)(NumStations - 1));
+    int i = (int)floor(S);
+    float t = S - (float)i;
+    int im = max(i - 1, 0);
+    int ip = min(i + 1, (int)NumStations - 1);
+    int ipp = min(i + 2, (int)NumStations - 1);
+    return MonoSample(StationAux[im], StationAux[i], StationAux[ip], StationAux[ipp], t);
+}
+
+// NACA 4-digit mean camber line. M = max camber (cm), P = chord fraction of the
+// apex (the centre of pressure). Forward arc steepens as P shrinks — the local
+// suction peak — so the membrane billows where the pressure gradient is largest.
+float CamberLine(float U, float M, float P)
+{
+    P = clamp(P, 0.03, 0.97);
+    if (U < P)
+        return M * (2.0 * P * U - U * U) / (P * P);
+    else
+        return M * ((1.0 - 2.0 * P) + 2.0 * P * U - U * U) / ((1.0 - P) * (1.0 - P));
+}
+
+// Root-clamp ramp: zero at the clamped root, 1 outboard. The outer articulated
+// band hangs from the wrist (free hinge) so it ramps from 1 throughout.
+float RootRamp(float V)
+{
+    if (bArticulated > 0.5)
+    {
+        float AbsSpan = WingSpanOrigin + V * WingSpanLength;
+        return (WingSpanOrigin > 0.0)
+            ? 1.0
+            : clamp(AbsSpan / 100.0 / max(RootSpanFraction, 1e-6), 0.0, 1.0);
+    }
+    return clamp(V / max(RootSpanFraction, 1e-6), 0.0, 1.0);
+}
+
+// Pack a float3 normal + tangent-basis sign into FPackedNormal bytes.
+// Matches FPackedNormal (PackedNormal.h): byte = round(clamp(v,-1,1) * 127),
+// W = sign. The SRV decodes via PF_R8G8B8A8_SNORM, so no bias is applied here.
+uint PackNormal(float3 N, float Sign)
+{
+    float4 v = float4(N, Sign);
+    int4 q = int4(round(clamp(v, -1.0, 1.0) * 127.0));
+    return (uint(q.x) & 0xFFu) | ((uint(q.y) & 0xFFu) << 8u)
+         | ((uint(q.z) & 0xFFu) << 16u) | ((uint(q.w) & 0xFFu) << 24u);
+}
+
+[numthreads(64, 1, 1)]
+void DeformCS(uint3 DTid : SV_DispatchThreadID)
+{
+    uint i = DTid.x;
+    if (i >= NumVertices)
+        return;
+
+    float4 rest = RestPosition[i];
+    float4 attr = DeformAttrib[i];
+    float U = attr.x;
+    float V = attr.y;
+    float ChordCm = attr.z;
+    float LeadingCm = attr.w;
+
+    // Station/axis sampling span. The articulated kestrel's outer band hangs from
+    // the wrist (free hinge) with its OWN band-local V (0 at the wrist, 1 at the
+    // tip), but the solver's 16 stations are laid out along the ABSOLUTE span
+    // (0 shoulder .. 1 tip). Sampling them at the local V would feed the outer
+    // band the shoulder/root stations and the inner band the wing-tip stations —
+    // exactly the "inner/outer deflection swapped" defect. Recover absolute span
+    // from the band origin + local V so both bands read the SAME continuous field.
+    float StationV = V;  // 0..1 span fraction fed to SampleStations/SampleAux
+    float AxisV = V;     // 0..1 span fraction fed to the elastic-axis sweep
+    if (bArticulated > 0.5)
+    {
+        float AbsSpan = WingSpanOrigin + V * WingSpanLength; // authored cm, 0..~100
+        StationV = AbsSpan / 100.0;
+        AxisV    = AbsSpan / 100.0;
+    }
+
+    float4 st  = SampleStations(StationV);
+    float4 aux = SampleAux(StationV);
+    float bendM        = st.x;   // metres
+    float twistGeo     = st.y;   // rad
+    float twistElastic = st.z;   // rad
+    float camberF      = st.w;   // f/c, signed (positive = cambered up)
+    float loadNorm     = aux.y;  // 0..1
+
+    float ramp = RootRamp(V);
+    float incidence = MountIncidenceRad + twistGeo + ramp * twistElastic * AeroTwistGain;
+
+    float elasticAxisC = ElasticAxisC0 * (1.0 - smoothstep(ElasticAxisA, ElasticAxisB, AxisV));
+    float Xea = ChordCm * (elasticAxisC - U);
+
+    // Pressure-gradient camber: apex sweeps forward with load.
+    float apexP = CamberApexBase - CamberApexShiftPerLoad * loadNorm;
+    float camberZ = CamberLine(U, camberF * ramp * ChordCm, apexP);
+
+    float bend = bendM * 100.0 * ramp * (bendM < 0.0 ? AeroBendDownGain : AeroBendGain);
+
+    // Spanwise bend slope (finite difference of the RAW adjacent stations, as the
+    // CPU does) for the membrane section tilt.
+    float S = clamp(StationV * (float)NumStations - 0.5, 0.0, (float)(NumStations - 1));
+    int A = clamp((int)floor(S), 0, (int)NumStations - 2);
+    int B = A + 1;
+    float dSpan = max(StationAux[B].x - StationAux[A].x, 1e-6) * MeshScale;
+    float slope = (Stations[B].x - Stations[A].x) / dSpan;
+    slope *= ramp * ((Stations[A].x + Stations[B].x) < 0.0 ? AeroBendDownGain : AeroBendGain);
+
+    float bendAngle = atan(slope);
+
+    float3 pos;
+    if (Design == 2 || Design == 6 || Design == 7)
+    {
+        // Membrane path: twist pivots about the elastic axis, section tilts with
+        // the local bent-spar slope, bend displaces along the flap normal.
+        float sectionZ = Xea * sin(incidence) + camberZ * cos(incidence);
+        float pivotX = LeadingCm - elasticAxisC * ChordCm;
+        pos.x = pivotX + Xea * cos(incidence) - camberZ * sin(incidence);
+        pos.y = rest.y - Side * sectionZ * sin(bendAngle);
+        pos.z = sectionZ * cos(bendAngle) + bend + rest.z;
+    }
+    else
+    {
+        // Generic / turtle path: elastic-axis twist, camber added to the static
+        // thickness (R.Z), bend added straight to Z (no section tilt).
+        float pivot = LeadingCm - elasticAxisC * ChordCm;
+        float X = rest.x - pivot;
+        float Z = rest.z + camberZ;
+        float C = cos(incidence);
+        float Ss = sin(incidence);
+        pos.x = pivot + X * C - Z * Ss;
+        pos.y = rest.y;
+        pos.z = X * Ss + Z * C + bend;
+    }
+
+    OutPosition[i * 3 + 0] = pos.x;
+    OutPosition[i * 3 + 1] = pos.y;
+    OutPosition[i * 3 + 2] = pos.z;
+}
+
+[numthreads(64, 1, 1)]
+void NormalCS(uint3 DTid : SV_DispatchThreadID)
+{
+    uint v = DTid.x;
+    if (v >= NumVertices)
+        return;
+
+    float3 n = float3(0.0, 0.0, 0.0);
+    uint start = TriStart[v];
+    uint end = TriStart[v + 1];
+    for (uint e = start; e < end; ++e)
+    {
+        uint tri = TriList[e];
+        uint i0 = IndexBuffer[3 * tri + 0];
+        uint i1 = IndexBuffer[3 * tri + 1];
+        uint i2 = IndexBuffer[3 * tri + 2];
+        float3 p0 = float3(OutPosition[i0 * 3 + 0], OutPosition[i0 * 3 + 1], OutPosition[i0 * 3 + 2]);
+        float3 p1 = float3(OutPosition[i1 * 3 + 0], OutPosition[i1 * 3 + 1], OutPosition[i1 * 3 + 2]);
+        float3 p2 = float3(OutPosition[i2 * 3 + 0], OutPosition[i2 * 3 + 1], OutPosition[i2 * 3 + 2]);
+        n += cross(p2 - p0, p1 - p0);
+    }
+    float len = length(n);
+    float3 nn = len > 1e-12 ? (n / len) : float3(0.0, 0.0, 1.0);
+    TangentNormal[2 * v + 1] = PackNormal(nn, 1.0);
+}

@@ -220,11 +220,13 @@ float spd=clamp(length(Wind.xy)*0.10,2.0,45.0);
 float tt=Time*spd;'''
 
 def lake_water_material():
-    """Mirror lake: a strongly sky-reflecting surface with only a hint of depth
-    blue underneath. The Fresnel base is raised and its exponent lowered so the
-    sky reads as a near-mirror even head-on (not only at grazing); opacity is
-    raised so the shore is no longer see-through. Wind-aligned ripples from
-    MPC_Weather.Wind keep the mirror alive without breaking the reflection."""
+    """Mirror oasis: fresh magical jade water. The Fresnel base is high and its
+    exponent low so the sky mirrors almost head-on; the reflected sky is graded
+    from a warm horizon to a deep zenith (not a flat blue) so it reflects the
+    sky and the light around it. Depth fades shallow turquoise into a luminous
+    jade abyss with a faint breathing glow. Wind drives delicate, wind-resonant
+    ripples — calm air stays glassy, strong wind raises fine wavelets that break
+    the mirror into shimmer without losing the reflection."""
     mpc=u.load_asset('/Game/Weather/MPC_Weather');assert mpc,'MPC_Weather missing'
     path=ROOT+'/Materials/M_JadeSpring'
     mat=u.load_asset(path) if E.does_asset_exist(path) else A.create_asset('M_JadeSpring',ROOT+'/Materials',u.Material,u.MaterialFactoryNew())
@@ -237,32 +239,38 @@ def lake_water_material():
     mat.set_editor_property('tangent_space_normal',False)
     mat.set_editor_property('refraction_method',u.RefractionMode.RM_NONE)
     p=expr(mat,'WorldPosition');sd=expr(mat,'SceneDepth');pd=expr(mat,'PixelDepth')
-    fr=expr(mat,'Fresnel',exponent=1.2,base_reflect_fraction=0.30);t=expr(mat,'Time')
+    view=expr(mat,'CameraVectorWS')
+    fr=expr(mat,'Fresnel',exponent=0.9,base_reflect_fraction=0.42);t=expr(mat,'Time')
     wind=expr(mat,'CollectionParameter',collection=mpc,parameter_name='Wind')
     bc=custom(mat,'''float d=max(SceneDepth-PixelDepth,0.0);
-float3 shallow=float3(0.12,0.46,0.68);
-float3 deep=float3(0.02,0.10,0.34);
-float k=1.0-exp(-d*0.0016);
-float3 col=lerp(shallow,deep,k);
-float3 sky=float3(0.44,0.68,1.00);
-float refl=clamp(Fresnel,0.0,1.0);
-col=lerp(col,sky,refl);
-return col;''',{'SceneDepth':sd,'PixelDepth':pd,'Fresnel':fr})
+ float3 shallow=float3(0.06,0.52,0.50);
+ float3 deep=float3(0.02,0.22,0.34);
+ float k=1.0-exp(-d*0.0016);
+ float3 col=lerp(shallow,deep,k);
+ float3 V=normalize(View);
+ float3 R=reflect(V,float3(0,0,1));
+ float3 sky=lerp(float3(0.98,0.86,0.60),float3(0.26,0.58,1.00),saturate(R.z*3.2));
+ float refl=Fresnel;refl=refl*refl*(3.0-2.0*refl);
+ col=lerp(col,sky,refl*0.92);
+ col+=shallow*0.05*(0.6+0.4*sin(Time*0.35+P.x*0.0004));
+ return col;''',{'SceneDepth':sd,'PixelDepth':pd,'Fresnel':fr,'View':view,'Time':t,'P':p})
     out(bc,'BASE_COLOR')
     opc=custom1(mat,'''float d=max(SceneDepth-PixelDepth,0.0);
-return clamp(0.70+0.30*(1.0-exp(-d*0.0016)),0.0,1.0);''',{'SceneDepth':sd,'PixelDepth':pd})
+ return clamp(0.72+0.28*(1.0-exp(-d*0.0016)),0.0,1.0);''',{'SceneDepth':sd,'PixelDepth':pd})
     out(opc,'OPACITY')
-    nrm=custom(mat,_RIPPLE_DECL+'''float e=3.0;
-float h0=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin((Pw.x+Pw.y)*0.055+tt*0.8);
-float hx=0.85*sin((Pw.x+e)*0.16+tt)+0.6*sin((Pw.x+e)*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin(((Pw.x+e)+Pw.y)*0.055+tt*0.8);
-float hy=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin((Pw.y+e)*0.12+tt*0.5)+0.3*sin((Pw.x+(Pw.y+e))*0.055+tt*0.8);
-float gx=(hx-h0)/e;float gy=(hy-h0)/e;float s=2.5;
-return normalize(float3(-(gx*W.x+gy*(-W.y))*s,-(gx*W.y+gy*W.x)*s,1.0));''',{'P':p,'Time':t,'Wind':wind})
+    nrm=custom(mat,_RIPPLE_DECL+'''float amp=0.22+0.78*clamp(spd/45.0,0.0,1.0);
+ float e=3.0;
+ float h0=amp*(0.55*sin(Pw.x*0.16+tt)+0.38*sin(Pw.x*0.075-tt*0.6)+0.30*sin(Pw.y*0.12+tt*0.5)+0.20*sin((Pw.x+Pw.y)*0.055+tt*0.8)+0.12*sin(Pw.y*0.31-tt*1.3));
+ float hx=amp*(0.55*sin((Pw.x+e)*0.16+tt)+0.38*sin((Pw.x+e)*0.075-tt*0.6)+0.30*sin(Pw.y*0.12+tt*0.5)+0.20*sin(((Pw.x+e)+Pw.y)*0.055+tt*0.8)+0.12*sin(Pw.y*0.31-tt*1.3));
+ float hy=amp*(0.55*sin(Pw.x*0.16+tt)+0.38*sin(Pw.x*0.075-tt*0.6)+0.30*sin((Pw.y+e)*0.12+tt*0.5)+0.20*sin((Pw.x+(Pw.y+e))*0.055+tt*0.8)+0.12*sin((Pw.y+e)*0.31-tt*1.3));
+ float gx=(hx-h0)/e;float gy=(hy-h0)/e;float s=1.6;
+ return normalize(float3(-(gx*W.x+gy*(-W.y))*s,-(gx*W.y+gy*W.x)*s,1.0));''',{'P':p,'Time':t,'Wind':wind})
     out(nrm,'NORMAL')
-    wpo=custom(mat,_RIPPLE_DECL+'''float h=0.85*sin(Pw.x*0.16+tt)+0.6*sin(Pw.x*0.075-tt*0.6)+0.45*sin(Pw.y*0.12+tt*0.5)+0.3*sin((Pw.x+Pw.y)*0.055+tt*0.8);
-return float3(0.0,0.0,h*1.2);''',{'P':p,'Time':t,'Wind':wind})
+    wpo=custom(mat,_RIPPLE_DECL+'''float amp=0.22+0.78*clamp(spd/45.0,0.0,1.0);
+ float h=amp*(0.55*sin(Pw.x*0.16+tt)+0.38*sin(Pw.x*0.075-tt*0.6)+0.30*sin(Pw.y*0.12+tt*0.5)+0.20*sin((Pw.x+Pw.y)*0.055+tt*0.8)+0.12*sin(Pw.y*0.31-tt*1.3));
+ return float3(0.0,0.0,h*0.5);''',{'P':p,'Time':t,'Wind':wind})
     out(wpo,'WORLD_POSITION_OFFSET')
-    out(scalar(mat,0.04),'ROUGHNESS');out(scalar(mat,1.0),'SPECULAR');out(scalar(mat,0.0),'METALLIC')
+    out(scalar(mat,0.03),'ROUGHNESS');out(scalar(mat,1.0),'SPECULAR');out(scalar(mat,0.0),'METALLIC')
     M.recompile_material(mat);assert E.save_loaded_asset(mat)
     return mat
 
@@ -433,7 +441,7 @@ def water_surface(ground,x0,x1,y0,y1,cell,z=0.0):
         y+=cell
     return verts,tris
 
-verts,tris=water_surface(ground,-15800,15800,-62000,-42000,80)
+verts,tris=water_surface(ground,-15800,15800,-62000,-42000,40)
 actor('Lunya crescent spring',mesh('Lunya',verts,tris,water,False),collision=False)
 
 # Lotus: a notched floating pad, a cupped multi-whorl flower and a golden heart,
@@ -499,10 +507,10 @@ for nm in ('LotusPlants','LotusFlower02','LotusLeafCluster'):
 # three well-separated colony centres; each centre scatters a wide gaussian bed.
 colonies=[]
 for _ in range(6000):
-    if len(colonies)>=3:break
+    if len(colonies)>=4:break
     cx=lotus_rng.uniform(-13500,13500);cy=lotus_rng.uniform(-60000,-44000)
     if not u.Born2FlapYunsha.spring_contains(cx,cy) or ground(cx,cy)>-8:continue
-    if any(math.hypot(cx-ox,cy-oy)<9000 for ox,oy in colonies):continue
+    if any(math.hypot(cx-ox,cy-oy)<7500 for ox,oy in colonies):continue
     colonies.append((cx,cy))
 if real_lotus:
     lotus_batches=[]
@@ -513,30 +521,30 @@ if real_lotus:
         lotus_batches.append(b)
     placed=0
     for cx,cy in colonies:
-        stand_n=lotus_rng.choice([24,32,40])
-        sigma=lotus_rng.choice([1200,1600,2000])
+        stand_n=lotus_rng.choice([40,50,64])
+        sigma=lotus_rng.choice([1500,1900,2400])
         for _ in range(stand_n*3):
-            if placed>=110:break
+            if placed>=200:break
             ang=lotus_rng.uniform(0,360);r=abs(lotus_rng.gauss(0,sigma))
             x=cx+r*math.cos(ang);y=cy+r*math.sin(ang)
             if not u.Born2FlapYunsha.spring_contains(x,y) or ground(x,y)>-8:continue
             sm=lotus_rng.choice(real_lotus);b=lotus_batches[real_lotus.index(sm)]
-            bb=sm.get_bounds();s=70.0/max(1.0,2*bb.box_extent.z)
-            s*=lotus_rng.uniform(.8,1.3);yaw=lotus_rng.uniform(0,360)
+            bb=sm.get_bounds();s=105.0/max(1.0,2*bb.box_extent.z)
+            s*=lotus_rng.uniform(.9,1.5);yaw=lotus_rng.uniform(0,360)
             tr=u.Transform(location=u.Vector(x,y,0),rotation=u.Rotator(yaw=yaw),scale=u.Vector(s,s,s))
             b.instances.add_instance(tr,False)
             placed+=1
 else:
     placed=0
     for cx,cy in colonies:
-        stand_n=lotus_rng.choice([45,55,65])
-        sigma=lotus_rng.choice([1500,1900,2300])
+        stand_n=lotus_rng.choice([60,75,90])
+        sigma=lotus_rng.choice([1700,2100,2600])
         for _ in range(stand_n*3):
-            if placed>=180:break
+            if placed>=300:break
             ang=lotus_rng.uniform(0,360);r=abs(lotus_rng.gauss(0,sigma))
             x=cx+r*math.cos(ang);y=cy+r*math.sin(ang)
             if not u.Born2FlapYunsha.spring_contains(x,y) or ground(x,y)>-8:continue
-            s=lotus_rng.uniform(.75,1.5);yaw=lotus_rng.uniform(0,360)
+            s=lotus_rng.uniform(1.0,1.8);yaw=lotus_rng.uniform(0,360)
             tr=u.Transform(location=u.Vector(x,y,0),rotation=u.Rotator(yaw=yaw),scale=u.Vector(s,s,s))
             pad_batch.instances.add_instance(tr,False);flower_batch.instances.add_instance(tr,False);heart_batch.instances.add_instance(tr,False)
             placed+=1
@@ -602,9 +610,62 @@ def build_reed_meshes():
     sedge=mesh('ReedSedge',v,t,reed_green,False,recompute_normals=True)
     if real_reeds:
         reed_plume=real_reeds;sedge=real_reeds
+    # --- Additional water plants (procedural) ---------------------------
+    # Floating water-lily (Nymphaea): a flat notched pad + low white bloom that
+    # sit flush on the surface, distinct from the cupped lotus that rises above.
+    # Pickerelweed (Pontederia) is a bare stem topped by a dense purple spike;
+    # arrowhead (Sagittaria) is a tuft of broad sagittate leaves with a white
+    # flower spike. Realistic GLB replacements are picked up by
+    # import_yunsha_flora.py when present (WaterLily / Pickerelweed / Arrowhead).
+    lily_pad_mat=material('LilyPad',(.11,.42,.24))
+    lily_pet_mat=material('LilyPetal',(.97,.95,.90))
+    lily_pet_mat.set_editor_property('two_sided',True)
+    pick_stem_mat=material('PickerelStem',(.26,.40,.18))
+    pick_spike_mat=material('PickerelSpike',(.44,.30,.52))
+    arrow_leaf_mat=material('ArrowLeaf',(.18,.40,.24))
+    arrow_spike_mat=material('ArrowSpike',(.92,.90,.82))
+    for m_ in (lily_pad_mat,lily_pet_mat,pick_stem_mat,pick_spike_mat,arrow_leaf_mat,arrow_spike_mat):
+        M.recompile_material(m_);E.save_loaded_asset(m_)
+    pv=[];pt=[]
+    def fanflat(radius,z,n,notch=0):
+        vv=[(0,0,z)];tt=[]
+        for j in range(n):
+            a=math.tau*j/n;vv.append((radius*math.cos(a),radius*math.sin(a),z))
+        for j in range(n):
+            if notch and j<notch:continue
+            tt.append((0,j+1,(j+1)%n+1))
+        return vv,tt
+    pv,pt=fanflat(52,0,22,notch=1)
+    lily_pad=mesh('LilyPad',pv,pt,lily_pad_mat,False)
+    lv=[];lt=[]
+    for j in range(9):
+        a0=math.tau*j/9;a1=math.tau*(j+1)/9;am=(a0+a1)/2
+        b1=(9*math.cos(a0),9*math.sin(a0),0)
+        b2=(9*math.cos(a1),9*math.sin(a1),0)
+        tip=(28*math.cos(am),28*math.sin(am),5)
+        keel=(11*math.cos(am),11*math.sin(am),2)
+        k=len(lv);lv.extend([b1,b2,tip,keel])
+        lt.extend([(k,k+1,k+2),(k,k+2,k+3)])
+    lily_flower=mesh('LilyFlower',lv,lt,lily_pet_mat,False)
+    v=[];t=[];cylinder(v,t,0,0,0,150,3,6)
+    pickerel_stem=mesh('PickerelStem',v,t,pick_stem_mat,False,recompute_normals=True)
+    v=[];t=[];cylinder(v,t,0,0,150,215,9,8)
+    pickerel_spike=mesh('PickerelSpike',v,t,pick_spike_mat,False,recompute_normals=True)
+    v=[];t=[]
+    for _ in range(7):
+        blade(v,t,0,0,0,rng.uniform(50,75),26,rng.uniform(10,40),rng.uniform(0,math.tau))
+    arrow_leaf=mesh('ArrowLeaf',v,t,arrow_leaf_mat,False,recompute_normals=True)
+    v=[];t=[];cylinder(v,t,0,0,90,120,4,6)
+    arrow_spike=mesh('ArrowSpike',v,t,arrow_spike_mat,False,recompute_normals=True)
+    extra={'lily_pad':lily_pad,'lily_flower':lily_flower,
+           'pickerel_stem':pickerel_stem,'pickerel_spike':pickerel_spike,
+           'arrow_leaf':arrow_leaf,'arrow_spike':arrow_spike}
     if real_cattail:
-        return {'cattail_body':real_cattail,'cattail_head':None,'reed_plume':reed_plume,'sedge':sedge}
-    return {'cattail_body':cattail_body,'cattail_head':cattail_head,'reed_plume':reed_plume,'sedge':sedge}
+        base={'cattail_body':real_cattail,'cattail_head':None,'reed_plume':reed_plume,'sedge':sedge}
+    else:
+        base={'cattail_body':cattail_body,'cattail_head':cattail_head,'reed_plume':reed_plume,'sedge':sedge}
+    base.update(extra)
+    return base
 
 # Authored architecture preserves its source geometry, UVs and weathering.
 def imported(name):

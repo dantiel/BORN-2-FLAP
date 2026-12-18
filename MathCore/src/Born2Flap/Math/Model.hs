@@ -26,6 +26,7 @@ module Born2Flap.Math.Model
   , duneBackModel
   , duneFrontWing
   , duneBackWing
+  , arthurModel
   , withWingCamberBias
   , mkWingModel
   , mkWingModelN
@@ -414,10 +415,10 @@ duneWing = defaultBirdWing
   , wsShoulderM = 0.015
   , wsStations = zipWith at [0 ..] outline }
   where
-    outline = [ (0.000, 0.070)  -- root chord 70 mm, no LE offset
-              , (0.085, 0.052)  -- mid: chord narrows, LE sweeps aft
-              , (0.170, 0.034)
-              , (0.235, 0.020)  -- tapered tip: 20 mm chord, pointed
+    outline = [ (0.000, 0.070)  -- root chord 70 mm, STRAIGHT leading edge (unswept)
+              , (0.000, 0.052)  -- mid: chord narrows, LE straight
+              , (0.000, 0.034)
+              , (0.000, 0.020)  -- tapered tip: 20 mm chord, pointed
               ]
     at i (le, ch) =
       let f = fromIntegral (i :: Int) / 3
@@ -425,45 +426,48 @@ duneWing = defaultBirdWing
           structure = shapeStructure defaultBirdWing f
       in ShapeStation f le ch (negate (2.0 * f)) 0 profile structure
 
--- | Front wing pair: mounted FORWARD (+x). POSITIVE horizontal servo mount
--- (back-swept flap axis) + NEGATIVE horizontal wing mount (wing pitched forward
--- of the arm), so the neutral sweep = 12° - 8° = +4° (barely back-swept) while
--- the flap HINGE stays strongly back-swept. Vertical: nose-down servo + nose-up
--- wing incidence → -2° net incidence.
+-- | Front wing pair: mounted FORWARD (+x). The four mount angles are DECOUPLED:
+-- the flap HINGE (wsMountAngleDeg yaw + wsServoPitchDeg pitch) stays near the
+-- body-X roll axis with only a small tilt, the net WING SWEEP comes from
+-- wsMountAngleDeg + wsArmAngleDeg, and the WING INCIDENCE comes from
+-- wsServoPitchDeg + wsWingPitchDeg. Net sweep = +3° +1° = +4° (clean back-swept
+-- X-wing); net incidence = +1° +0° = +1° (slight nose-up lift).
 duneFrontWing :: WingShape
 duneFrontWing = duneWing
   { wsMountX = 0.085
-  , wsMountAngleDeg = 12   -- horizontal servo mount: back-sweep + (flap axis yawed aft)
-  , wsServoPitchDeg = -8   -- vertical servo mount: hinge nose-down
-  , wsArmAngleDeg = -8     -- horizontal wing mount: wing forward of the arm (negative yaw)
-  , wsWingPitchDeg = 6     -- vertical wing mount: wing incidence nose-up
+  , wsMountAngleDeg = 3    -- hinge yaw: small aft tilt of the flap plane
+  , wsServoPitchDeg = 1    -- hinge pitch: small nose-up tilt of the flap plane
+  , wsArmAngleDeg = 1      -- wing yaw on arm → sweep = +3° +1° = +4° back-swept
+  , wsWingPitchDeg = 0     -- wing incidence = +1° +0° = +1° (nose-up)
   }
 
--- | Back wing pair: mounted AFT (-x). NEGATIVE horizontal servo mount (mild
--- forward-swept flap axis, OPPOSITE to the front hinge) + POSITIVE horizontal
--- wing mount (wing strongly back-swept off the arm), neutral sweep = -8° + 12°
--- = +4° — the SAME back-sweep as the front pair, so the hind wing no longer
--- stretches forward. Vertical stays mirrored (+8° servo / -6° wing → +2° net).
--- The two pairs flap on OPPOSITE hinge axes yet sit symmetric (both +4°
--- back-swept) at zero stroke — a clean dragonfly X-wing.
+-- | Back wing pair: mounted AFT (-x). The flap plane tilts OPPOSITE (but only
+-- slightly) to the front pair — the two pairs flap in slightly DIFFERENT,
+-- non-parallel planes, giving the dragonfly its fore/hind control differential
+-- — while the net sweep stays the SAME +4° back-swept so the four membranes
+-- form a clean symmetric X-wing. Net incidence = -1° -2° = -3° (nose-down):
+-- the hind pair acts as the "tail", trimmed a few degrees lower than the front
+-- pair for pitch stability.
 duneBackWing :: WingShape
 duneBackWing = duneWing
   { wsMountX = -0.115
-  , wsMountAngleDeg = -8   -- horizontal servo mount: mild forward-sweep (opposite hinge axis)
-  , wsServoPitchDeg = 8    -- vertical servo mount: hinge nose-up (mirrors front)
-  , wsArmAngleDeg = 12     -- horizontal wing mount: strongly back-swept → net +4° (symmetric)
-  , wsWingPitchDeg = -6    -- vertical wing mount: incidence nose-down (mirrors front)
+  , wsMountAngleDeg = -3   -- hinge yaw: small forward tilt (opposite the front)
+  , wsServoPitchDeg = -1   -- hinge pitch: small nose-down tilt (opposite the front)
+  , wsArmAngleDeg = 7      -- wing yaw on arm → sweep = -3° +7° = +4° back-swept
+  , wsWingPitchDeg = -2    -- wing incidence = -1° -2° = -3° (nose-down "tail")
   }
 
 -- | Dune spar inventory: the dragonfly's long membrane is far more elastic than
 -- the kestrel's stressed-skin carbon wing — thinner main spars (EI ∝ d⁴), a
--- softer bend/twist calibration and membrane-like modal damping, so the long
--- narrow wing flexes and washes out under load.
+-- much softer bend/twist calibration and membrane-like modal damping, so the
+-- long narrow wing flexes and washes out strongly under load. NOTE the
+-- direction: siBendScale/siTwistScale MULTIPLY stiffness (Structure.hs), so
+-- LOWER = softer — these sit FAR below the kestrel baseline (1.65 / 0.40).
 duneSpars :: SparInventory
 duneSpars = kestrelSpars
-  { siBendScale    = 1.6   -- soft out-of-plane bending (membrane, more elastic)
-  , siTwistScale   = 1.2   -- free spanwise washout
-  , siDampingRatio = 0.04  -- membrane-ish modal damping
+  { siBendScale    = 0.30  -- half-again softer bending (was 0.6): the membrane bows deeply
+  , siTwistScale   = 0.15  -- half-again softer torsion (was 0.30): strong free washout
+  , siDampingRatio = 0.05  -- raised slightly as the springs soften to stay flutter-resistant
   , siSpars        = duneSparList
   }
 
@@ -472,10 +476,10 @@ duneSpars = kestrelSpars
 duneSparList :: [Spar]
 duneSparList =
   let duneSplice = 185e-3 / 0.48  -- inner main spar hand-off fraction
-  in [ Spar "inner main" SparMain  1.4e-3 185e-3 0.0 0.0      duneSplice
-     , Spar "outer main" SparMain  1.1e-3 295e-3 0.0 duneSplice 1.0
-     , Spar "diagonal"   SparBrace 0.6e-3 175e-3 170e-3 0.0 duneSplice
-     , Spar "mid chord"  SparBrace 0.6e-3 145e-3 140e-3 0.0 duneSplice
+  in [ Spar "inner main" SparMain  1.20e-3 185e-3 0.0 0.0      duneSplice
+     , Spar "outer main" SparMain  0.95e-3 295e-3 0.0 duneSplice 1.0
+     , Spar "diagonal"   SparBrace 0.55e-3 175e-3 170e-3 0.0 duneSplice
+     , Spar "mid chord"  SparBrace 0.55e-3 145e-3 140e-3 0.0 duneSplice
      ]
 
 -- | The canonical "dune" model the host selects: carries the FRONT pair outline
@@ -488,3 +492,100 @@ duneModel = mkWingModel "dune" duneFrontWing duneSpars 0.100
 -- counter-rotated tail-rotor pair in isolation).
 duneBackModel :: WingModel
 duneBackModel = mkWingModel "dune-back" duneBackWing duneSpars 0.050
+
+-- ── Arthurdactylus (giant gearbox ornithopter) ─────────────────────────────
+-- A 4.5 m full-span forward-swept gearbox ornithopter — the grand long-distance
+-- soarer. Flown with the SAME solver as the 0.55 m kestrel: every aerodynamic
+-- and aeroelastic number is derived from this outline and spar inventory (the
+-- "tune on the small bird, fly the big bird" workflow), so no solver code path
+-- changes — only geometry, rods and mass differ.
+--
+-- Wing: high aspect ratio (~10), forward-swept leading edge (~18 deg tip),
+-- root chord 0.90 m tapering to a 0.14 m pointed tip over the 2.25 m half-span,
+-- washout 4 deg -> -4 deg tip. The swept-forward LE keeps the tip flying later
+-- than the root — a stable, efficient long-glide wing.
+--
+-- Main spar: SEVEN carbon rods spliced end-to-end along the span (root O9 mm
+-- stepped down to tip O3 mm) — the "many rods joined together" construction.
+-- Two chordwise braces lock the inboard section against twist. The actino
+-- fibrils (loose at the base, spanwise anti-twist stiffeners) are OPTIONAL for
+-- the first prototype: add them back as SparBrace entries starting at ~10% span
+-- (spRootFrac 0.1) when longitudinal twist limits need tightening.
+
+-- | The canonical "arthurdactylus" model the host selects (physics id 8).
+arthurModel :: WingModel
+arthurModel = mkWingModel "arthurdactylus" arthurWing arthurSpars 2.0
+
+-- | Arthurdactylus wing: forward-swept high-aspect-ratio planform.
+arthurWing :: WingShape
+arthurWing = defaultBirdWing
+  { wsSpanM = 2.25          -- 4.5 m full span
+  , wsRootHeightM = 0.16    -- tall shoulder (giant bird)
+  , wsShoulderM = 0.05      -- 5 cm shoulder offset
+  , wsMountX = 0
+  , wsMountAngleDeg = 0
+  , wsServoPitchDeg = 0
+  , wsArmAngleDeg = 0
+  , wsWingPitchDeg = 0
+  , wsStations = zipWith at [0 ..] outline
+  }
+  where
+    -- (leading-edge x offset, chord). LE sweeps FORWARD (negative x) toward the
+    -- tip, giving the forward-swept outline. The tip is CRESCENT (rounded,
+    -- recurved) rather than a tapered point: the tip chord holds at 30 cm and
+    -- the trailing edge sweeps forward more than the leading edge, so the wing
+    -- ends in a curved crescent rather than a needle point (matches the SVG).
+    outline = [ (0.000, 0.90)   -- root: 90 cm chord
+              , (-0.35, 0.58)   -- 25% span
+              , (-0.55, 0.42)   -- 50% span
+              , (-0.68, 0.34)   -- 75% span
+              , (-0.76, 0.30) ] -- tip: rounded 30 cm chord (crescent)
+    at i (le, ch) =
+      let f = fromIntegral (i :: Int) / 4
+          profile0 = shapeSection defaultBirdWing f
+          structure = shapeStructure defaultBirdWing f
+          -- Attachment ramp: the inboard ~16% of half-span is the reinforced
+          -- shoulder/leg root, so its membrane cupping is limited (the legs and
+          -- body hold it open); the outboard wing cups freely.
+          attachment = min 1 (f / 0.16)
+          freedom = attachment * attachment * (3 - 2 * attachment)
+          -- Forward sweep needs a STRONG inboard reflex that forms a TAIL: the
+          -- reflexed trailing edge of the inboard wing is the tailless pterosaur's
+          -- stabiliser. The wing is attached at the WAIST, so the reflex runs
+          -- full-neutral over the root->waist region and ENDS in a break at the
+          -- waist (~40% span); outboard the hind edge is held only at the
+          -- knee/ankle and twists freely.
+          reflexBlend = max 0 (1 - f / 0.40)
+          profile = profile0
+            { spReflex = max (spReflex profile0) (2.0 * reflexBlend)
+            , spRestCamber = freedom * spRestCamber profile0
+            , spMembraneK = freedom * spMembraneK profile0
+            , spCamberCap = freedom * spCamberCap profile0 }
+      in ShapeStation f le ch (6.0 - 14.0 * f) 0 profile structure
+
+-- | Arthurdactylus spar inventory (very soft, membrane-like giant wing).
+arthurSpars :: SparInventory
+arthurSpars = kestrelSpars
+  { siBendScale = 0.009   -- bend more: deep membrane flex during the power stroke
+  , siTwistScale = 0.00008 -- twist MUCH more: near-free spanwise torsion (further softened)
+  , siMembraneGJ = 4e-6   -- membrane torsion essentially free (further softened)
+  , siDampingRatio = 0.07 -- membrane damping: damp the free-TE twist limit cycle (anti-bounce)
+  , siSpars = arthurSparList
+  }
+
+-- | Seven spliced LEADING-EDGE main-spar segments (root -> tip, O3 mm ->
+-- O1.5 mm). The wing has NO chordwise braces (unlike a bird wing), so the
+-- leading edge stays strong in bending while the section is free to twist:
+-- torsion is resisted only by the membrane + the thin LE rod's own GJ, which
+-- is exactly the "soft wing that twists hard" behaviour the forward-swept
+-- membrane needs.
+arthurSparList :: [Spar]
+arthurSparList =
+  let n = 7
+      half = 2.25
+      segFrac = 1.0 / fromIntegral n
+      segLen = half * segFrac
+      diam i = 3e-3 - 1.5e-3 * (fromIntegral i / fromIntegral (n - 1))
+      mkMain i = Spar ("main spar " ++ show (i + 1)) SparMain (diam i) segLen
+                   0.0 (fromIntegral i * segFrac) (fromIntegral (i + 1) * segFrac)
+  in [ mkMain i | i <- [0 .. n - 1] ]

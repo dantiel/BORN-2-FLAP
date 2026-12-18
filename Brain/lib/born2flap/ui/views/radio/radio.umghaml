@@ -8,5 +8,5 @@
           %Banner{ text: #{radio_station.inspect}, tone: "accent", size: "s" }
           %TextBlock{ text: #{radio_track.inspect}, tone: "dim", size: "xs" }
           %HBox{ spacing: 8 }
-            %Button{ label: "#{play_icon}", action: "#{play_action}", tooltip: "#{t('radio.play_tooltip')}" }
+            %Button{ label: "#{mute_label}", action: "#{mute_action}", tooltip: "#{t('radio.mute_tooltip')}" }
             %Slider{ value: #{radio_volume}, min: 0, max: 1, step: 0.05, action: "radio.volume", tooltip: "#{t('radio.volume_tooltip')}" }

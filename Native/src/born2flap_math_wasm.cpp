@@ -131,7 +131,7 @@ void Free(WasmPtr p) {
 template <typename T> WasmPtr Push(const T& value) {
     WasmPtr p = AllocWasm(sizeof(T)); if (!p) return 0;
     size_t size = 0; uint8_t* mem = WasmMemory(&size);
-    if (!mem || p + sizeof(T) > size) return 0;
+    if (!mem || p + sizeof(T) > size) { Free(p); return 0; }
     std::memcpy(mem + p, &value, sizeof(T)); return p;
 }
 WasmPtr PushBytes(const void* data, size_t bytes) {
@@ -284,9 +284,10 @@ B2F_API int32_t b2f_math_step_vehicle(B2F_MathContext* context,
 }
 B2F_API B2F_MathContext* b2f_math_create_firmware_vehicle(const B2F_FirmwareConfig* config) {
     if (!GEngine && !LoadWasm()) { B2FLog("create_fv: LoadWasm failed"); return nullptr; }
-    if (!IsValid(FnCreateFirmwareVehicle) || !config) { B2FLog("create_fv: unresolved or null config"); return nullptr; }
+    if (!IsValid(FnCreateFirmwareVehicle)) return nullptr;
     B2FLog("create_fv: calling wasm...");
-    WasmPtr cfg = Push(*config);
+    WasmPtr cfg = config ? Push(*config) : 0;
+    if (config && !cfg) return nullptr;
     wasmtime_val_t a[1] = { VI32((int32_t)cfg) };
     WasmPtr ctx = CallPtr(FnCreateFirmwareVehicle, a, 1);
     Free(cfg);
@@ -303,15 +304,19 @@ B2F_API void b2f_math_destroy_firmware_vehicle(B2F_MathContext* context) {
 B2F_API int32_t b2f_math_step_firmware_vehicle(B2F_MathContext* context,
     const B2F_PilotInput* pilot, const B2F_BodyState* body, B2F_FirmwareOutput* output) {
     if (!context || !IsValid(FnStepFirmwareVehicle) || !pilot || !body || !output) return 0;
-    static int stepDbgCount = 0;
-    char dbg[64];
-    if (stepDbgCount < 3) { std::snprintf(dbg, sizeof(dbg), "step_fv: call %d entering", stepDbgCount); B2FLog(dbg); }
-    WasmPtr p = Push(*pilot); WasmPtr b = Push(*body); B2F_FirmwareOutput out{}; WasmPtr o = Push(out);
-    wasmtime_val_t a[4] = { VI32((int32_t)CtxPtr(context)), VI32((int32_t)p), VI32((int32_t)b), VI32((int32_t)o) };
+    struct StepBuffers {
+        B2F_PilotInput pilot;
+        B2F_BodyState body;
+        B2F_FirmwareOutput output;
+    };
+    const WasmPtr base = Push(StepBuffers{*pilot, *body, {}});
+    if (!base) return 0;
+    const WasmPtr out = base + offsetof(StepBuffers, output);
+    wasmtime_val_t a[4] = { VI32((int32_t)CtxPtr(context)), VI32(base),
+        VI32(base + offsetof(StepBuffers, body)), VI32(out) };
     int32_t r = CallI32(FnStepFirmwareVehicle, a, 4);
-    Pull(o, *output); Free(p); Free(b); Free(o);
-    if (stepDbgCount < 3) { std::snprintf(dbg, sizeof(dbg), "step_fv: call %d returned %d", stepDbgCount, (int)r); B2FLog(dbg); }
-    stepDbgCount++;
+    Pull(out, *output);
+    Free(base);
     return r;
 }
 B2F_API int32_t b2f_math_set_stabilization(B2F_MathContext* context, uint32_t enabled) {

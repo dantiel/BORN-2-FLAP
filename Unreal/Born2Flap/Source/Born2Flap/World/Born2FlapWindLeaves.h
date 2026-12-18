@@ -35,6 +35,11 @@ public:
     void EmitDuneGust();
 
 private:
+    // Wind-borne debris kinds — each flies in its own characteristic way
+    // (leaves tumble, samaras helicopter-spin, linden bracts flutter-and-flip,
+    // cherry petals drift gently).
+    enum class EWindDebris : uint8 { Leaf = 0, Leaf2 = 1, Samara = 2, Linden = 3, Petal = 4 };
+
     struct FLeaf
     {
         FVector Pos;      // world cm
@@ -55,7 +60,10 @@ private:
         float GlideFreq = 0.8f;    // stall-and-drop, cycles/sec
         float GlideAmp = 30.0f;    // sink-speed oscillation, cm/s
         float TumbleFreq = 1.2f;   // flip rate, cycles/sec
-        int32 MeshIdx = 0;         // 0 → Leaves, 1 → Leaves2 (per-level leaf type)
+        float SinkRate = -80.0f;   // baseline fall, cm/s (per-kind)
+        float TumbleStrength = 1.0f; // tumble/flutter multiplier (per-kind)
+        uint8 Kind = 0;            // EWindDebris value; selects mesh component
+        int32 MeshIdx = 0;         // component index: 0..4 (Leaf/Leaf2/Samara/Linden/Petal)
         int32 InstanceIdx = 0;     // component-local instance index (fixed at spawn)
         // Independent turbulence: each leaf occasionally kicks its own heading a
         // little, so the sky reads as a loose flurry of individuals rather than
@@ -82,7 +90,8 @@ private:
     FVector CameraLocation() const;
     void ScanTrees();
     void RespawnBlades(bool bForce);
-    FLeaf SpawnLeaf(FRandomStream& R, const FVector& Cam);
+    FLeaf SpawnAirborne(FRandomStream& R, const FVector& Cam, uint8 Kind);
+    UInstancedStaticMeshComponent* ComponentFor(uint8 Kind);
     FBlade SpawnBlade(FRandomStream& R, const FVector& Cam);
     FLeaf SpawnDust(FRandomStream& R, const FVector& Cam, const FVector& Bird, bool bNearBird);
 
@@ -90,6 +99,12 @@ private:
     // Second leaf type so the sky holds mixed foliage (two shapes per level)
     // instead of a single repeated blade.
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Leaves2;
+    // Maple samaras (helicopter seeds) — spin around the vertical axis.
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Samaras;
+    // Linden bracts — narrow bract leaves that flutter and flip as they fall.
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Seeds;
+    // Cherry-blossom petals — light pink, drift and sway gently.
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Petals;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Blades;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Dust;
     // GPU Niagara sand path (High/Epic): DustFX is the looping ambient fine-sand

@@ -3,13 +3,14 @@
 module Born2Flap
   module UI
     module Views
-      # F3 control-settings panel — now a three-tab transmitter workbench:
+      # F3 control-settings panel — a three-tab transmitter workbench:
       #
       #   0 STICKS   — two graphical gimbals (left = throttle/yaw, right =
       #                pitch/roll, Mode 2) + a live channel monitor
-      #   1 DEVICE   — transmitter selection, enable/disable, calibration
-      #                wizard, launch/reset-button learning
-      #   2 MAPPING  — per-channel axis assignment, invert, axis learn
+      #   1 DEVICE   — transmitter overview (configured + attached devices with
+      #                connected/configured/active badges), enable/disable,
+      #                calibration wizard, launch/reset-button learning
+      #   2 MAPPING  — per-channel axis dropdown, invert, axis learn
       #
       # This controller only formats telemetry into ready-to-render rows; the
       # template owns the loops/conditionals. The gimbals are driven by the
@@ -20,6 +21,14 @@ module Born2Flap
         view :panel, template: "rc.umghaml"
 
         TABS = %w[tab.sticks tab.device tab.mapping].freeze
+
+        # i18n keys for the six flight channels, in the C++ ChannelNames order.
+        CHANNEL_KEYS = %w[rc.throttle rc.roll rc.pitch rc.yaw rc.speed rc.phase].freeze
+
+        # Physical-axis labels, in DirectInput order (axis index 0..7). The
+        # mapping dropdown prepends a "none" entry (index 0) so an unassigned
+        # channel reads as "— NONE —" and can be cleared.
+        AXIS_LABELS = ["X", "Y", "Z", "RX", "RY", "RZ", "SLIDER 1", "SLIDER 2"].freeze
 
         def panel_locals(locals = {})
           lang = locals[:lang] || I18n::DEFAULT
@@ -34,12 +43,28 @@ module Born2Flap
           speed = by_name.fetch("SPEED", 0.0)
           phase = by_name.fetch("PHASE", 0.0)
 
+          overview = build_device_overview(locals[:rc_device_overview], lang)
+
+          axes     = (locals[:rc_channel_axes] || []).map(&:to_i)
+          mappings = (locals[:rc_mappings] || []).map(&:to_s)
+          channel_mappings = CHANNEL_KEYS.each_with_index.map do |key, i|
+            {
+              label: I18n.t(key, lang: lang),
+              text: mappings[i].to_s,
+              # Dropdown index = raw axis + 1 (0 == "none"). -1 -> 0.
+              axis_value: (axes[i] || -1) + 1
+            }
+          end
+
           {
             page: (locals[:rc_page] || 0).to_i.clamp(0, 2),
             tabs: TABS.map { |k| I18n.t(k, lang: lang) },
             left_stick:  { x: clamp1(yaw), y: clamp1(gas * 2.0 - 1.0), title: I18n.t("rc.left_stick", lang: lang),  vert: I18n.t("rc.throttle", lang: lang), horiz: I18n.t("rc.yaw", lang: lang) },
             right_stick: { x: clamp1(roll), y: clamp1(pitch),       title: I18n.t("rc.right_stick", lang: lang), vert: I18n.t("rc.pitch", lang: lang),   horiz: I18n.t("rc.roll", lang: lang) },
             channel_rows: channel_rows(gas, roll, pitch, yaw, speed, phase, lang),
+            device_overview: overview,
+            channel_mappings: channel_mappings,
+            axis_options: [I18n.t("rc.none", lang: lang)] + AXIS_LABELS,
             rc_device: (locals[:rc_device] || "").to_s,
             rc_status: (locals[:rc_status] || "").to_s,
             rc_instruction: (locals[:rc_instruction] || "").to_s,
@@ -47,13 +72,36 @@ module Born2Flap
             wizard_active: (locals[:rc_stage] || -1).to_i >= 0,
             wizard_step: (locals[:rc_stage] || -1).to_i + 1,
             rc_enabled: locals[:rc_enabled] ? true : false,
-            rc_buttons: (locals[:rc_buttons] || "").to_s,
-            rc_channel_axes: locals[:rc_channel_axes] || [],
-            rc_mappings: (locals[:rc_mappings] || []).map(&:to_s)
+            rc_connected: locals[:rc_connected] ? true : false,
+            rc_buttons: (locals[:rc_buttons] || "").to_s
           }
         end
 
         private
+
+        # Turn the C++ rc_device_overview into render-ready rows with a
+        # composed status line + tone for the connected/configured badges.
+        def build_device_overview(raw, lang)
+          (raw || []).each_with_index.map do |d, i|
+            d = {} unless d.is_a?(Hash)
+            connected  = d[:connected] ? true : false
+            configured = d[:configured] ? true : false
+            selected   = d[:selected] ? true : false
+
+            parts = [connected ? I18n.t("rc.connected", lang: lang) : I18n.t("rc.disconnected", lang: lang)]
+            parts << (configured ? I18n.t("rc.configured", lang: lang) : I18n.t("rc.unconfigured", lang: lang))
+
+            {
+              index: i,
+              name: d[:name].to_s,
+              connected: connected,
+              configured: configured,
+              selected: selected,
+              status: parts.join("  ·  "),
+              tone: connected ? "good" : (configured ? "info" : "dim")
+            }
+          end
+        end
 
         def clamp1(v)
           v.to_f.clamp(-1.0, 1.0)

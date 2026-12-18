@@ -19,7 +19,11 @@ import unreal as u
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from murex_shell_geometry import build_scene, TOWER_BASE, TOWER_DECK, GALLERY
+from murex_shell_geometry import (
+    build_scene, MATERIAL_HINTS, CHALK, NACRE, OCHRE, BODY_X, AXIS_Y, AXIS_Z,
+    GLASS_CLOUD_METRES, GLASS_LAGOON, GLASS_OPAL,
+    GLASS_VIOLET, GLASS_AMBER, AXIS_DIP, LAMELLAE_PER_TURN, LAMELLA_CONTRAST, LAMELLA_WARP_PER_METRE,
+)
 from project_guard import require_project
 require_project()
 
@@ -36,7 +40,9 @@ RUNWAY_HALF = 160000.0      # cm
 RUNWAY_HALF_W = 3000.0      # cm (60 m)
 HOTSPOT_DENSITY = 1.0
 CORE = 200000.0             # cm (2 km half-extent -> 4x4 km core)
-TOWER_POS = (TOWER_BASE[0]*100, TOWER_BASE[1]*100)
+REVISION = 'cabritii-mantle-mosaic-v5'
+HORIZON_RADIUS = 920000.0
+GOLDEN_ANGLE = math.tau / ((1 + math.sqrt(5)) / 2) ** 2
 BASINS = [(-150000.0, 150000.0, 32000.0, 22000.0),
           (135000.0, 145000.0, 28000.0, 20000.0),
           (150000.0, -140000.0, 26000.0, 18000.0)]
@@ -81,7 +87,24 @@ def custom(mat, code, inputs):
         link(value, n, name)
     return n
 
-NOISE_HLSL = ('float2 q = P.xy / Scale; float2 p = floor(q); float2 f = frac(q);\n'
+
+def texsample(mat, path, uv=None, normal=False):
+    n = expr(mat, 'TextureSample', texture=u.load_asset(path))
+    if normal:
+        n.set_editor_property('sampler_type', u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    if uv:
+        link(uv, n, 'UVs')
+    return n
+
+
+def texcoord(mat, u_scale=1.0, v_scale=1.0):
+    n = expr(mat, 'TextureCoordinate')
+    n.set_editor_property('u_tiling', u_scale)
+    n.set_editor_property('v_tiling', v_scale)
+    return n
+
+
+NOISE_HLSL = ('float2 p=P.xy/Scale; float2 f=frac(p); p=floor(p);\n'
               'f = f*f*(3.0-2.0*f);\n'
               'float a = frac(sin(dot(p, float2(12.9898,78.233)))*43758.5453);\n'
               'float b = frac(sin(dot(p+float2(1,0), float2(12.9898,78.233)))*43758.5453);\n'
@@ -89,6 +112,32 @@ NOISE_HLSL = ('float2 q = P.xy / Scale; float2 p = floor(q); float2 f = frac(q);
               'float d = frac(sin(dot(p+float2(1,1), float2(12.9898,78.233)))*43758.5453);\n'
               'float n = lerp(lerp(a,b,f.x),lerp(c,d,f.x),f.y);\n'
               'return float3(n, n, n);')
+
+
+# Three-octave value-noise, normalised to a 1 +/- Grain multiplier, used as a
+# world-space aggregate grain for pavement so it tiles seamlessly across slabs.
+FBM_HLSL = ('float2 q = P.xy / Scale;\n'
+            'float f = 0.0; float amp = 0.5; float2 s = q;\n'
+            'for (int i = 0; i < 3; i++) {\n'
+            '    float2 g = floor(s); float2 fr = frac(s);\n'
+            '    fr = fr * fr * (3.0 - 2.0 * fr);\n'
+            '    float a = frac(sin(dot(g, float2(12.9898,78.233))) * 43758.5453);\n'
+            '    float b = frac(sin(dot(g + float2(1,0), float2(12.9898,78.233))) * 43758.5453);\n'
+            '    float c = frac(sin(dot(g + float2(0,1), float2(12.9898,78.233))) * 43758.5453);\n'
+            '    float d = frac(sin(dot(g + float2(1,1), float2(12.9898,78.233))) * 43758.5453);\n'
+            '    f += amp * lerp(lerp(a,b,fr.x), lerp(c,d,fr.x), fr.y);\n'
+            '    amp *= 0.5; s *= 2.03;\n'
+            '}\n'
+            'float v = 1.0 + Grain * (f * 2.0 - 1.0);\n'
+            'return float3(v, v, v);')
+
+
+# Crisp world-space tile joints (dark lines) for concrete panels.
+JOINT_HLSL = ('float2 f = frac(P.xy / JointSize);\n'
+              'float2 d = min(f, 1.0 - f);\n'
+              'float2 line = 1.0 - smoothstep(0.0, JointWidth, d);\n'
+              'float joint = 1.0 - max(line.x, line.y) * JointDepth;\n'
+              'return float3(joint, joint, joint);')
 
 def material(name, tint, metal=0.0, rough=0.9, noise_scale=0.0, noise_amount=0.15,
              emissive=0.0, glass=False, translucent=False, opacity=1.0):
@@ -117,16 +166,20 @@ def material(name, tint, metal=0.0, rough=0.9, noise_scale=0.0, noise_amount=0.1
         out(glow, 'EMISSIVE_COLOR')
     if glass:
         mat.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
-        f = expr(mat, 'Fresnel', exponent=1.4, base_reflect_fraction=0.0)
+        f = expr(mat, 'Fresnel', exponent=2.2, base_reflect_fraction=0.06)
         mul = expr(mat, 'Multiply')
         link(f, mul, 'A')
-        link(scalar(mat, 0.4), mul, 'B')
+        link(scalar(mat, 0.55), mul, 'B')
         alpha = expr(mat, 'Add')
         link(mul, alpha, 'A')
-        link(scalar(mat, 0.45), alpha, 'B')
+        link(scalar(mat, 0.28), alpha, 'B')
         out(alpha, 'OPACITY')
-        out(scalar(mat, 0.35), 'METALLIC')
-        out(scalar(mat, 0.12), 'ROUGHNESS')
+        out(scalar(mat, 0.92), 'METALLIC')
+        out(scalar(mat, 0.05), 'ROUGHNESS')
+        spec = expr(mat, 'Multiply')
+        link(f, spec, 'A')
+        link(scalar(mat, 0.6), spec, 'B')
+        out(spec, 'SPECULAR')
     elif translucent:
         mat.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
         out(scalar(mat, opacity), 'OPACITY')
@@ -137,10 +190,104 @@ def material(name, tint, metal=0.0, rough=0.9, noise_scale=0.0, noise_amount=0.1
     assert E.save_loaded_asset(mat)
     return mat
 
-asphalt = material('Asphalt', (0.16, 0.16, 0.17), rough=0.94, noise_scale=600, noise_amount=0.18)
-asphalt_dark = material('AsphaltDark', (0.09, 0.09, 0.10), rough=0.96)
-concrete = material('Concrete', (0.66, 0.66, 0.63), rough=0.88, noise_scale=900, noise_amount=0.12)
-grass = material('GrassBleached', (0.47, 0.50, 0.31), rough=1.0, noise_scale=1700, noise_amount=0.18)
+
+def paved(name, tint, rough=0.9, grain_scale=300., grain_amt=0.25, metal=0.0,
+          macro_scale=0., macro_amt=0.0, joint_size=0., joint_depth=0.0):
+    """Procedural pavement: multi-octave aggregate grain, optional weathering
+    patches and tile joints, all world-space so seams tile across slabs."""
+    path = ROOT + '/Materials/M_' + name
+    mat = u.load_asset(path) if E.does_asset_exist(path) \
+        else A.create_asset('M_' + name, ROOT + '/Materials', u.Material, u.MaterialFactoryNew())
+    M.delete_all_material_expressions(mat)
+    base = color(mat, tint)
+    grain = custom(mat, FBM_HLSL, {'P': expr(mat, 'WorldPosition'),
+                                   'Scale': scalar(mat, grain_scale),
+                                   'Grain': scalar(mat, grain_amt)})
+    mul = expr(mat, 'Multiply')
+    link(base, mul, 'A')
+    link(grain, mul, 'B')
+    base = mul
+    if macro_scale > 0:
+        mac = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, macro_scale)})
+        amp = expr(mat, 'Multiply')
+        link(scalar(mat, 2.0 * macro_amt), amp, 'A')
+        link(mac, amp, 'B')
+        bias = expr(mat, 'Add')
+        link(amp, bias, 'A')
+        link(scalar(mat, 1.0 - macro_amt), bias, 'B')
+        patch = expr(mat, 'Multiply')
+        link(base, patch, 'A')
+        link(bias, patch, 'B')
+        base = patch
+    if joint_size > 0:
+        jt = custom(mat, JOINT_HLSL, {'P': expr(mat, 'WorldPosition'),
+                                      'JointSize': scalar(mat, joint_size),
+                                      'JointWidth': scalar(mat, 0.06),
+                                      'JointDepth': scalar(mat, joint_depth)})
+        jmul = expr(mat, 'Multiply')
+        link(base, jmul, 'A')
+        link(jt, jmul, 'B')
+        base = jmul
+    out(base, 'BASE_COLOR')
+    out(scalar(mat, rough), 'ROUGHNESS')
+    out(scalar(mat, metal), 'METALLIC')
+    mat.set_editor_property('used_with_nanite', True)
+    mat.set_editor_property('used_with_instanced_static_meshes', True)
+    mat.set_editor_property('two_sided', True)
+    M.recompile_material(mat)
+    assert E.save_loaded_asset(mat)
+    return mat
+
+
+def real_grass():
+    path = ROOT + '/Materials/M_TerrainGrass'
+    mat = u.load_asset(path) if E.does_asset_exist(path) \
+        else A.create_asset('M_TerrainGrass', ROOT + '/Materials', u.Material, u.MaterialFactoryNew())
+    M.delete_all_material_expressions(mat)
+    uv = texcoord(mat, 0.12, 0.12)
+    diffuse = texsample(mat, '/Game/Nature/T_CampusGrass_Diffuse', uv)
+    # Large-scale meadow variation: a world-space two-tone wash so the green
+    # wasteland is not one flat colour. Noise modulates between lush and dry.
+    mac = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, 5200.)})
+    amp = expr(mat, 'Multiply'); link(scalar(mat, 0.5), amp, 'A'); link(mac, amp, 'B')
+    bias = expr(mat, 'Add'); link(amp, bias, 'A'); link(scalar(mat, 0.72), bias, 'B')
+    patch = expr(mat, 'Multiply'); link(diffuse, patch, 'A'); link(bias, patch, 'B')
+    out(patch, 'BASE_COLOR')
+    out(texsample(mat, '/Game/Nature/T_CampusGrass_Rough', uv), 'ROUGHNESS')
+    out(texsample(mat, '/Game/Nature/T_CampusGrass_nor_dx', uv, normal=True), 'NORMAL')
+    mat.set_editor_property('two_sided', True)
+    mat.set_editor_property('used_with_nanite', True)
+    mat.set_editor_property('used_with_instanced_static_meshes', True)
+    M.recompile_material(mat)
+    assert E.save_loaded_asset(mat)
+    return mat
+
+
+def park_grass():
+    """Short, mown lawn for the entrance park. Dense tiling of the same grass
+    texture so it reads as cut grass, not the wild meadow of the airside."""
+    path = ROOT + '/Materials/M_ParkGrass'
+    mat = u.load_asset(path) if E.does_asset_exist(path) \
+        else A.create_asset('M_ParkGrass', ROOT + '/Materials', u.Material, u.MaterialFactoryNew())
+    M.delete_all_material_expressions(mat)
+    uv = texcoord(mat, 2.0, 2.0)
+    out(texsample(mat, '/Game/Nature/T_CampusGrass_Diffuse', uv), 'BASE_COLOR')
+    out(texsample(mat, '/Game/Nature/T_CampusGrass_Rough', uv), 'ROUGHNESS')
+    out(texsample(mat, '/Game/Nature/T_CampusGrass_nor_dx', uv, normal=True), 'NORMAL')
+    mat.set_editor_property('two_sided', True)
+    mat.set_editor_property('used_with_nanite', True)
+    mat.set_editor_property('used_with_instanced_static_meshes', True)
+    M.recompile_material(mat)
+    assert E.save_loaded_asset(mat)
+    return mat
+
+
+asphalt = paved('Asphalt', (0.16, 0.16, 0.17), rough=0.92, grain_scale=300., grain_amt=0.30,
+                macro_scale=3000., macro_amt=0.10)
+asphalt_dark = paved('AsphaltDark', (0.09, 0.09, 0.10), rough=0.95, grain_scale=300., grain_amt=0.24)
+concrete = paved('Concrete', (0.66, 0.66, 0.63), rough=0.85, grain_scale=220., grain_amt=0.16,
+                 macro_scale=4200., macro_amt=0.07, joint_size=600., joint_depth=0.35)
+grass = real_grass()
 wetland = material('Wetland', (0.10, 0.15, 0.14), metal=0.15, rough=0.42)
 white_paint = material('WhitePaint', (0.86, 0.86, 0.84), rough=0.5, emissive=0.05)
 yellow_paint = material('YellowPaint', (0.80, 0.62, 0.15), rough=0.5, emissive=0.05)
@@ -162,7 +309,7 @@ radar_white = material('RadarWhite', (0.85, 0.85, 0.85), rough=0.5, emissive=0.0
 # --------------------------------------------------------------------------
 # Mesh / actor helpers (mirrors create_yunsha_map.py)
 # --------------------------------------------------------------------------
-def mesh_core(name, verts, tris, mat, collision=True):
+def mesh_core(name, verts, tris, mat, collision=True, uvs=None, additional=(), face_slots=None, face_tints=None):
     name = re.sub(r'[^A-Za-z0-9_]', '_', name)
     path = ROOT + '/Meshes/SM_' + name
     generated_meshes.add(path)
@@ -172,18 +319,40 @@ def mesh_core(name, verts, tris, mat, collision=True):
     md.reserve_new_vertices(len(verts))
     md.reserve_new_vertex_instances(len(verts))
     md.reserve_new_polygons(len(tris))
-    pg = md.create_polygon_group()
-    md.set_polygon_group_material_slot_name(pg, 'Surface')
-    sm.set_editor_property('static_materials', [u.StaticMaterial(material_interface=mat, material_slot_name='Surface')])
-    ids = []
-    for x, y, z in verts:
+    groups,slots = [],[]
+    for slot, surface in enumerate((mat,*additional)):
+        pg = md.create_polygon_group()
+        slot_name = 'Surface' if slot==0 else f'Glazing{slot}'
+        md.set_polygon_group_material_slot_name(pg,slot_name)
+        groups.append(pg)
+        slots.append(u.StaticMaterial(material_interface=surface, material_slot_name=slot_name))
+    sm.set_editor_property('static_materials',slots)
+    ids, vertex_ids = [],[]
+    for index, (x, y, z) in enumerate(verts):
         v = md.create_vertex()
         md.set_vertex_position(v, u.Vector(x, y, z))
         i = md.create_vertex_instance(v)
-        md.set_vertex_instance_uv(i, u.Vector2D(x / 400, y / 400), 0)
+        md.set_vertex_instance_uv(i, u.Vector2D(*uvs[index]) if uvs is not None else u.Vector2D(x / 400, y / 400), 0)
         ids.append(i)
-    for a, b, c in tris:
-        md.create_triangle(pg, [ids[a], ids[c], ids[b]])
+        vertex_ids.append(v)
+    glass_corners = {}
+    for index,(a,b,c) in enumerate(tris):
+        slot=face_slots[index] if face_slots is not None else 0
+        if slot and face_tints is not None:
+            # One optical coating per pane. Preserve the shell pigment UV on
+            # the other side of a leading edge using a second vertex instance.
+            tint=face_tints[index]
+            corners=[]
+            for vertex in (a,c,b):
+                key=(vertex,tint)
+                if key not in glass_corners:
+                    corner=md.create_vertex_instance(vertex_ids[vertex])
+                    md.set_vertex_instance_uv(corner,u.Vector2D(*tint),0)
+                    glass_corners[key]=corner
+                corners.append(glass_corners[key])
+            md.create_triangle(groups[slot],corners)
+        else:
+            md.create_triangle(groups[slot],[ids[a],ids[c],ids[b]])
     sm.set_editor_property('allow_cpu_access', True)
     if collision:
         body = sm.get_editor_property('body_setup')
@@ -197,7 +366,8 @@ def mesh_core(name, verts, tris, mat, collision=True):
     # Build after the collision flags are configured, so physics is cooked
     # with the same two-sided surface policy on fresh and existing assets.
     sm.build_from_static_mesh_descriptions([md], False, False)
-    sm.set_material(0, mat)
+    for slot,surface in enumerate((mat,*additional)):
+        sm.set_material(slot,surface)
     assert E.save_loaded_asset(sm)
     return sm
 
@@ -251,16 +421,29 @@ def fan(name, z, pts, mat, collision=True):
     tris = [(0, 1 + i, 1 + (i + 1) % len(pts)) for i in range(len(pts))]
     return mesh_core(name, verts, tris, mat, collision)
 
-def annulus(name, z, r_in, r_out, n, mat, collision=True):
-    outer = circle(r_out, n)
-    inner = circle(r_in, n)
-    verts = [(x, y, z) for x, y in outer] + [(x, y, z) for x, y in inner]
+def horizon_skirt():
+    # The inner edge reuses *every* coordinate of the four terrain boundaries,
+    # including corner heights. Radial projection maps it to the outer circle.
+    half = int(CORE)
+    perimeter = []
+    for t in range(-half,half,1000):
+        perimeter.append((t,-half))
+    for t in range(-half,half,1000):
+        perimeter.append((half,t))
+    for t in range(half,-half,-1000):
+        perimeter.append((t,half))
+    for t in range(half,-half,-1000):
+        perimeter.append((-half,t))
+    verts = [(x,y,grass_z(x,y)) for x,y in perimeter]
+    verts += [(x*HORIZON_RADIUS/math.hypot(x,y), y*HORIZON_RADIUS/math.hypot(x,y), -400.)
+              for x,y in perimeter]
     tris = []
+    n = len(perimeter)
     for i in range(n):
-        a, b = i, (i + 1) % n
-        c, d = n + i, n + (i + 1) % n
-        tris.extend([(a, b, c), (b, d, c)])
-    return mesh_core(name, verts, tris, mat, collision)
+        j = (i+1)%n
+        tris.extend(((i,i+n,j+n),(i,j+n,j)))
+    return mesh_core('HorizonSkirt',verts,tris,horizon_ground,collision=False)
+
 
 def circle(r, n=24):
     return [(r * math.cos(i * math.tau / n), r * math.sin(i * math.tau / n)) for i in range(n)]
@@ -297,24 +480,312 @@ def inst(kind, p, size, rot=None):
                     scale=u.Vector(*(v / 100 for v in size))), False)
 
 # --------------------------------------------------------------------------
+# 0.5 Real-asset foliage: trees, conifers, ferns, grass tufts and rocks
+#     scattered across the core by deterministic noise. Skips hard surfaces
+#     and wetland bowls so the runway, apron and water stay clear.
+# --------------------------------------------------------------------------
+FOLIAGE_TREES = ['/Game/Nature/SM_Tree0', '/Game/Nature/SM_Tree1', '/Game/Ravenstonefield/Meshes/SM_AutumnTree']
+FOLIAGE_CONIFERS = ['/Game/Nature/SM_Fir0', '/Game/Nature/SM_Fir1', '/Game/Nature/SM_Fir2']
+FOLIAGE_FERNS = ['/Game/Nature/SM_Fern0', '/Game/Nature/SM_Leaf0', '/Game/Nature/SM_Leaf1']
+FOLIAGE_GRASS = ['/Game/Nature/SM_Grass0', '/Game/Nature/SM_Grass1', '/Game/Nature/SM_Grass2']
+FOLIAGE_ROCKS = ['/Game/Nature/SM_Rock0', '/Game/Nature/SM_Rock1', '/Game/Nature/SM_Rock2', '/Game/Nature/SM_Rock3']
+FOLIAGE_FLOWERS = [
+    '/Game/Nature/anthurium_botany_01/anthurium_botany_01/StaticMeshes/anthurium_botany_01_a',
+    '/Game/Nature/anthurium_botany_01/anthurium_botany_01/StaticMeshes/anthurium_botany_01_b',
+    '/Game/Nature/anthurium_botany_01/anthurium_botany_01/StaticMeshes/anthurium_botany_01_c',
+    '/Game/Nature/periwinkle_plant/periwinkle_plant/StaticMeshes/periwinkle_plant_01_LOD0',
+    '/Game/Nature/periwinkle_plant/periwinkle_plant/StaticMeshes/periwinkle_plant_02_LOD0',
+    '/Game/Nature/periwinkle_plant/periwinkle_plant/StaticMeshes/periwinkle_plant_03_LOD0',
+]
+FOLIAGE_RICH_GRASS = [
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_mid_a_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_mid_b_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_mid_c_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_small_a_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_small_b_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_tiny_a_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_tiny_b_LOD0',
+]
+FOLIAGE_LARGE_TREES = [
+    '/Game/Nature/island_tree_01/island_tree_01/StaticMeshes/island_tree_01',
+    '/Game/Nature/jacaranda_tree/jacaranda_tree/StaticMeshes/jacaranda_tree',
+]
+FOLIAGE_TROPICAL = [
+    '/Game/Nature/calathea_orbifolia_01/calathea_orbifolia_01/StaticMeshes/calathea_orbifolia_01_a',
+    '/Game/Nature/calathea_orbifolia_01/calathea_orbifolia_01/StaticMeshes/calathea_orbifolia_01_b',
+    '/Game/Nature/calathea_orbifolia_01/calathea_orbifolia_01/StaticMeshes/calathea_orbifolia_01_c',
+    '/Game/Nature/calathea_orbifolia_01/calathea_orbifolia_01/StaticMeshes/calathea_orbifolia_01_d',
+    '/Game/Nature/calathea_orbifolia_01/calathea_orbifolia_01/StaticMeshes/calathea_orbifolia_01_e',
+    '/Game/Nature/fern_02/fern_02/StaticMeshes/fern_02_a',
+    '/Game/Nature/fern_02/fern_02/StaticMeshes/fern_02_b',
+    '/Game/Nature/fern_02/fern_02/StaticMeshes/fern_02_c',
+    '/Game/Nature/fern_02/fern_02/StaticMeshes/fern_02_d',
+]
+FOLIAGE_MOSS_ROCKS = [
+    '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock01',
+    '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock02',
+    '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock03',
+    '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock04',
+    '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock05',
+    '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock06',
+]
+
+
+def in_basin(x, y):
+    for cx, cy, rx, ry in BASINS:
+        if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1.0:
+            return True
+    return False
+
+
+def foliage_batch(kind, mesh_path, collision=True):
+    a = u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch, u.Vector())
+    a.set_actor_label('Murex foliage ' + kind)
+    a.tags = ['Murex', 'MurexFoliage']
+    c = a.instances
+    c.set_static_mesh(u.load_asset(mesh_path))
+    c.set_collision_profile_name('BlockAll' if collision else 'NoCollision')
+    return c
+
+
+def trunk_batch():
+    """Invisible trunk colliders. The canopy is authored NoCollision so the bird
+    can fly through the branches; only the trunk (a slim cylinder, not the old
+    cube-like whole-canopy box) stays solid."""
+    a = u.EditorLevelLibrary.spawn_actor_from_class(u.Born2FlapYunshaBatch, u.Vector())
+    a.set_actor_label('Murex trunk colliders')
+    a.tags = ['Murex', 'MurexFoliage', 'MurexTrunkCollider']
+    c = a.instances
+    c.set_static_mesh(u.load_asset('/Engine/BasicShapes/Cylinder'))
+    c.set_collision_profile_name('BlockAll')
+    c.set_visibility(False)
+    c.set_cast_shadow(False)
+    return c
+
+
+def foliage_scale(mesh_path, target_cm):
+    h = 2.0 * u.load_asset(mesh_path).get_bounds().box_extent.z
+    return max(0.05, target_cm / max(1.0, h))
+
+
+def scatter_foliage():
+    frng = random.Random(SEED + 4096)
+
+    # Broadleaf trees get a thin trunk; conifers a thicker core (dense needle
+    # canopy, but still passable at the outer fringe). Fractions are of the
+    # target tree height in cm.
+    TRUNK_BROAD = (0.30, 0.055)
+    TRUNK_CONIFER = (0.42, 0.10)
+    trunks = trunk_batch()
+
+    def add_trunk(x, y, z, height_cm, spec):
+        th, tr = spec
+        th_cm = height_cm * th
+        tr_cm = height_cm * tr
+        trunks.add_instance(u.Transform(
+            location=u.Vector(x, y, z + th_cm * 0.5),
+            rotation=u.Rotator(),
+            scale=u.Vector(tr_cm / 50.0, tr_cm / 50.0, th_cm / 100.0)), False)
+
+    def place(kind, mesh_paths, target_cm, cell, prob, collision, trunk=None, jitter=0.35):
+        batches = [(foliage_batch(kind, p, collision), foliage_scale(p, target_cm)) for p in mesh_paths]
+        half = int(cell * 0.3)
+        for gy in range(int(-CORE), int(CORE), cell):
+            for gx in range(int(-CORE), int(CORE), cell):
+                x = gx + cell // 2
+                y = gy + cell // 2
+                x += frng.uniform(-half, half)
+                y += frng.uniform(-half, half)
+                if in_hard(x, y) or in_basin(x, y) or (-151000 < x < -96000 and -71200 < y < -31500):
+                    continue
+                if frng.random() > prob:
+                    continue
+                b, s = frng.choice(batches)
+                s *= 1.0 + frng.uniform(-jitter, jitter)
+                gz = grass_z(x, y)
+                b.add_instance(u.Transform(
+                    location=u.Vector(x, y, gz),
+                    rotation=u.Rotator(yaw=frng.uniform(0.0, 360.0)),
+                    scale=u.Vector(s, s, s)), False)
+                if trunk is not None:
+                    add_trunk(x, y, gz, target_cm, trunk)
+
+    place('Tree', FOLIAGE_TREES, 700.0, 6000, 0.22, False, trunk=TRUNK_BROAD)
+    place('Conifer', FOLIAGE_CONIFERS, 650.0, 7000, 0.12, False, trunk=TRUNK_CONIFER)
+    place('Fern', FOLIAGE_FERNS, 120.0, 2500, 0.35, False)
+    place('Tropical', FOLIAGE_TROPICAL, 150.0, 3000, 0.22, False)
+    place('GrassTuft', FOLIAGE_GRASS, 80.0, 2000, 0.75, False)
+    place('Rock', FOLIAGE_ROCKS, 140.0, 4000, 0.18, True)
+    place('MossRock', FOLIAGE_MOSS_ROCKS, 160.0, 3500, 0.14, True)
+
+    # Entrance-park trees: real meshes at the shell scene's golden-angle anchors.
+    park_kinds = FOLIAGE_TREES + FOLIAGE_CONIFERS[:1]
+    park_batches = [foliage_batch('ParkTree%d' % i, p, False) for i, p in enumerate(park_kinds)]
+    park_scales = [foliage_scale(p, 850.0) for p in park_kinds]
+    for (px, py, h, variant) in shell_scene.landmarks['park_trees']:
+        k = variant % len(park_kinds)
+        park_batches[k].add_instance(u.Transform(
+            location=u.Vector(px * 100.0, py * 100.0, 30.0),
+            rotation=u.Rotator(yaw=frng.uniform(0.0, 360.0)),
+            scale=u.Vector(park_scales[k], park_scales[k], park_scales[k])), False)
+        add_trunk(px * 100.0, py * 100.0, 30.0, 850.0,
+                  TRUNK_CONIFER if k >= len(FOLIAGE_TREES) else TRUNK_BROAD)
+
+
+def scatter_outer_forest():
+    """Larger trees just behind the perimeter fence and a denser forest ring
+    further out on the horizon skirt. Visual only (NoCollision) — the fence is
+    the airport boundary and the skirt surface beyond is non-solid."""
+    frng = random.Random(SEED + 16384)
+
+    def horizon_z(x, y):
+        r = math.hypot(x, y)
+        if r <= CORE:
+            return grass_z(x, y)
+        s = CORE / r
+        inner = grass_z(x * s, y * s)
+        t = (r - CORE) / (HORIZON_RADIUS - CORE)
+        return inner + t * (-400.0 - inner)
+
+    large_batches = [(foliage_batch('ForestLarge%d' % i, p, False),
+                      foliage_scale(p, 1500.0)) for i, p in enumerate(FOLIAGE_LARGE_TREES)]
+    tree_batches = [(foliage_batch('ForestTree%d' % i, p, False),
+                     foliage_scale(p, 1100.0)) for i, p in enumerate(FOLIAGE_TREES)]
+    conifer_batches = [(foliage_batch('ForestConifer%d' % i, p, False),
+                        foliage_scale(p, 950.0)) for i, p in enumerate(FOLIAGE_CONIFERS)]
+    all_batches = large_batches + tree_batches + conifer_batches
+
+    def ring(r0, r1, count, seed):
+        rng = random.Random(SEED + seed)
+        for _ in range(count):
+            r = r0 + (r1 - r0) * math.sqrt(rng.random())
+            a = rng.uniform(0.0, math.tau)
+            x, y = r * math.cos(a), r * math.sin(a)
+            b, s = rng.choice(all_batches)
+            s *= 1.0 + rng.uniform(-0.35, 0.35)
+            b.add_instance(u.Transform(
+                location=u.Vector(x, y, horizon_z(x, y)),
+                rotation=u.Rotator(yaw=rng.uniform(0.0, 360.0)),
+                scale=u.Vector(s, s, s)), False)
+
+    # Band just behind the fence: large individual trees, moderately dense.
+    ring(CORE + 8000.0, 380000.0, 1500, 11)
+    # Forest some metres further out: denser, taller canopy.
+    ring(380000.0, 650000.0, 4200, 17)
+
+
+def scatter_park_flora():
+    """Naturalistic park planting: rich grass tufts and flower drifts on the
+    central lawn, plus a deliberate bed hugging the bronze terminal sculpture.
+    Kept clear of the drop-off loop, promenade and sculpture plinth."""
+    frng = random.Random(SEED + 8192)
+    park = shell_scene.landmarks['park']
+    cx, cy = park[0] * 100.0, park[1] * 100.0
+    ent = shell_scene.landmarks['entrance']
+    ex, ey = ent[0] * 100.0, ent[1] * 100.0
+    sc = shell_scene.landmarks.get('sculpture', (park[0], park[1], 0.0))
+    sx, sy = sc[0] * 100.0, sc[1] * 100.0
+
+    flower_batches = [foliage_batch('ParkFlower%d' % i, p, False) for i, p in enumerate(FOLIAGE_FLOWERS)]
+    flower_scales = [foliage_scale(p, 130.0) for p in FOLIAGE_FLOWERS]
+    rich_batches = [foliage_batch('ParkRichGrass%d' % i, p, False) for i, p in enumerate(FOLIAGE_RICH_GRASS)]
+    rich_scales = [foliage_scale(p, 95.0) for p in FOLIAGE_RICH_GRASS]
+
+    def promenade_dist(x, y):
+        dx, dy = ex - cx, ey - cy
+        l2 = dx * dx + dy * dy
+        t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((x - cx) * dx + (y - cy) * dy) / l2))
+        return math.hypot(x - (cx + t * dx), y - (cy + t * dy))
+
+    def on_lawn(x, y):
+        if (x - cx) ** 2 / 18500.0 ** 2 + (y - cy) ** 2 / 7800.0 ** 2 > 1.0:
+            return False
+        if promenade_dist(x, y) < 1500.0:
+            return False
+        if math.hypot(x - sx, y - sy) < 900.0:
+            return False
+        return True
+
+    # Dense golden-angle grass tufts across the central lawn.
+    for i in range(4000):
+        a = i * GOLDEN_ANGLE
+        r = 18500.0 * math.sqrt((i + 0.5) / 4000)
+        x = cx + r * math.cos(a)
+        y = cy + r * math.sin(a) * 0.42
+        if not on_lawn(x, y) or frng.random() > 0.90:
+            continue
+        b, s = frng.choice(list(zip(rich_batches, rich_scales)))
+        jitter = 0.75 + frng.random() * 0.6
+        b.add_instance(u.Transform(location=u.Vector(x, y, 16.0),
+                                   rotation=u.Rotator(yaw=frng.uniform(0.0, 360.0)),
+                                   scale=u.Vector(s * jitter, s * jitter, s)), False)
+
+    # Short mown grass tufts covering the whole lawn — real cut-grass 3D detail
+    # under the dense grass texture, so the park reads as mown turf, not a slab.
+    short_batches = [foliage_batch('ParkShortGrass%d' % i, p, False) for i, p in enumerate(FOLIAGE_GRASS)]
+    short_scales = [foliage_scale(p, 42.0) for p in FOLIAGE_GRASS]
+    for i in range(7000):
+        a = i * GOLDEN_ANGLE
+        r = 18500.0 * math.sqrt((i + 0.5) / 7000)
+        x = cx + r * math.cos(a)
+        y = cy + r * math.sin(a) * 0.42
+        if not on_lawn(x, y):
+            continue
+        b, s = frng.choice(list(zip(short_batches, short_scales)))
+        s *= 0.8 + frng.random() * 0.5
+        b.add_instance(u.Transform(location=u.Vector(x, y, 6.0),
+                                   rotation=u.Rotator(yaw=frng.uniform(0.0, 360.0)),
+                                   scale=u.Vector(s, s, s)), False)
+
+    # Flower drifts scattered more sparsely.
+    for i in range(320):
+        a = i * GOLDEN_ANGLE
+        r = 15000.0 * math.sqrt((i + 0.5) / 320)
+        x = cx + r * math.cos(a)
+        y = cy + r * math.sin(a) * 0.42
+        if not on_lawn(x, y) or frng.random() > 0.55:
+            continue
+        b, s = frng.choice(list(zip(flower_batches, flower_scales)))
+        b.add_instance(u.Transform(location=u.Vector(x, y, 18.0),
+                                   rotation=u.Rotator(yaw=frng.uniform(0.0, 360.0)),
+                                   scale=u.Vector(s, s, s)), False)
+
+    # A deliberate flower bed ringing the sculpture plinth.
+    for k in range(30):
+        a = k * math.tau / 30 + frng.uniform(-0.1, 0.1)
+        r = (shell_scene.landmarks['sculpture_radius']+1.)*100 + frng.uniform(0.0, 140.0)
+        x, y = sx + r * math.cos(a), sy + r * math.sin(a)
+        if promenade_dist(x, y) < 1500.0:
+            continue
+        b, s = frng.choice(list(zip(flower_batches, flower_scales)))
+        b.add_instance(u.Transform(location=u.Vector(x, y, 18.0),
+                                   rotation=u.Rotator(yaw=frng.uniform(0.0, 360.0)),
+                                   scale=u.Vector(s, s, s)), False)
+
+
+# --------------------------------------------------------------------------
 # 1. Terrain: colliding core (grass + hard surfaces + wetland bowls)
 # --------------------------------------------------------------------------
+# Polygon interiors of these rectangles are disjoint. The column of heights
+# is in cm; land, pavement and markings retain their order at the seams.
+CONNECTORS = (-130000, -40000, 40000, 123750)
+PAVEMENT = [
+    ('RunwayStrip', -RUNWAY_HALF, RUNWAY_HALF, -3300, 3300, asphalt, 0.),
+    ('BlastWest', -168000, -RUNWAY_HALF, -3300, 3300, asphalt_dark, -.5),
+    ('BlastEast', RUNWAY_HALF, 168000, -3300, 3300, asphalt_dark, -.75),
+    ('TaxiSpine', -155000, 155000, -11500, -6500, asphalt, .4),
+    ('Apron', -150000, -50000, -44000, -11500, asphalt, 1.6),
+]
+PAVEMENT.extend((f'TaxiConnector{i}', x-1250, x+1250, -6500, -3300,
+                 asphalt, .6 + .1*i) for i,x in enumerate(CONNECTORS))
+PAVEMENT.extend((f'HangarPad{i}', x-5500, x+5500, -53000, -40000,
+                 concrete, 2.+.1*i) for i,x in enumerate((70000,91000,112000,133000)))
+
+
 def in_hard(x, y):
-    if abs(y) <= 3300 and abs(x) <= 168000:
-        return True                                    # runway + shoulders + blast pads
-    if -11500 <= y <= -6500 and -155000 <= x <= 155000:
-        return True                                    # parallel taxi spine
-    for cx in (-130000, -40000, 40000, 123750):
-        if abs(x - cx) <= 1250 and -11500 <= y <= 3300:
-            return True                                # taxiway connectors
-    if -150000 <= x <= -50000 and -44000 <= y <= -11000:
-        return True                                    # terminal apron
-    for hx in (70000, 91000, 112000, 133000):
-        if abs(x - hx) <= 5500 and -53000 <= y <= -40000:
-            return True                                # hangar pads
-    if (x - TOWER_POS[0]) ** 2 + (y - TOWER_POS[1]) ** 2 <= 5000 ** 2:
-        return True                                    # tower pad
-    return False
+    return any(x0 <= x <= x1 and y0 <= y <= y1
+               for _,x0,x1,y0,y1,_,_ in PAVEMENT)
+
 
 def grass_z(x, y):
     z = 14 * math.sin(x * 1.1e-4 + 1.3) * math.sin(y * 9e-5 + 0.7) \
@@ -337,8 +808,6 @@ for ti in range(8):
                 verts.append((x0 + i * 1000, y0 + j * 1000, grass_z(x0 + i * 1000, y0 + j * 1000)))
         for j in range(50):
             for i in range(50):
-                if all(in_hard(x0 + (i + di) * 1000, y0 + (j + dj) * 1000) for di in (0, 1) for dj in (0, 1)):
-                    continue                            # hard surfaces carry their own slab
                 k = j * 51 + i
                 tris.extend([(k, k + 1, k + 51), (k + 1, k + 52, k + 51)])
         actor('grass %d %d' % (ti, tj), mesh_core('Grass_%d_%d' % (ti, tj), verts, tris, grass))
@@ -357,16 +826,8 @@ def slab(name, x0, x1, y0, y1, mat, z=0.0, cell=1000.0):
             tris.extend([(k, k + 1, k + nx + 1), (k + 1, k + nx + 2, k + nx + 1)])
     return actor(name, mesh_core(name, verts, tris, mat))
 
-slab('RunwayStrip', -RUNWAY_HALF - 8000, RUNWAY_HALF + 8000, -3300, 3300, asphalt)
-slab('TaxiSpine', -155000, 155000, -11500, -6500, asphalt)
-for cx in (-130000, -40000, 40000, 123750):
-    slab('TaxiConnector%d' % cx, cx - 1250, cx + 1250, -11500, 3300, asphalt)
-slab('Apron', -150000, -50000, -44000, -11000, asphalt)
-for hx in (70000, 91000, 112000, 133000):
-    slab('HangarPad%d' % hx, hx - 5500, hx + 5500, -53000, -40000, concrete, z=1.0)
-# Blast pads, darker asphalt, at both runway heads.
-slab('BlastWest', -168000, -160000, -3300, 3300, asphalt_dark, z=1.0)
-slab('BlastEast', 160000, 168000, -3300, 3300, asphalt_dark, z=1.0)
+for name,x0,x1,y0,y1,mat,z in PAVEMENT:
+    slab(name,x0,x1,y0,y1,mat,z)
 
 # Wetland water discs filling the bowls to the -230 shoreline.
 for bi, (cx, cy, rx, ry) in enumerate(BASINS):
@@ -407,8 +868,24 @@ for sgn in (-1, 1):
 for x in range(-152000, 152000, 3000):
     inst('YellowPaint', (x, -9000, 2), (300, 30, 2))
 for cx in (-130000, -40000, 40000, 123750):
-    for dy in (-8000, -5000):
+    for dy in (-5500, -4500):
         inst('YellowPaint', (cx, dy, 2), (300, 30, 2))
+
+# Touchdown zone: six bar pairs every 18.3 m inside each aiming point.
+for sgn in (-1, 1):
+    for k in range(1, 7):
+        x = sgn * (132250 - k * 1830)
+        for sy in (-1550, 1550):
+            inst('WhitePaint', (x, sy, 2), (2250, 180, 2))
+# Hold-short double lines where each taxi connector meets the runway.
+for cx in CONNECTORS:
+    for dy in (-3750, -3600):
+        inst('YellowPaint', (cx, dy, 2), (2600, 20, 2))
+# Taxiway edge lines along the spine.
+for yedge in (-11460, -6540):
+    actor('taxi edge %d' % yedge,
+          strip('TaxiEdge%d' % yedge, -155000, 155000, [(yedge, 1.5), (yedge + 40, 1.5)], yellow_paint, collision=False),
+          collision=False)
 
 # Edge lights: amber posts along both edges, green/red at the thresholds.
 for x in range(-162000, 162001, 6000):
@@ -441,11 +918,12 @@ shell_materials = {
     'ShellSand': material('ShellSand', (.57, .45, .31), rough=.65),
     'WarmStone': material('WarmStone', (.68, .62, .50), rough=.77),
     'Bronze': material('Bronze', (.19, .15, .10), metal=.65, rough=.32),
+    'SculptureBronze': material('SculptureBronze', (.66, .44, .18), metal=.92, rough=.13),
     'Glazing': material('ApertureGlass', (.13, .30, .36), glass=True),
     'AircraftWhite': material('AircraftWhite', (.87, .87, .83), metal=.15, rough=.29),
     'AircraftGlass': material('AircraftGlass', (.025, .065, .085), metal=.4, rough=.15),
     'AircraftGold': material('AircraftGold', (.43, .24, .075), metal=.4, rough=.36),
-    'ParkGrass': material('ParkGrass', (.19, .29, .10), rough=1.0, noise_scale=350, noise_amount=.15),
+    'ParkGrass': park_grass(),
     'TreeTrunk': material('ParkBark', (.20, .13, .075), rough=.95),
     'TreeLeaf0': material('ParkLeaf0', (.12, .25, .065), rough=.95),
     'TreeLeaf1': material('ParkLeaf1', (.22, .34, .10), rough=.95),
@@ -456,11 +934,101 @@ shell_materials = {
     'AmberSoft': material('WarmLight', (1, .60, .25), rough=.4, emissive=2),
     'Concrete': concrete, 'Asphalt': asphalt, 'YellowPaint': yellow_paint, 'Red': red_light,
 }
+# UV0 of the shell carries pigment and nacre weights evaluated in the growth
+# coordinates. The lining can be polished independently of the weathered whorls.
+def shell_porcelain():
+    mat = material('ShellPorcelain', CHALK, rough=MATERIAL_HINTS['ShellPorcelain'][1])
+    uv = texcoord(mat)
+    # Fine growth lamellae turn around the real shell axis. Filter the signal
+    # by its pixel footprint at flight distance and fade it into polished nacre.
+    mineral = custom(mat, """
+        float3 q = P.xyz * 0.01 - Origin;
+        float radialZ = q.x * DipSin + q.z * DipCos;
+        float axial = q.x * DipCos - q.z * DipSin;
+        float az = atan2(-q.y, -radialZ);
+        float phase = Count * az + sin(Warp * axial + 3.0 * sin(az));
+        float lines = sin(phase) * saturate(1.0 - fwidth(phase) / 3.14159);
+        float grain = cos(phase*3.0 + Warp*axial) * saturate(1.0-fwidth(phase));
+        float3 base = lerp(Light, Dark, Pigment.x);
+        return lerp(base * (1.0 + Contrast*(0.75*lines+0.25*grain)), Pearl, Pigment.y);
+        """, {'Light':color(mat,CHALK), 'Dark':color(mat,OCHRE),
+              'Pearl':color(mat,NACRE), 'Pigment':uv, 'P':expr(mat,'WorldPosition'),
+              'Origin':color(mat,(BODY_X,AXIS_Y,AXIS_Z)), 'DipSin':scalar(mat,math.sin(AXIS_DIP)),
+              'DipCos':scalar(mat,math.cos(AXIS_DIP)), 'Count':scalar(mat,LAMELLAE_PER_TURN),
+              'Warp':scalar(mat,LAMELLA_WARP_PER_METRE), 'Contrast':scalar(mat,LAMELLA_CONTRAST)})
+    out(mineral,'BASE_COLOR')
+    gloss = custom(mat, 'return lerp(Outside, Inside, Pigment.y).xxx;',
+                   {'Outside':scalar(mat,MATERIAL_HINTS['ShellPorcelain'][1]),
+                    'Inside':scalar(mat,MATERIAL_HINTS['ShellPearl'][1]), 'Pigment':uv})
+    out(gloss,'ROUGHNESS')
+    M.recompile_material(mat)
+    assert E.save_loaded_asset(mat)
+    return mat
+
+
+def abalone_glass(backed=False):
+    mat = material('AbaloneMirror' if backed else 'AbaloneGlass',GLASS_LAGOON,rough=.14,metal=.62)
+    if not backed:
+        mat.set_editor_property('blend_mode',u.BlendMode.BLEND_TRANSLUCENT)
+        mat.set_editor_property('translucency_lighting_mode',
+                                u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    facing = expr(mat,'Fresnel',exponent=1.5,base_reflect_fraction=.05)
+    args = {'P':expr(mat,'WorldPosition'), 'Angle':facing,'Coating':texcoord(mat),
+            'Scale':scalar(mat,GLASS_CLOUD_METRES), 'Lagoon':color(mat,GLASS_LAGOON),
+            'Opal':color(mat,GLASS_OPAL), 'Violet':color(mat,GLASS_VIOLET), 'Honey':color(mat,GLASS_AMBER)}
+    film = custom(mat, """
+        float3 q=P.xyz*0.01/Scale;
+        float3 w=q+0.58*sin(q.yzx*1.72+sin(q.zxy*1.17));
+        float n=0.50*sin(w.x+0.7*w.y)+0.29*sin(2.07*w.y+w.z)
+                +0.15*sin(4.13*w.z+w.x)+0.06*sin(8.27*w.x-w.y);
+        float2 coat=Coating.xy;
+        if(any(coat<0.0)||any(coat>1.0)) coat=float2(0.5+0.40*n,0.5);
+        float phase=frac(coat.x+0.032*n+Angle*(0.14+0.13*coat.y))*4.0;
+        float t=smoothstep(0.0,1.0,frac(phase));
+        float3 hue=phase<1.0 ? lerp(Lagoon,Opal,t) :
+                   phase<2.0 ? lerp(Opal,Violet,t) :
+                   phase<3.0 ? lerp(Violet,Honey,t) : lerp(Honey,Lagoon,t);
+        return hue*(0.71+0.43*coat.y);
+        """,args)
+    out(film,'BASE_COLOR')
+    # A small transmitted colour keeps the interference visible on the shaded
+    # park side; the sky and sun supply the specular component.
+    glow=expr(mat,'Multiply')
+    link(film,glow,'A')
+    link(scalar(mat,.12),glow,'B')
+    out(glow,'EMISSIVE_COLOR')
+    out(scalar(mat,.80),'SPECULAR')
+    alpha=custom(mat,'return (0.73 + 0.22*Angle).xxx;',{'Angle':facing})
+    if not backed:
+        out(alpha,'OPACITY')
+    M.recompile_material(mat)
+    assert E.save_loaded_asset(mat)
+    return mat
+
+
+shell_materials['AbaloneGlass'] = abalone_glass()
+shell_materials['AbaloneMirror'] = abalone_glass(backed=True)
+shell_materials['ModelPatina'] = material('ModelPatina',(.085,.29,.26),metal=.78,rough=.24)
+shell_materials['ShellPorcelain'] = shell_porcelain()
 shell_scene = build_scene()
 for item in shell_scene.meshes:
-    sm = mesh_core(item['name'], [tuple(v*100 for v in p) for p in item['vertices']],
-                   item['triangles'], shell_materials[item['material']], item['collision'])
+    sm = mesh_core(item['name'], [tuple(v*100 for v in p) for p in item['verts']],
+                   item['tris'], shell_materials[item['material']], item['collision'],
+                   uvs=item.get('pigment_uvs'),
+                   additional=[shell_materials[m] for m in item.get('material_slots',())[1:]],
+                   face_slots=item.get('face_slots'),face_tints=item.get('face_tints'))
     actor(item['name'], sm, collision=item['collision'], tags=item['tags'])
+    replica = shell_scene.replica
+    if item['name'] in replica['meshes']:
+        scale_factor = replica['scale']
+        mini = actor('Scale model '+item['name'],sm,
+                     p=tuple(v*100 for v in replica['offset']),scale=(scale_factor,)*3,
+                     collision=False,tags=('MurexSculpture','Mini'+item['name']))
+        # Every miniature part references the original static mesh (including
+        # its hubs and tower). Patinated glazing reads distinctly in the bronze.
+        for slot, key in enumerate(item.get('material_slots',(item['material'],))):
+            mini.static_mesh_component.set_material(slot,shell_materials[
+                'ModelPatina' if key in ('AbaloneGlass','AbaloneMirror','Glazing','AircraftGlass') else 'SculptureBronze'])
 for item in shell_scene.instances:
     kind = 'Shell_'+item['kind']
     if kind not in BATCHES:
@@ -468,6 +1036,14 @@ for item in shell_scene.instances:
         batch(kind, shell_materials[item['kind']], collision=item['kind'] not in ('AmberSoft','YellowPaint','Red'), shape=shape)
     rotation = u.MathLibrary.find_look_at_rotation(u.Vector(), u.Vector(*item['direction'])) if 'direction' in item else u.Rotator(yaw=item['yaw'])
     inst(kind, tuple(v*100 for v in item['position']), tuple(v*100 for v in item['size']), rotation)
+
+batch('ModelFittings',shell_materials['SculptureBronze'],collision=False)
+for item in shell_scene.replica['fittings']:
+    s = shell_scene.replica['scale']
+    p = tuple(100*(off+s*v) for off,v in zip(shell_scene.replica['offset'],item['position']))
+    rot = (u.MathLibrary.find_look_at_rotation(u.Vector(),u.Vector(*item['direction']))
+           if 'direction' in item else u.Rotator(yaw=item['yaw']))
+    inst('ModelFittings',p,tuple(s*100*v for v in item['size']),rot)
 
 # The terminal name and gate labels are architectural signs, not HUD overlays.
 def sign(label, text, position, size=200, yaw=-90):
@@ -478,10 +1054,18 @@ def sign(label, text, position, size=200, yaw=-90):
     a.text_render.set_world_size(size)
     a.text_render.set_text_render_color(u.Color(225, 211, 178, 255))
     return a
-sign('aperture name', 'M U R E X', (-130000,-50100,1800), 280)
+landmarks = shell_scene.landmarks
+ex,ey,ez = landmarks['entrance']
+sign('aperture name', 'M U R E X', ((ex-8)*100,(ey-5)*100,(ez+6)*100), 170)
 for gate in shell_scene.gates:
     gx,gy,_=gate['tip']
     sign('gate %d'%gate['id'], 'M%02d'%gate['id'], (gx*100-150,gy*100+20,310), 120, 90)
+
+# Foliage goes in after the shell is placed, so its anchors and hard-surface
+# exclusions are all known.
+scatter_foliage()
+scatter_park_flora()
+scatter_outer_forest()
 
 # --------------------------------------------------------------------------
 # 5. Hangars, radar masts, laser towers, sound cannons, windsock
@@ -543,8 +1127,7 @@ batch('Skyline', skyline, collision=False)
 batch('Turbine', radar_white, collision=False)
 batch('HorizonSteel', steel, collision=False)
 
-actor('horizon ground disc', fan('HorizonGround', -140.0, circle(920000, 96), horizon_ground, collision=False),
-      collision=False)
+actor('horizon ground ring', horizon_skirt(), collision=False)
 
 # Distant city: deterministic clusters of skyscraper silhouettes.
 for ci in range(20):
@@ -584,13 +1167,13 @@ for hi in range(8):
     rad = rng.uniform(420000, 800000)
     hx = rad * math.cos(ang)
     hy = rad * math.sin(ang)
-    dome = [(z, circle(38000 * (1 - z / 12000) + 8000, 20)) for z in (-140, 4000, 8000, 12000)]
+    dome = [(z, circle(38000 * (1 - z / 12000) + 8000, 20)) for z in (-400, 4000, 8000, 12000)]
     actor('hill %d' % hi, loft('Hill%d' % hi, dome, hill, caps=True, collision=False), p=(hx, hy, 0), collision=False)
 
 # --------------------------------------------------------------------------
 # 7. Atmosphere + cameras + save
 # --------------------------------------------------------------------------
-sun = u.EditorLevelLibrary.spawn_actor_from_class(u.DirectionalLight, u.Vector(0, 0, 80000), u.Rotator(pitch=-30, yaw=-65))
+sun = u.EditorLevelLibrary.spawn_actor_from_class(u.DirectionalLight, u.Vector(0, 0, 80000), u.Rotator(pitch=-39, yaw=67))
 sun.light_component.set_mobility(u.ComponentMobility.MOVABLE)
 sun.light_component.set_intensity(85000)
 sun.light_component.set_atmosphere_sun_light(True)
@@ -602,12 +1185,24 @@ u.EditorLevelLibrary.spawn_actor_from_class(u.SkyAtmosphere, u.Vector())
 fog = u.EditorLevelLibrary.spawn_actor_from_class(u.ExponentialHeightFog, u.Vector())
 fog.component.set_editor_property('fog_density', 0.0016)
 
-views = [((-167000, -112000, 53000), (-107000, -37000, 1700)),
-         ((-139000, -67500, 11500), (-127000, -48800, 2200)),
-         ((-86000, 16000, 33000), (-99000, -32500, 1200)),
-         ((-117000, -25000, 16000), (-121800, -35700, 9800)),
-         ((-70000, -23500, 3800), (-79000, -32000, 500)),
-         ((-129000, -62500, 1800), (-126500, -50500, 2200))]
+def cm(point):
+    return tuple(value*100 for value in point)
+
+
+gx,gy,gz = landmarks['gate_6']
+overview = (-1192,-430,46)
+sx,sy,sz = landmarks['sculpture']
+fx,fy,fz = landmarks['mosaic_focus']
+views = [(cm(p),cm(target)) for p,target in (
+    ((-1090,-746,158), overview),
+    ((ex+34,ey-151,ez+39), (ex+2,ey,ez+40)),
+    ((-1030,-82,152), (-1170,-421,51)),
+    ((-1180,-203,161), landmarks['gallery']),
+    ((gx+71,gy+84,47), (gx-22,gy-55,23)),
+    ((ex-8,ey-65,ez+4), (ex,ey,ez+25)),
+    ((sx+9,sy+14,sz+8),(sx,sy,sz+2.25)),
+    ((fx-18,fy-50,fz+9),(fx,fy,fz)),
+)]
 for i, (p, target) in enumerate(views):
     a = u.EditorLevelLibrary.spawn_actor_from_class(u.CameraActor, u.Vector(*p),
                                                     u.MathLibrary.find_look_at_rotation(u.Vector(*p), u.Vector(*target)))
@@ -622,10 +1217,10 @@ assert u.EditorLoadingAndSavingUtils.save_map(world, ROOT + '/Maps/MUREX')
 import json
 report_path = HERE.parents[2] / '.setup' / 'murex-redesign' / 'generated-scene.json'
 report_path.parent.mkdir(parents=True, exist_ok=True)
-report_path.write_text(json.dumps(dict(seed=SEED, revision='sideways-shell-v2',
+report_path.write_text(json.dumps(dict(seed=SEED, revision=REVISION,
     meshes=len(generated_meshes), shell_triangles=sum(len(m['triangles']) for m in shell_scene.meshes),
     gates=shell_scene.gates, landmarks=shell_scene.landmarks, views=views), indent=2), encoding='utf-8')
-u.log('MUREX_MAP_READY revision=sideways-shell-v2 seed=290926 runway=3200 gate_spines=6 aircraft=6 tower=117 park_trees=%d' % shell_scene.landmarks['park_tree_count'])
+u.log(f'MUREX_MAP_READY revision={REVISION} seed={SEED} whorls=7 degrees=2436 varices=21 levels=7 gates=6')
 u.log('MUREX_MAP_SAVED /Game/Murex/Maps/MUREX')
 if not globals().get('B2F_GENERATION_BATCH'):
     u.SystemLibrary.execute_console_command(None, 'quit')

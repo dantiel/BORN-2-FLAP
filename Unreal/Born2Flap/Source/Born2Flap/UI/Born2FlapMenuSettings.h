@@ -17,6 +17,36 @@ enum class ETuningField : uint8;
 
 namespace born2flap {
 
+// A profile's flight-character defaults. Mirrors born2flap::tuning::FProfilePreset
+// but is self-contained so this header need not include Born2FlapTuning.h (which
+// itself pulls in the flight pawn). Built-in profiles use the hard-coded presets
+// in Born2FlapTuning.h; user profiles persist a copy of these ten values.
+struct FProfileCharacter
+{
+    float CgOffsetMm = 0.f;
+    float FlapBaseFreqDhz = 32.f;
+    float StrokeFerocity = 50.f;
+    float ReturnFerocity = 50.f;
+    float GlideAngleDeg = -4.f;
+    float FlapCentreDeg = 0.f;
+    float TailElevatorAngleDeg = -2.3f;
+    float BatteryCapacityAh = 1.3f;
+    float BatteryCRating = 30.f;
+    float BatteryBurstCRating = 60.f;
+    float BodyMassKg = 0.f;   // 0 = inherit the model's default weight
+};
+
+// One model's flight-profile registry: the display names, their flight
+// characters, and the currently selected index. Every silhouette owns its OWN
+// list (seeded from the four built-ins) — a profile added/renamed/copied on one
+// model never appears in another.
+struct FModelProfileList
+{
+    TArray<FString> Names;
+    TArray<FProfileCharacter> Chars;
+    int32 Selected = 0;
+};
+
 struct FMenuSettings
 {
     B2F_TuningConfig Tuning{};
@@ -35,6 +65,8 @@ struct FMenuSettings
     float GearboxFlapAmplitudeDeg = 35.0f;
     float GearboxFlapDihedralDeg = 0.0f;
     float GearboxElevonAngleDeg = 0.0f;
+    int32 GearboxMotorIndex = 1;
+    float GearboxGearRatioValue = 8.0f;
     FMenuSettings()
     {
         // Defaults mirror ABorn2FlapFlightPawn's constructor (reference kestrel:
@@ -76,11 +108,13 @@ struct FMenuSettings
     }
     // -1 = never explicitly chosen → the level's default bird applies.
     int32 BirdModel = -1;
-    // Flight profile for the current model (0 CRUISE / 1 THERMAL / 2 AEROBATIC
-    // / 3 CALM). Persisted per model so each silhouette remembers its own
-    // character. Selecting a profile re-applies its flight-character defaults
-    // (CG, cadence, ferocity, authority, glide, battery) but never the servo.
-    int32 FlightProfile = 0;
+    // Per-model flight-profile registry. ModelProfiles[Model] holds that
+    // silhouette's OWN profile list (names + characters) and its selected
+    // profile index. Seeded with the four built-in characters; user profiles
+    // are added to the CURRENT model only, so they never leak into other
+    // silhouettes. Each model also remembers its own selected profile and its
+    // own default (the character it falls back to on first visit / reset).
+    TArray<FModelProfileList> ModelProfiles;
     // On-foot pilot avatar: Enabled toggles the whole on-foot pilot; AvatarPerson
     // selects which rigged human (0 = Soldier, 1 = Scout).
     bool bAvatarEnabled = true;
@@ -117,6 +151,7 @@ struct FMenuSettings
     double WakeShedHz = 60.0;  // free-wake vortex-loop emission rate [Hz] (15..60)
     int32 AeroDetail = 2;      // unsteady aero fidelity tier (0 steady · 1 unsteady · 2 full)
     int32 WakeModel = 2;       // free-wake fidelity tier (0 off · 1 coarse · 2 full)
+    int32 StripResolution = 16; // spanwise aero strips (4..16), full resolution
     bool bReplaySpirits = true;
     // Aerobatic reward toasts ("Handcatch!", "Looping!", ...) on the HUD hint
     // banner. One master toggle gates every trick call-out (default on).
@@ -164,6 +199,35 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model);
 void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model);
 // INI section that holds a model's saved tuning override (empty if none).
 FString MenuSettingsModelTuningSection(int32 Model);
+
+// ── Per-model flight profiles ──────────────────────────────────────────────
+// Every silhouette owns its OWN registry (names + characters + selected index).
+// ModelProfiles is indexed by model 0..FlightModelCount-1.
+constexpr int32 FlightModelCount = 12;
+
+// The per-model profile registry (auto-seeded with the built-ins on first use).
+FModelProfileList& MenuSettingsProfiles(FMenuSettings& S, int32 Model);
+const FModelProfileList& MenuSettingsProfiles(const FMenuSettings& S, int32 Model);
+// Seed one model's registry with the built-in profiles if empty (idempotent).
+void MenuSettingsEnsureProfiles(FMenuSettings& S, int32 Model);
+// The selected profile index for one model.
+int32 MenuSettingsSelectedProfile(const FMenuSettings& S, int32 Model);
+void MenuSettingsSelectProfile(FMenuSettings& S, int32 Model, int32 Profile);
+// INI section holding one model × one profile's tuned snapshot.
+FString MenuSettingsProfileSection(int32 Model, int32 Profile);
+// The flight character for a profile index (built-in or persisted custom).
+FProfileCharacter MenuSettingsProfileCharacter(const FMenuSettings& S, int32 Model, int32 Profile);
+// Factory defaults + profile character = the reset target for (model, profile).
+void MenuSettingsProfileDefaults(const FMenuSettings& S, int32 Model, int32 Profile,
+                                 B2F_TuningConfig& OutTuning, float& OutMassKg, float& OutCgMm);
+// True when the current (model, profile) snapshot differs from its defaults.
+bool MenuSettingsProfileDirty(const FMenuSettings& S, int32 Model);
+// Add a new (named) profile seeded from SourceProfile; returns its index.
+int32 MenuSettingsAddProfile(FMenuSettings& S, int32 Model, const FString& Name, int32 SourceProfile);
+// Rename a profile in-place.
+void MenuSettingsRenameProfile(FMenuSettings& S, int32 Model, int32 Profile, const FString& Name);
+// Copy one profile's character + this model's snapshot into a new named profile.
+int32 MenuSettingsCopyProfile(FMenuSettings& S, int32 Model, int32 FromProfile, const FString& NewName);
 
 // Apply the persisted window mode + resolution to the engine's
 // UGameUserSettings. Shared by the Brain-authored menu and the

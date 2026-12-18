@@ -139,7 +139,7 @@
   "race.best": "ЛУЧШИЙ",
   "race.complete": "ГОНКА ЗАВЕРШЕНА",
   "radio.default": "ПОЛЕВОЕ РАДИО",
-  "radio.play_tooltip": "Воспроизвести или поставить радио на паузу.",
+  "radio.mute_tooltip": "Отключить или включить звук радио.",
   "radio.vol": "ГРОМК.",
   "radio.volume_tooltip": "Громкость радио.",
   "rc.axis": "ОСЬ",

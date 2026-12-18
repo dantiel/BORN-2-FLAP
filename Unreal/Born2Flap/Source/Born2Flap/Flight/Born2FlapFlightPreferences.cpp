@@ -120,12 +120,15 @@ void ABorn2FlapFlightPawn::LoadFlightPreferences()
         int32 WakeMdl = WakeModel;
         Config.GetInt(TEXT("Simulation"),TEXT("WakeModel"),WakeMdl);
         WakeModel = FMath::Clamp(WakeMdl, 0, 2);
+        int32 Strips = StripResolution;
+        Config.GetInt(TEXT("Simulation"),TEXT("StripResolution"),Strips);
+        StripResolution = FMath::Clamp(Strips, 4, 16);
     }
     // Bird silhouette: only an explicit menu choice persists; -1 means "use the
     // level's default silhouette" (BeginPlay falls back on DefaultBirdModel()).
     int32 SavedModel = -1;
     Config.GetInt(TEXT("Flight"),TEXT("BirdModel"),SavedModel);
-    BirdModel = (SavedModel >= 0 && SavedModel <= 10) ? SavedModel : -1;
+    BirdModel = (SavedModel >= 0 && SavedModel <= 11) ? SavedModel : -1;
 }
 void ABorn2FlapFlightPawn::SaveTuningPreference(ETuningField Field)
 {
@@ -170,6 +173,7 @@ void ABorn2FlapFlightPawn::SaveFlightPreferences()
     Config.SetDouble(TEXT("Simulation"),TEXT("WakeShedHz"),WakeShedHz);
     Config.SetInt64(TEXT("Simulation"),TEXT("AeroDetail"),AeroDetail);
     Config.SetInt64(TEXT("Simulation"),TEXT("WakeModel"),WakeModel);
+    Config.SetInt64(TEXT("Simulation"),TEXT("StripResolution"),StripResolution);
     for(int32 Axis=0;Axis<3;++Axis)
         Config.SetDouble(TEXT("Mouse"),*FString::Printf(TEXT("Gain%d"),Axis),MouseGains[Axis]);
     for(uint8 I=0;I<uint8(ETuningField::Count);++I)
@@ -285,7 +289,31 @@ void ABorn2FlapFlightPawn::SelectPoi(int32 Index)
 {
     if(POIs.IsEmpty()) return;
     SelectedPoi=FMath::Clamp(Index,0,POIs.Num()-1);
+    // An explicit POI choice supersedes the Alt+R respawn mark, so subsequent
+    // R resets return to the chosen point instead of the stale mark.
+    bMarkedRespawnValid = false;
     ResetFlight();
+}
+
+void ABorn2FlapFlightPawn::UpsertRespawnPoi()
+{
+    if (!bMarkedRespawnValid)
+        return;
+    FBorn2FlapPoi P;
+    P.Key = TEXT("poi.last_reset");
+    P.Position = MarkedRespawnPos;
+    P.Yaw = float(MarkedRespawnRot.Yaw);
+    // The dynamic "last reset location" entry is always the first list item; a
+    // re-mark updates it in place rather than stacking duplicate entries.
+    if (POIs.IsValidIndex(0) && POIs[0].Key == TEXT("poi.last_reset"))
+    {
+        POIs[0] = P;
+    }
+    else
+    {
+        POIs.Insert(P, 0);
+    }
+    SelectedPoi = 0;
 }
 void ABorn2FlapFlightPawn::SetReplaySpiritsEnabled(bool bOn)
 {

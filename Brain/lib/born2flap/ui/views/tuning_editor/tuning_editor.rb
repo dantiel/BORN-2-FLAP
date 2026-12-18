@@ -35,7 +35,25 @@ module Born2Flap
 
         FLIGHT_PROFILES = %w[CRUISE THERMAL AEROBATIC CALM].freeze
 
-        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated bird.dune].freeze
+        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated bird.dune bird.arthurdactylus].freeze
+
+        # Per-model capability configuration — the SINGLE source of truth for what
+        # each silhouette exposes (no scattered id lists like `[8,9,11]`). The
+        # tab layout, knob groups and drive type are all derived from this table.
+        MODEL_FEATURES = {
+          0  => {},
+          1  => {},
+          2  => {},
+          3  => {},
+          4  => {},
+          5  => {},
+          6  => {},
+          7  => { articulation: true },
+          8  => { gearbox: true },
+          9  => { gearbox: true, articulation: true },
+          10 => { fourwing: true },
+          11 => { gearbox: true }
+        }.freeze
 
         # Dossier for the selected craft, in BIRD_KEYS order. Mirrors the native
         # C++ flight-desk dossier (name, role, full wingspan, dry mass).
@@ -50,7 +68,8 @@ module Born2Flap
           { name: "ARTICULATED KESTREL", role: "articulated falcon", span: "1.10 m", mass: "50 g" },
           { name: "GEARBOX KESTREL",     role: "one-motor crank",  span: "1.10 m", mass: "50 g" },
           { name: "GEARBOX ARTICULATED", role: "crank + wrist fold", span: "1.10 m", mass: "50 g" },
-          { name: "DUNE", role: "four-wing dragonfly", span: "0.84 m", mass: "100 g" }
+          { name: "DUNE", role: "four-wing dragonfly", span: "0.84 m", mass: "100 g" },
+          { name: "ARTHURDACTYLUS", role: "giant gearbox ornithopter", span: "4.50 m", mass: "2.0 kg" }
         ].freeze
 
         def self.craft_info_text(index)
@@ -78,24 +97,28 @@ module Born2Flap
         MOUSE_NAMES = ["ROLL  /  mouse X", "PITCH  /  mouse Y", "YAW  /  mouse X"].freeze
 
         # Knob groups per page (PascalCase keys shared with the C++ Rows key).
-        SERVO_KEYS = %w[ServoSpeed StallTorque Backdrive].freeze
+        # Flap freq ceiling is an ACTUATOR capability ("needs a fast servo"): it
+        # lives on the SERVO tab (which becomes MOTOR for gearbox birds).
+        SERVO_KEYS = %w[FlapBaseFreq ServoSpeed StallTorque Backdrive].freeze
         BATTERY_KEYS = %w[BatteryVoltage BatteryResistance BatteryCapacity BatteryCRating BatteryBurstCRating].freeze
         # Mount geometry belongs to the bird's body (BIRD tab), not the firmware.
         BIRD_GROUPS = [
-          ['tuning.group_geometry', %w[FlapBaseFreq TailElevatorAngle GlideAngle FlapCentre VerticalMountAngle]]
+          ['tuning.group_geometry', %w[TailElevatorAngle GlideAngle FlapCentre VerticalMountAngle]]
         ].freeze
         # Gearbox geometry: glide angle and servo stroke-centre are servo
-        # flapping knobs and vanish for the crank drive; the cadence cap,
-        # tail mount and wing incidence survive.
+        # flapping knobs and vanish for the crank drive; the split-elevon V-angle
+        # (a tail shape, so BIRD geometry) and tail mount / wing incidence survive.
         GEARBOX_BIRD_GROUPS = [
-          ['tuning.group_geometry', %w[FlapBaseFreq TailElevatorAngle VerticalMountAngle]]
+          ['tuning.group_geometry', %w[TailElevatorAngle GearboxElevonAngle VerticalMountAngle]]
         ].freeze
-        # Articulation mechanism knobs — only meaningful for the articulated
-        # common kestrel (model 7), so the group is gated on bird_model == 7.
+        # Articulation mechanism knobs — only for models flagged `articulation`.
         ARTICULATION_KEYS = %w[ShoulderLeverArm HandWingLeverArm WristSpringSoftness].freeze
-        # Gearbox drive + split-elevon tail knobs — only for the gearbox kestrel
-        # (model 8): amplitude/dihedral are fixed (set here, not in flight).
-        GEARBOX_KEYS = %w[GearboxFlapAmplitude GearboxFlapDihedral GearboxElevonAngle GearboxMotor GearboxGearRatio].freeze
+        # Four-wing (two wing-pair) phase knobs — only for models flagged `fourwing`.
+        FOURWING_KEYS = %w[PhaseShift BackStrokeScale BackCentre BackAileronScale].freeze
+        # Gearbox drive knobs — amplitude/dihedral are fixed (set here, not in
+        # flight). The motor itself is a preset DROPDOWN (see motor_presets), so
+        # only the crank geometry + reduction ratio remain as sliders.
+        GEARBOX_KEYS = %w[FlapBaseFreq GearboxFlapAmplitude GearboxFlapDihedral GearboxGearRatio].freeze
         FIRMWARE_GROUPS = [
           ['tuning.group_ferocity',  %w[StrokeFerocity ReturnFerocity]],
           ['tuning.group_waveform',  %w[StrokeSkew ReturnSkew ShapeMix ThrottleThrustShapeMix ThrottleThrustExpo ThrottleSkewRateMix]],
@@ -173,10 +196,13 @@ module Born2Flap
           fetch_row = ->(key) { rows.find { |r| (r[:key] || r[:action]).to_s == key } }
           servo_rows = SERVO_KEYS.map { |k| fetch_row.call(k) }.compact
           battery_rows = BATTERY_KEYS.map { |k| fetch_row.call(k) }.compact
-          # Gearbox drive + split-elevon tail knobs — only for the gearbox
-          # kestrel (model 8). Amplitude/dihedral are fixed (set in the flight
-          # desk), the elevon V-angle picks the roll-yaw coupling sense.
-          is_gearbox = [8, 9].include?(locals.fetch(:bird_model, 0).to_i)
+          # Derive the drive/mechanism features from the per-model configuration
+          # (no id lists). A gearbox bird swaps the servo flapping knobs for the
+          # crank drive + shows the MOTOR tab.
+          features = MODEL_FEATURES[locals.fetch(:bird_model, 0).to_i] || {}
+          is_gearbox = !!features[:gearbox]
+          is_articulation = !!features[:articulation]
+          is_fourwing = !!features[:fourwing]
           firmware_groups = is_gearbox ? GEARBOX_FIRMWARE_GROUPS : FIRMWARE_GROUPS
           groups = firmware_groups.map do |group_key, field_keys|
             members = field_keys.map { |fk| fetch_row.call(fk) }.compact
@@ -186,7 +212,7 @@ module Born2Flap
             members = field_keys.map { |fk| fetch_row.call(fk) }.compact
             [I18n.t(group_key, lang: lang), members]
           end.reject { |_title, members| members.empty? }
-          articulation_groups = if [7, 9].include?(locals.fetch(:bird_model, 0).to_i)
+          articulation_groups = if is_articulation
                                   members = ARTICULATION_KEYS.map { |fk| fetch_row.call(fk) }.compact
                                   members.empty? ? [] : [[I18n.t('tuning.group_articulation', lang: lang), members]]
                                 else
@@ -198,7 +224,16 @@ module Born2Flap
                            else
                              []
                            end
-
+          # Four-wing phase knobs live in the FIRMWARE tab, gated on the
+          # fourwing feature so single-wing birds never see a meaningless knob.
+          fourwing_groups = if is_fourwing
+                              members = FOURWING_KEYS.map { |fk| fetch_row.call(fk) }.compact
+                              members.empty? ? [] : [[I18n.t('tuning.group_fourwing', lang: lang), members]]
+                            else
+                              []
+                            end
+          groups += fourwing_groups
+         
           # ---- Servo desk (SERVO tab) — data from the C++ backend ----
           servo_presets = locals[:servo_presets] || []
           servo_names = servo_presets.map { |p| (p[:name] || p["name"]).to_s }
@@ -223,7 +258,30 @@ module Born2Flap
                           ""
                         end
           servo_curve = (locals[:servo_curve] || []).map(&:to_f)
-
+         
+          # ---- Motor desk (MOTOR tab, gearbox birds) — the outrunner catalog
+          # with its Kv (RPM/V), stall torque and reference voltage. The name
+          # already embeds the Kv, so the datasheet shows the speed constant.
+          motor_presets = locals[:motor_presets] || []
+          motor_names = motor_presets.map { |p| (p[:name] || p["name"]).to_s }
+          motor_preset = locals.fetch(:motor_preset, 0).to_i
+          has_motor = motor_preset >= 0 && motor_preset < motor_names.size
+          mspec = has_motor ? (motor_presets[motor_preset] || {}) : {}
+          mpick = ->(key) { mspec[key] || mspec[key.to_s] || 0.0 }
+          motor_name = has_motor ? motor_names[motor_preset] : ""
+          motor_status = if has_motor
+                           format(I18n.t('motor.status', lang: lang), motor_name)
+                         else
+                           I18n.t('motor.status_custom', lang: lang)
+                         end
+          motor_range = if has_motor
+                          format(I18n.t('motor.operating_range', lang: lang),
+                                 mpick.call(:kv).to_i, mpick.call(:stall_torque).to_f,
+                                 mpick.call(:voltage).to_f)
+                        else
+                          ""
+                        end
+         
           # ---- Battery desk (BATTERY tab): live over-voltage warning ----
           bv_row = fetch_row.call('BatteryVoltage')
           battery_voltage = bv_row ? bv_row[:value].to_f : (locals[:BatteryVoltage] || 8.4).to_f
@@ -238,14 +296,25 @@ module Born2Flap
                            I18n.t('battery.note', lang: lang)
                          end
 
-          # The C++ telemetry publishes the profile as a NUMBER (0..3);
-          # string values (demos/tests) are matched by name.
+          # Profiles: the C++ telemetry ships a dynamic, named registry (the four
+          # built-in characters plus any user profiles). Built-in names localize;
+          # custom names render verbatim.
+          raw_profiles = locals[:profile_names]
+          raw_profiles = FLIGHT_PROFILES if raw_profiles.nil? || raw_profiles.empty?
+          raw_profiles = raw_profiles.map(&:to_s)
+          profile_names = raw_profiles.map { |k| PROFILE_KEYS[k] ? I18n.t(PROFILE_KEYS[k], lang: lang) : k }
+
+          # The C++ telemetry publishes the profile as a NUMBER; string values
+          # (demos/tests) are matched by name.
           profile = locals[:profile]
           profile_index = if profile.is_a?(String)
-                            FLIGHT_PROFILES.index(profile.upcase) || 0
+                            raw_profiles.index { |p| p.casecmp?(profile) } || 0
                           else
-                            profile.to_i.clamp(0, FLIGHT_PROFILES.size - 1)
+                            profile.to_i.clamp(0, raw_profiles.size - 1)
                           end
+          profile_label = profile_names[profile_index] || raw_profiles[profile_index] || ""
+          model_name = (locals[:model_name] || CRAFT_INFO[locals.fetch(:bird_model, 0).to_i]&.dig(:name) || "").to_s
+          profile_dirty = !!locals[:profile_dirty]
 
           {
             page: locals.fetch(:settings_page, 0).to_i.clamp(0, 4),
@@ -256,8 +325,12 @@ module Born2Flap
             # A gearbox bird has no servos: swap the SERVO tab for a MOTOR tab.
             tabs: TABS.map { |k| (is_gearbox && k == 'SERVO') ? I18n.t('tab.motor', lang: lang) : I18n.t(TAB_KEYS[k], lang: lang) },
             birds: BIRD_KEYS.each_with_index.map { |k, i| "#{I18n.t(k, lang: lang)} · #{CRAFT_INFO[i][:span]}" },
-            profiles: FLIGHT_PROFILES.map { |k| I18n.t(PROFILE_KEYS[k], lang: lang) },
+            profiles: profile_names,
             profile_index: profile_index,
+            profile_label: profile_label,
+            profile_dirty: profile_dirty,
+            model_name: model_name,
+            desk_header: format(I18n.t('hangar.desk_header', lang: lang), model_name, profile_label),
             bird_model: locals.fetch(:bird_model, 0), craft_info: self.class.craft_info_text(locals.fetch(:bird_model, 0)),
             camera_fpv: locals.fetch(:camera_fpv, false),
             fpv_angle: locals.fetch(:fpv_angle, 0), body_mass_kg: locals.fetch(:body_mass_kg, 0.45),
@@ -275,6 +348,11 @@ module Born2Flap
             servo_status: servo_status,
             servo_range: servo_range,
             servo_curve: servo_curve,
+            motor_names: motor_names,
+            motor_preset: motor_preset,
+            has_motor: has_motor,
+            motor_status: motor_status,
+            motor_range: motor_range,
             battery_voltage: battery_voltage,
             overvolt: overvolt,
             battery_note: battery_note,

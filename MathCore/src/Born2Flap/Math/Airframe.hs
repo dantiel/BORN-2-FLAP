@@ -1,6 +1,6 @@
 -- Explicit dry mass budget. Collision geometry never enters these calculations.
 module Born2Flap.Math.Airframe
-  ( airframeInertia, airframeMasses, fuselageDimensions
+  ( airframeInertia, airframeInertiaQuad, airframeMasses, fuselageDimensions
   , tailRootX, tailOutline, tailSamples
   , polygonSamples, polygonSamplesCoarse
   , mantaNoseX, mantaBodyOutline, mantaBodySamples
@@ -19,8 +19,8 @@ fuselageDimensions = (0.42,0.03,0.03)
 mantaFuselageDimensions :: (Double,Double,Double)
 mantaFuselageDimensions = (0.274,0.207,0.003)
 
-airframeMasses :: Double -> (Double,Double,Double)
-airframeMasses total = (max 0.0001 (total-2*wing-tailMass),wing,tailMass)
+airframeMasses :: Int -> Double -> (Double,Double,Double)
+airframeMasses wingCount total = (max 0.0001 (total-fromIntegral wingCount*wing-tailMass),wing,tailMass)
   where
     -- Preserve the legacy minimum-weight UI range without negative body mass.
     fraction = min 1 (total/0.0121)
@@ -123,24 +123,44 @@ mantaTailSamples = polygonSamplesCoarse mantaTailOutline
 -- Wing roll second moment matches the hinge solver's planform integral.
 -- The remaining off-diagonal and moving-CG terms are not modeled here.
 airframeInertia :: WingModel -> Double -> Double -> (Double,Double,Double)
-airframeInertia model total cgX = (ix,iy,iz)
+airframeInertia model total cgX = airframeInertiaModels [model] total cgX
+
+-- | Four-wing (two wing-pair) dry tensor: the FRONT and BACK pairs each carry
+-- their own two wings at their own fore/aft mount offset (@wsMountX@) and
+-- spanwise lever arm, so the pitch/yaw inertia carries all four wings — the
+-- back pair's extended membranes keep contributing lever arm even though each
+-- wing is only ~5 g and the fuselage holds most of the weight.
+airframeInertiaQuad :: WingModel -> WingModel -> Double -> Double -> (Double,Double,Double)
+airframeInertiaQuad front back total cgX = airframeInertiaModels [front, back] total cgX
+
+airframeInertiaModels :: [WingModel] -> Double -> Double -> (Double,Double,Double)
+airframeInertiaModels models total cgX = (ix,iy,iz)
  where
-  (body,wing,tailMass)=airframeMasses total
+  model = head models
+  wingCount = 2 * length models
+  (body,wing,tailMass)=airframeMasses wingCount total
   wp=wmWing model
   isManta = wmName model == "aether-manta"
   n=128 :: Int
-  strips=[(shapeChord wp f, shapeLeadingEdgeX wp f, wsShoulderM wp+wsSpanM wp*f) |
-          i <- [0..n-1], let f=(fromIntegral i+0.5)/fromIntegral n]
-  area=sum [c | (c,_,_) <- strips]
-  -- Distributed chord mass, with its analytic chordwise second moment.
-  wings=[(wing*c/area, -lead-c/2, r, c*c/12) | (c,lead,r) <- strips]
+  -- One half-wing's strip samples (left side) for one model; the `2*` factors
+  -- below mirror the right wing. Each sample carries its per-strip mass, the
+  -- fore/aft centroid (mount offset + chordwise LE/centroid), the spanwise
+  -- lever arm, the root height and the analytic chordwise second moment.
+  wingSamples m =
+    let wm2=wmWing m
+        strips=[(shapeChord wm2 f, shapeLeadingEdgeX wm2 f, wsShoulderM wm2+wsSpanM wm2*f) |
+                i <- [0..n-1], let f=(fromIntegral i+0.5)/fromIntegral n]
+        area=sum [c | (c,_,_) <- strips]
+        mountX=wsMountX wm2
+        z=wsRootHeightM wm2
+    in [(wing*c/area, mountX-lead-c/2, r, z, c*c/12) | (c,lead,r) <- strips]
+  wings = concatMap wingSamples models
   tailSamp = if isManta then mantaTailSamples else tailSamples
   ta=sum [w | (w,_,_) <- tailSamp]
   legacyTailScale=if isManta || wmName model `elem` ["kestrel","kestrel-light"] then 1 else 1/kestrelGeometryScale
   ts=[(tailMass*w/ta,x*legacyTailScale,y*legacyTailScale) | (w,x,y) <- tailSamp]
-  wingZ=wsRootHeightM wp
-  bodyX=(total*cgX-2*sum [m*x | (m,x,_,_) <- wings]-sum [m*x | (m,x,_) <- ts])/body
-  bodyZ= -2*wing*wingZ/body
+  bodyX=(total*cgX-2*sum [m*x | (m,x,_,_,_) <- wings]-sum [m*x | (m,x,_) <- ts])/body
+  bodyZ= -(2*sum [m*z | (m,_,_,z,_) <- wings])/body
   (len,width,height)=if isManta then mantaFuselageDimensions else fuselageDimensions
   -- All inertias use the same centre of mass, including the vertical offset.
   -- The /25 core factor models the mass as concentrated toward the spine
@@ -152,6 +172,6 @@ airframeInertia model total cgX = (ix,iy,iz)
   bx=body*(width*width+height*height)/25 + body*bodyZ*bodyZ
   by=body*(len*len+height*height)/25 + body*((bodyX-cgX)^2+bodyZ*bodyZ)
   bz=body*(len*len+width*width)/25 + body*(bodyX-cgX)^2
-  ix=bx+2*sum [m*(r*r+wingZ*wingZ) | (m,_,r,_) <- wings]+sum [m*y*y | (m,_,y) <- ts]
-  iy=by+2*sum [m*((x-cgX)^2+variance+wingZ*wingZ) | (m,x,_,variance) <- wings]+sum [m*(x-cgX)^2 | (m,x,_) <- ts]
-  iz=bz+2*sum [m*((x-cgX)^2+variance+r*r) | (m,x,r,variance) <- wings]+sum [m*((x-cgX)^2+y*y) | (m,x,y) <- ts]
+  ix=bx+2*sum [m*(r*r+z*z) | (m,_,r,z,_) <- wings]+sum [m*y*y | (m,_,y) <- ts]
+  iy=by+2*sum [m*((x-cgX)^2+variance+z*z) | (m,x,_,z,variance) <- wings]+sum [m*(x-cgX)^2 | (m,x,_) <- ts]
+  iz=bz+2*sum [m*((x-cgX)^2+variance+r*r) | (m,x,r,_,variance) <- wings]+sum [m*((x-cgX)^2+y*y) | (m,x,y) <- ts]

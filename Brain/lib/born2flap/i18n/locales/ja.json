@@ -139,7 +139,7 @@
   "race.best": "ベスト",
   "race.complete": "レース完了",
   "radio.default": "フィールドラジオ",
-  "radio.play_tooltip": "ラジオを再生または一時停止します。",
+  "radio.mute_tooltip": "ラジオをミュート／ミュート解除します。",
   "radio.vol": "音量",
   "radio.volume_tooltip": "ラジオの音量。",
   "rc.axis": "軸",

@@ -1,5 +1,6 @@
 #include "World/Born2FlapYunsha.h"
 #include "Game/Born2FlapGameMode.h"
+#include "Rendering/Born2FlapGraphics.h"
 #include "Flight/Born2FlapFlightPawn.h"
 #include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -358,10 +359,10 @@ void ABorn2FlapYunsha::Tick(float Dt)
     LiftMotes->SetVisibility(Activity>0);
     for(int32 I=0;I<300 && Activity>0;++I)
     {
-        const auto Centre=ThermalCentres[I/60];const double Phase=I*2.39996+Elapsed*.08;
+        const auto Centre=ThermalCentres[I/60];const double PhaseRad=I*2.39996+Elapsed*.08;
         const double Z=FMath::Fmod(I*219.+Elapsed*(C.Season==TEXT("cool")?90.:240.),14000.);
         const double R=500+Z*.075;
-        const FVector P(Centre.X+R*FMath::Cos(Phase),Centre.Y+R*FMath::Sin(Phase),GroundHeight(Centre.X,Centre.Y)+Z);
+        const FVector P(Centre.X+R*FMath::Cos(PhaseRad),Centre.Y+R*FMath::Sin(PhaseRad),GroundHeight(Centre.X,Centre.Y)+Z);
         LiftMotes->UpdateInstanceTransform(I,FTransform(FRotator::ZeroRotator,P,FVector(.10,.10,.24)),false,I==299,true);
     }
     if(auto* Pawn=UGameplayStatics::GetPlayerPawn(this,0))
@@ -417,4 +418,21 @@ ABorn2FlapYunshaBatch::ABorn2FlapYunshaBatch()
     PrimaryActorTick.bCanEverTick=false;
     Instances=CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Instances"));
     RootComponent=Instances;Instances->SetMobility(EComponentMobility::Static);
+}
+
+void ABorn2FlapYunshaBatch::BeginPlay()
+{
+    Super::BeginPlay();
+    // Dense decoration batches degrade with the graphics tier: on LOW the
+    // distant flora is culled early (a thinner, cheaper field), EPIC holds
+    // every plant to the far edge. Sparse collision landmarks (palms, rocks,
+    // masonry) keep full draw distance — they are silhouettes, not density.
+    if (!Instances || Instances->GetCollisionProfileName() == TEXT("BlockAll"))
+        return;
+    const int32 Q = Born2FlapGraphics::LoadQuality();
+    int32 Cull = 6000;                                                   // LOW
+    if (Q >= (int32)Born2FlapGraphics::EQuality::Epic)      Cull = 60000;
+    else if (Q >= (int32)Born2FlapGraphics::EQuality::High) Cull = 40000;
+    else if (Q >= (int32)Born2FlapGraphics::EQuality::Medium) Cull = 18000;
+    Instances->SetCullDistances(Cull, Cull + Cull / 2);
 }

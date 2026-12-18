@@ -139,7 +139,7 @@
   "race.best": "सर्वश्रेष्ठ",
   "race.complete": "रेस पूर्ण",
   "radio.default": "मैदान रेडियो",
-  "radio.play_tooltip": "रेडियो चलाएँ या रोकें।",
+  "radio.mute_tooltip": "रेडियो को म्यूट करें या अनम्यूट करें।",
   "radio.vol": "ध्वनि",
   "radio.volume_tooltip": "रेडियो की आवाज़।",
   "rc.axis": "अक्ष",

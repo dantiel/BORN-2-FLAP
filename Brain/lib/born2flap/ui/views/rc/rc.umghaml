@@ -19,29 +19,41 @@
                 - channel_rows.each do |c|
                   %Gauge{ label: #{c[:label].inspect}, value: #{c[:value]}, readout: #{c[:readout].inspect}, tone: "#{c[:tone]}" }
             %Section{ title: "#{t('rc.device')}", open: true, visible: #{page == 1} }
-              %Banner{ text: #{rc_device.inspect}, tone: "accent" }
-              %TextBlock{ text: #{rc_status.inspect}, tone: "info", size: "m" }
+              %Field{ label: "#{t('rc.transmitters')}" }
+              - if device_overview.empty?
+                %TextBlock{ text: "#{t('rc.no_devices')}", tone: "dim", size: "s" }
+              - device_overview.each do |d|
+                %HBox{ spacing: 10 }
+                  %SizeBox{ width: 640 }
+                    %VBox{ spacing: 2 }
+                      %TextBlock{ text: #{d[:name].inspect}, tone: "accent", size: "m" }
+                      %TextBlock{ text: #{d[:status].inspect}, tone: "#{d[:tone]}", size: "xs" }
+                  %Button{ label: "#{d[:selected] ? t('rc.active') : t('rc.select')}", action: "rc.device.select", value: #{d[:index]}, tone: "#{d[:selected] ? 'accent' : 'dim'}", disabled: #{!d[:connected]} }
+              %Divider{}
+              %Banner{ text: #{rc_status.inspect}, tone: "accent" }
               %TextBlock{ text: #{rc_instruction.inspect}, tone: "accent", size: "s" }
               - unless rc_notice.empty?
                 %TextBlock{ text: #{rc_notice.inspect}, tone: "warn", size: "s" }
-              %Field{ label: "#{t('rc.device')}" }
-              %HBox{ spacing: 8 }
-                %Button{ label: "#{t('rc.next_device')}", action: "rc.device.next" }
-                %Button{ label: "#{rc_enabled ? t('rc.disable') : t('rc.enable')}", action: "rc.enable.toggle", tone: "dim" }
+              %Field{ label: "#{t('rc.power')}" }
+              %Button{ label: "#{rc_enabled ? t('rc.disable') : t('rc.enable')}", action: "rc.enable.toggle", tone: "#{rc_enabled ? 'danger' : 'good'}", disabled: #{!rc_connected} }
               %Field{ label: "#{t('rc.calibration')}" }
               %HBox{ spacing: 8 }
-                %Button{ label: "#{t('rc.start')}", action: "rc.calibrate.start", tone: "good" }
+                %Button{ label: "#{t('rc.start')}", action: "rc.calibrate.start", tone: "good", disabled: #{!rc_connected} }
+              %Field{ label: "#{t('rc.button_mapping')}" }
               %HBox{ spacing: 8 }
-                %Button{ label: "#{t('rc.learn_start')}", action: "rc.learn.launch", tone: "dim" }
-                %Button{ label: "#{t('rc.learn_reset')}", action: "rc.learn.reset", tone: "dim" }
-            %Section{ title: "#{t('rc.channel_mapping')}", open: true, visible: #{page == 2} }
-              - rc_mappings.each_with_index do |m, i|
-                %HBox{ spacing: 8 }
-                  %TextBlock{ text: #{m.inspect}, tone: "dim", size: "s" }
-                  %Button{ label: "#{t('rc.learn_axis')}", action: "rc.learn.axis.#{i}" }
-                  %Button{ label: "#{t('rc.invert')}", action: "rc.invert.#{i}" }
-                  %Select{ label: "#{t('rc.axis')}", options: ["X", "Y", "Z", "RX", "RY", "RZ", "SLIDER 1", "SLIDER 2"], value: #{rc_channel_axes[i] || 0}, action: "rc.axis.#{i}" }
+                %Button{ label: "#{t('rc.learn_start')}", action: "rc.learn.launch", tone: "dim", disabled: #{!rc_connected} }
+                %Button{ label: "#{t('rc.learn_reset')}", action: "rc.learn.reset", tone: "dim", disabled: #{!rc_connected} }
               %TextBlock{ text: #{rc_buttons.inspect}, tone: "dim", size: "xs" }
+            %Section{ title: "#{t('rc.channel_mapping')}", open: true, visible: #{page == 2} }
+              - channel_mappings.each_with_index do |cm, i|
+                %HBox{ spacing: 10 }
+                  %SizeBox{ width: 200 }
+                    %VBox{ spacing: 2 }
+                      %TextBlock{ text: #{cm[:label].inspect}, tone: "accent", size: "m" }
+                      %TextBlock{ text: #{cm[:text].inspect}, tone: "dim", size: "xs" }
+                  %Button{ label: "#{t('rc.learn_axis')}", action: "rc.learn.axis.#{i}", tone: "dim", disabled: #{!rc_connected} }
+                  %Button{ label: "#{t('rc.invert')}", action: "rc.invert.#{i}", tone: "dim" }
+                  %Dropdown{ label: "#{t('rc.axis')}", options: #{axis_options}, value: #{cm[:axis_value]}, action: "rc.axis.#{i}" }
           %Button{ label: "#{t('menu.back')}", action: "rc.close" }
   - if wizard_active
     %Border{ bg: "scrim" }

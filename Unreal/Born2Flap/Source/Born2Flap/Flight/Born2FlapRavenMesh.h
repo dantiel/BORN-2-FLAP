@@ -52,4 +52,21 @@ namespace Born2FlapRaven
                                TObjectPtr<USceneComponent>& OutFrontRightShoulder,
                                TObjectPtr<USceneComponent>& OutBackLeftShoulder,
                                TObjectPtr<USceneComponent>& OutBackRightShoulder);
+
+    // Builds the Arthurdactylus — a giant 4.5 m forward-swept gearbox
+    // ornithopter: a long crest-and-beak head on a servo-yawed neck, a gearbox
+    // thorax + tapering abdomen, two broad forward-swept membrane wings on
+    // flapping shoulders, and two servo legs for weight-shift pitch/roll.
+    USceneComponent* BuildArthur(AActor* Owner, USceneComponent* Parent,
+                                 TObjectPtr<USceneComponent>& OutLeftShoulder,
+                                 TObjectPtr<USceneComponent>& OutRightShoulder,
+                                 TObjectPtr<USceneComponent>& OutNeckPivot,
+                                 TObjectPtr<USceneComponent>& OutLeftLeg,
+                                 TObjectPtr<USceneComponent>& OutRightLeg,
+                                 UProceduralMeshComponent** OutLeftWing=nullptr,
+                                 UProceduralMeshComponent** OutRightWing=nullptr,
+                                 FMantaTailMeshData* OutLeftWingData=nullptr,
+                                 FMantaTailMeshData* OutRightWingData=nullptr,
+                                 TArray<float>* OutLeftWingWeight=nullptr,
+                                 TArray<float>* OutRightWingWeight=nullptr);
 }

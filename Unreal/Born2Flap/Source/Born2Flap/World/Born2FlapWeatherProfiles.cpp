@@ -3,6 +3,7 @@
 #include "World/Born2FlapBayTerrain.h"
 #include "World/Born2FlapValley.h"
 #include "World/Born2FlapYunsha.h"
+#include "Rendering/Born2FlapWindField.h"
 #include "Misc/ConfigCacheIni.h"
 
 namespace Born2FlapWeather
@@ -180,32 +181,19 @@ float DefaultWindDirection(const FString& Level)
 FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P,double Time,Born2FlapWind::FWaveSampler Waves)
 {
     const auto& W=Profile(C.Weather);
-    const auto& D=DayTime(C.Time);
     const auto& S=Season(C.Season);
-    // Explicit (>=0) overrides layer on top of the season/weather/time defaults;
-    // negative values mean "auto" (follow the season's prevailing-wind defaults).
-    const double SpeedScale   = C.WindSpeed>=0.   ? (double)C.WindSpeed   : 1.;
-    const double GustScale    = C.WindGust>=0.    ? (double)C.WindGust    : 1.;
-    const double RandomScale  = C.WindRandom>=0.  ? (double)C.WindRandom  : 1.;
-    const double ThermalScale = C.WindThermal>=0. ? (double)C.WindThermal : 1.;
-    const double Strength=W.WindSpeed*S.WindSpeedScale*(Level==TEXT("Training") ? .5 : 1.)*(D.Night ? .65 : 1.)*SpeedScale;
-    const double HeadingDeg = (C.WindDir>=0. ? (double)C.WindDir : (double)DefaultWindDirection(Level)) + (double)S.WindDirBias;
-    const double Heading=FMath::DegreesToRadians(HeadingDeg);
-    // Directional wander: a slow deterministic swing plus a perlin drift, both
-    // scaled by the season's prevailing randomness and the player override.
-    const double Wander=S.WindRandom*RandomScale;
-    const double Drift=.12*Wander*FMath::Sin(Time*.018)+.06*Wander*FMath::PerlinNoise1D((float)(Time*.05));
-    const double GX=FMath::PerlinNoise3D(FVector(P.X*.0008,P.Y*.0008,Time*.18));
-    const double GY=FMath::PerlinNoise3D(FVector(P.X*.0008+71,P.Y*.0008-24,Time*.15+18));
-    const double GustMag=W.Gust*S.WindGustScale*GustScale;
-    FVector Result(FMath::Cos(Heading+Drift)*Strength+GX*GustMag,
-                   FMath::Sin(Heading+Drift)*Strength+GY*GustMag,0);
+    // The GPU field is the single wind authority — base wind + directional
+    // wander, curl-noise gusts and thermal columns baked into a 3D volume each
+    // frame. Read it back here and layer the remaining CPU-only terrain /
+    // obstacle / wave / occlusion terms on top (those still need the level's
+    // analytic height samplers, which are ported to the shader in a later phase).
+    FVector Result = Born2FlapWindField::SampleWorld(P);
     if(Level==TEXT("Shiomori"))
     {
         Result*=Born2FlapBay::WindExposure(P,Result);
         // Wind piles against the sea wall, headlands and hinterland slopes: the
         // upwash is derived from actual obstacle height (direction-aware).
-        Result.Z=Born2FlapWind::WindwardLift(P,Result,&Born2FlapBay::TopHeight)+Born2FlapWind::LeeDraft(P,Result,&Born2FlapBay::TopHeight);
+        Result.Z+=Born2FlapWind::WindwardLift(P,Result,&Born2FlapBay::TopHeight)+Born2FlapWind::LeeDraft(P,Result,&Born2FlapBay::TopHeight);
     }
     else if(Level==TEXT("Yunsha"))
     {
@@ -218,18 +206,28 @@ FVector Wind(const FString& Level,const FBorn2FlapConditions& C,const FVector& P
     }
     else if(Level!=TEXT("Training"))
     {
-        Result.Z=Born2FlapWind::Sample(P,Time).Z*W.Thermals*S.WindThermalScale*ThermalScale*(D.Night ? .02 : (D.Id==TEXT("noon") ? 1. : .45));
+        // (Thermals now live in the GPU field, scaled by the valley thermal
+        // factor set in Born2FlapWeather::Tick — no separate CPU thermal term.)
         // Terrain, buildings and the treeline add real windward lift.
         Result.Z+=Born2FlapWind::WindwardLift(P,Result,&ABorn2FlapValley::TopHeight);
         // The sheltered lee of each ridge, treeline and building spills a
         // rotor downdraft — the flip side of the upwash, harder to fly through.
         Result.Z+=Born2FlapWind::LeeDraft(P,Result,&ABorn2FlapValley::TopHeight);
+        // Forest canopy wind: the woodland is porous, not a solid wall. It damps
+        // the horizontal wind through the stand, vents an always-on foliage
+        // thermal, and deflects the impinging flow up its windward (leading)
+        // edge — strongest at the forest's upwind margin where the density
+        // rises in the wind direction.
+        const Born2FlapWind::FForestWind Fw=Born2FlapWind::ForestWind(P,Result,&ABorn2FlapValley::TopHeight,&ABorn2FlapValley::GroundHeight,Time);
+        Result.X*=Fw.Damp; Result.Y*=Fw.Damp;
+        Result.Z+=Fw.Lift;
     }
     // Surface-reflected wind, building-edge vortex shedding and gusty downbursts
     // ride on top of the base field on every level with an analytic obstacle-top
     // sampler (coast, valley and now the desert). The training field stays calm.
     if(Level!=TEXT("Training"))
     {
+        const double GustMag=W.Gust*S.WindGustScale*(C.WindGust>=0. ? (double)C.WindGust : 1.);
         const double GustLevel=FMath::Clamp(GustMag/4.0,0.0,1.0);
         const Born2FlapWind::FHeightSampler Height = Level==TEXT("Shiomori") ? &Born2FlapBay::TopHeight
                                                  : Level==TEXT("Yunsha") ? &ABorn2FlapYunsha::GroundHeight

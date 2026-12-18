@@ -41,6 +41,9 @@ module Born2Flap
         :phase_error_rad,               # MathCore resonance δ (rad)
         :k_gain_mod,                    # phase-advance demand (0.5..1.5)
         :stall_margin,                  # 0..1 (1 far from stall, 0 stalled)
+        # gearbox drive (0 = servo bird / motor off)
+        :motor_rpm,                     # gearbox rotor RPM
+        :motor_load,                    # 0..1 gearbox motor torque load
         # perspective (listener-relative)
         :listener_distance,             # meters
         :listener_bearing,              # rad (-π..π), 0 = straight ahead
@@ -53,6 +56,7 @@ module Born2Flap
           servo_load_l: 0.0, servo_load_r: 0.0, flap_angle_deg: 0.0,
           sweep_rate: 0.0, phase_error_rad: 0.0, k_gain_mod: 1.0,
           stall_margin: 1.0,
+          motor_rpm: 0.0, motor_load: 0.0,
           listener_distance: 5.0, listener_bearing: 0.0, approach_speed: 0.0
         }.freeze
 
@@ -65,7 +69,7 @@ module Born2Flap
         end
       end
 
-      VOICES = %i[wind wing servo_l servo_r leaves].freeze
+      VOICES = %i[wind wing servo_l servo_r leaves motor].freeze
       SPEED_OF_SOUND = 343.0 # m/s
 
       # A servo voice is the same physics, only its hinge-load input differs.
@@ -137,6 +141,13 @@ module Born2Flap
             "gain" => clamp01(t.airspeed / 20.0) * foliage,
             "turbulence" => clamp01(0.15 + 0.7 * t.thermal_strength),
             "brightness" => 1.0
+          }
+        },
+        motor: lambda { |t|
+          {
+            "motor_rpm" => t.motor_rpm,
+            "motor_load" => clamp01(t.motor_load),
+            "gain" => clamp01(0.3 + 0.7 * clamp01(t.motor_rpm / 4000.0))
           }
         }
       }.freeze

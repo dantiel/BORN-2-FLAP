@@ -10,6 +10,71 @@ Every entry carries a status marker:
 - **PROVISIONAL** — uncalibrated placeholder constant/formula.
 - **TESTED** — asserted by an existing regression test.
 
+## Servo Kestrel turn checks
+
+The game uses forward X, right Y and up Z. At the center of mass a negative
+X moment banks right, a positive Z moment yaws right and a positive Y moment
+pitches down. Check these signs against the actual Chaos trajectory. In a
+right turn the outside wing is the left wing. Its local velocity includes
+the forward component of angular velocity crossed with the section's
+position. A stationary bank alone does not create that speed difference.
+
+The Kestrel's horizontal fan samples the wake at each patch of the rotated
+fan. The solver applies pressure and circulation at those patch positions.
+The visible fan follows the same normal. Positive bank and positive yaw on
+the HUD are consistent even though the corresponding body moments have
+opposite signs. A global moment inversion would reverse working axes.
+
+To reproduce a roll-only turn, run the editor game on `/Engine/Maps/Entry`
+with `-B2FFlightTest -B2FTestBirdModel=2 -B2FPhysicsHz=240`,
+`-B2FAuditSpeed=8 -B2FAuditInitialSink=.55 -B2FAuditRamp=.25` and
+`-B2FTailControlTrace`. Use `-B2FPoweredTurnTest -B2FAuditThrottle=.55`
+for power and `-B2FGlideTurnTest -B2FAuditThrottle=0` for glide. Run both
+signs of `-B2FAuditRoll=.12` with `-B2FAuditYaw=0`. Supply
+`-B2FUseSavedFlightSettings -B2FFlightPreferences=<copied INI>` to replay
+the same control curves, servo settings, mass, center of mass and tail trim.
+
+The fixture releases the body at three seconds. Compare signed heading,
+bank, sideways travel and altitude at equal elapsed time. The trace's
+`meanU` gives the mean forward local airflow at the left and right wings.
+Use the rate of change of `shoulders` for achieved stroke speed.
+For sideslip use the velocity at the center of mass, adding
+`angularVelocity x cgOffset` to the origin velocity before taking
+`atan2(vy, hypot(vx, vz))`. The two airspeeds and the two stroke rates
+measure different effects.
+
+### December 18 free-flight measurements
+
+On the copied 50 g Common Kestrel tune with 4.1 Hz base cadence and
+-9.7 degrees fan trim, 12% roll and centered rudder produced the following
+mirrored results from an 8 m/s release at 30 m.
+
+| Condition | Elapsed free flight | Mean bank from second two | Heading change | Altitude at end |
+| --- | ---: | ---: | ---: | ---: |
+| 55% throttle | 5 s | +/-31.0 deg | +/-203.2 deg | 31.5 m |
+| Glide | 7 s | +/-18.7 deg | +/-189.5 deg | 18.6 m |
+
+In the powered right turn, mean forward local airflow from seconds one to
+three was 5.44 m/s at the left wing and 5.08 m/s at the right. Mean absolute
+shoulder rates were 288.9 and 289.1 degrees/s respectively. The ground track
+had turned 93 degrees at three seconds. A one-second roll input followed by
+centered controls also gave a 94.5-degree heading change over five seconds.
+
+Roll no longer commands differential flap amplitude through the rudder
+channel. Yaw input can still command bank through the shoulders and wing
+warp. The elastic solve integrates each wing's displacement from its own
+velocity. The progressive restoring spring stiffens as the membrane loads
+up, and the joint limits constrain the actual velocity. The trailing vortex
+on each side carries the span-averaged bound circulation. Local air convects
+the wake, and the rotated lift vector supplies the vertical projection.
+
+Over six prescribed cycles at 6 m/s, 4 degrees incidence to the flight path
+and 55% throttle, the two wings together averaged +0.293 N forward. RMS
+sideslip during seconds 0.25 to 3 of the powered 12% roll turn was 7.6
+degrees. The prescribed 1 m/s sideslip regression still gives a 0.031 rad/s
+roll-rate increment per step against its 0.050 rad/s threshold. The separate
+2 Hz, 10-degree flap reference still differs in thrust sign at 8 m/s.
+
 ## Reference frames
 
 | Frame | Definition |

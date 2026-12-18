@@ -1,6 +1,9 @@
 #include "Flight/Born2FlapWingMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/Texture2D.h"
+#include "Rendering/Born2FlapWingSkin.h"
+#include "RenderingThread.h"
+#include "PrimitiveSceneProxy.h"
 
 namespace
 {
@@ -101,9 +104,9 @@ double SampleStationField(const B2F_WingSection* Shape, int32 Count, double Stat
 }
 // Render the solved deformation at its actual scale in either load direction.
 // Signed bend and camber follow local pressure, including inverted flight.
-constexpr double AeroBendVisualGain     = 1.15;
-constexpr double AeroBendDownVisualGain = 1.15;
-constexpr double AeroTwistVisualGain    = 1.0;
+constexpr double AeroBendVisualGain     = 1.65;
+constexpr double AeroBendDownVisualGain = 1.65;
+constexpr double AeroTwistVisualGain    = 1.3;
 constexpr double KestrelMeshScale = 0.55; // authored at 100 cm half-span → 55 cm to match the 0.55 m physics half-span
 // Wrist articulation of the articulated common kestrel (Design 7), as a fraction
 // of the authored 100-unit membrane span. Matches Born2FlapRavenCrow's
@@ -153,15 +156,15 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
             }
         }
     };
-    const FLinearColor Ink(.025,.038,.055), Slate(.065,.09,.12), Teal(.015,.27,.30), Ivory(.88,.83,.66);
+    const FLinearColor InkCol(.025,.038,.055), SlateCol(.065,.09,.12), Teal(.015,.27,.30), Ivory(.88,.83,.66);
     if(Design==0)
     {
         // Broad folded arm with seven distinct, parallel slotted pinions.
-        Patch(20,12,[](double U,double V){return FVector(FMath::Lerp(17.,12.,V)-U*FMath::Lerp(47.,37.,V),V*54.6,2.8*FMath::Sin(PI*U)*FMath::Sin(PI*V));},Ink);
+        Patch(20,12,[](double U,double V){return FVector(FMath::Lerp(17.,12.,V)-U*FMath::Lerp(47.,37.,V),V*54.6,2.8*FMath::Sin(PI*U)*FMath::Sin(PI*V));},InkCol);
         for(int32 I=0;I<7;++I)
         {
             const double X=13-I*6.,Tip=(63+10*FMath::Sin((I+1)*PI/9.))*1.4;
-            Patch(24,6,[X,Tip](double U,double V){return FVector(X+2.5-3.7*V-U*FMath::Lerp(5.6,1.4,V),FMath::Lerp(40.6,Tip,V),1.2*FMath::Sin(PI*U));},I%3==0?Slate:Ink);
+            Patch(24,6,[X,Tip](double U,double V){return FVector(X+2.5-3.7*V-U*FMath::Lerp(5.6,1.4,V),FMath::Lerp(40.6,Tip,V),1.2*FMath::Sin(PI*U));},I%3==0?SlateCol:InkCol);
         }
     }
     else if(Design==1)
@@ -284,6 +287,7 @@ void UBorn2FlapWingMesh::InitializeWing(int32 Side, int32 Design)
         if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_WingMembrane"));
         SetMaterial(0, Mat);
     }
+    BuildDeformAttributes();
 }
 
 void UBorn2FlapWingMesh::InitializeWingArticulated(int32 Side, bool bOuter)
@@ -303,7 +307,7 @@ void UBorn2FlapWingMesh::InitializeWingArticulated(int32 Side, bool bOuter)
     // stays continuous across the wrist split.
     const int32 NS = 24, NC = 12;
     const double Span0 = WingSpanOrigin, Span1 = WingSpanOrigin + WingSpanLength;
-    const FLinearColor Ink(.025, .038, .055);
+    const FLinearColor InkCol(.025, .038, .055);
     for (int32 S = 0; S <= NS; ++S)
     {
         const double AbsY = FMath::Lerp(Span0, Span1, double(S) / NS);
@@ -315,7 +319,7 @@ void UBorn2FlapWingMesh::InitializeWingArticulated(int32 Side, bool bOuter)
             const FVector P(LE + U * (TE - LE), AbsY - WingSpanOrigin, 0.0);
             RestVertices.Add(FVector(P.X, Side * P.Y, P.Z));
             UV.Add(FVector2D(0.007715591 * AbsY + 0.183350048, -0.019658545 * P.X + 0.241856176));
-            Colours.Add(Ink);
+            Colours.Add(InkCol);
             if (S < NS && C < NC)
             {
                 const int32 A = S * (NC + 1) + C, B = A + 1, D = A + NC + 1, E = D + 1;
@@ -328,11 +332,13 @@ void UBorn2FlapWingMesh::InitializeWingArticulated(int32 Side, bool bOuter)
     auto* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_FalconWing"));
     if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Birds/M_WingMembrane"));
     SetMaterial(0, Mat);
+    BuildDeformAttributes();
 }
 
-void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad)
+void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad, int32 NumStations)
 {
-    if(Shape) { bReceivedShape=true; for(uint32 I=0;I<B2F_WING_STATIONS;++I) PeakBend=FMath::Max(PeakBend,FMath::Abs(Shape[I].bend_m)); }
+    if(Shape) { bReceivedShape=true; for(uint32 I=0;I<(uint32)NumStations;++I) PeakBend=FMath::Max(PeakBend,FMath::Abs(Shape[I].bend_m)); }
+    UploadSkinCoeffs(Shape, MountIncidenceRad, NumStations);
     Vertices.SetNum(RestVertices.Num()); Normals.Init(FVector::ZeroVector,Vertices.Num()); Tangents.SetNum(Vertices.Num());
     for(int32 I=0;I<Vertices.Num();++I)
     {
@@ -356,7 +362,7 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
                 : 1.0;
             const double Incidence = MountIncidenceRad + (Shape
                 ? SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::twist_geo_rad)
-                  + Ramp * SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::twist_elastic_rad)
+                  + Ramp * SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::twist_elastic_rad) * AeroTwistVisualGain
                 : FMath::DegreesToRadians(FMath::Lerp(5.0, -2.0, V)));
             const double Leading = SampleMembrane(MembraneLE, 13, AbsSpan);
             const double Trailing = SampleMembrane(MembraneTE, 13, AbsSpan);
@@ -364,7 +370,13 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
             const double ChordLen = -Chord;
             const double U = FMath::Clamp(ChordLen > 1e-6 ? (Leading - R.X) / ChordLen : 0.5, 0.0, 1.0);
             const double ChordCm = ChordLen * KestrelMeshScale;
-            const double X = -U * ChordCm;
+            // Twist pivots about the *elastic axis* (spar line), not the LE, so
+            // each strip washes out by dropping its nose AND sweeping its TE
+            // up-and-aft — the correct airfoil-section motion — instead of
+            // door-hinging the whole chord at the leading edge.
+            const double AbsV = AbsSpan / 100.0;  // 0 shoulder .. 1 tip, continuous across the wrist
+            const double ElasticAxisC = 0.30 * (1.0 - FMath::SmoothStep(0.20, 0.70, AbsV));
+            const double Xea = ChordCm * (ElasticAxisC - U);   // + toward LE, - toward TE, 0 at elastic axis
             const double Cup = Shape
                 ? SampleStationField(Shape, B2F_WING_STATIONS, Station, &B2F_WingSection::camber) * Ramp
                 : FMath::Lerp(0.035, 0.025, V) * FMath::SmoothStep(0.0, 0.16, V);
@@ -380,10 +392,11 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
                 Slope *= Ramp * (Shape[A].bend_m + Shape[B].bend_m < 0.0 ? AeroBendDownVisualGain : AeroBendVisualGain);
             }
             const double BendAngle = FMath::Atan(Slope);
-            const double SectionZ = X * FMath::Sin(Incidence) + Z * FMath::Cos(Incidence);
-            Vertices[I] = FVector(Leading * KestrelMeshScale + X * FMath::Cos(Incidence) - Z * FMath::Sin(Incidence),
-                                  R.Y * KestrelMeshScale - WingSide * SectionZ * FMath::Sin(BendAngle),
-                                  SectionZ * FMath::Cos(BendAngle) + Bend + R.Z * KestrelMeshScale);
+            const double SectionZ = Xea * FMath::Sin(Incidence) + Z * FMath::Cos(Incidence);
+            const double PivotX = Leading * KestrelMeshScale - ElasticAxisC * ChordCm;
+            Vertices[I] = FVector(PivotX + Xea * FMath::Cos(Incidence) - Z * FMath::Sin(Incidence),
+                                   R.Y * KestrelMeshScale - WingSide * SectionZ * FMath::Sin(BendAngle),
+                                   SectionZ * FMath::Cos(BendAngle) + Bend + R.Z * KestrelMeshScale);
             continue;
         }
         const double V=FMath::Clamp(FMath::Abs(R.Y)/(WingDesign==1?95.:(WingDesign==2||WingDesign==6?100.:(WingDesign==3?TurtleFlipperSpan:102.))),0.,1.);
@@ -436,10 +449,16 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
             const double Ramp=Shape ? FMath::Clamp(V/Shape[0].span_fraction,0.,1.) : 1.;
             const double Incidence=MountIncidenceRad+(Shape
                 ? SampleStationField(Shape,B2F_WING_STATIONS,Station,&B2F_WingSection::twist_geo_rad)
-                  + Ramp*SampleStationField(Shape,B2F_WING_STATIONS,Station,&B2F_WingSection::twist_elastic_rad)
+                  + Ramp*SampleStationField(Shape,B2F_WING_STATIONS,Station,&B2F_WingSection::twist_elastic_rad)*AeroTwistVisualGain
                 : Twist);
             const double ChordCm=ChordLen*MeshScale;
-            const double X=-U*ChordCm;
+            // Twist pivots about the *elastic axis* (spar line), not the LE: the
+            // inboard arm wing's diagonal + mid-chord spars sit ~0.30c aft of the
+            // LE, the unbraced hand wing twists about its LE spar. Pivoting here
+            // lets each strip wash out by dropping the nose AND sweeping the TE
+            // up-and-aft, instead of door-hinging the whole chord at the LE.
+            const double ElasticAxisC=0.30*(1.0-FMath::SmoothStep(0.20,0.70,V));
+            const double Xea=ChordCm*(ElasticAxisC-U);   // + toward LE, - toward TE, 0 at elastic axis
             // The root membrane is attached to the fuselage, not a free cup.
             const double Cup=Shape ? Camber*Ramp : Camber*FMath::SmoothStep(0.,.16,V);
             const double Z=4*U*(1-U)*Cup*ChordCm;
@@ -456,9 +475,10 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
                 Slope*=Ramp*(Shape[A].bend_m+Shape[B].bend_m<0.?AeroBendDownVisualGain:AeroBendVisualGain);
             }
             const double BendAngle=FMath::Atan(Slope);
-            const double SectionZ=X*FMath::Sin(Incidence)+Z*FMath::Cos(Incidence);
-            Vertices[I]=FVector(Leading*MeshScale
-                +X*FMath::Cos(Incidence)-Z*FMath::Sin(Incidence),
+            const double SectionZ=Xea*FMath::Sin(Incidence)+Z*FMath::Cos(Incidence);
+            const double PivotX=Leading*MeshScale-ElasticAxisC*ChordCm;
+            Vertices[I]=FVector(PivotX
+                +Xea*FMath::Cos(Incidence)-Z*FMath::Sin(Incidence),
                 R.Y*MeshScale-WingSide*SectionZ*FMath::Sin(BendAngle),
                 SectionZ*FMath::Cos(BendAngle)+Bend+R.Z*MeshScale);
             continue;
@@ -491,7 +511,141 @@ void UBorn2FlapWingMesh::ApplyShape(const B2F_WingSection* Shape, double MountIn
         Normals[I]=Normals[I].GetSafeNormal(SMALL_NUMBER,FVector::UpVector);
         Tangents[I]=FProcMeshTangent(FVector::VectorPlaneProject(FVector(-1,0,0),Normals[I]).GetSafeNormal(),WingSide<0);
     }
-    if(GetProcMeshSection(0)) UpdateMeshSection_LinearColor(0,Vertices,Normals,UV,Colours,Tangents);
+    // The GPU skin proxy renders from its own compute-written buffers; the CPU
+    // mesh upload is skipped when the GPU path is active (UProceduralMeshComponent
+    // hard-casts SceneProxy to FProceduralMeshSceneProxy in UpdateMeshSection).
+    if(GPUAttribs.Num() == 0 && GetProcMeshSection(0)) UpdateMeshSection_LinearColor(0,Vertices,Normals,UV,Colours,Tangents);
+}
+
+void UBorn2FlapWingMesh::BuildDeformAttributes()
+{
+    RestVerticesCm.Reset();
+    GPUAttribs.Reset();
+    const int32 N = RestVertices.Num();
+    RestVerticesCm.SetNum(N);
+    GPUAttribs.SetNum(N);
+
+    const double MeshScale = (WingDesign == 2 || WingDesign == 7) ? KestrelMeshScale
+                           : WingDesign == 6 ? MantaMeshScale
+                           : 1.0;
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector R = RestVertices[I];
+        double V, Leading, Trailing;
+        if (WingDesign == 7)
+        {
+            V = FMath::Clamp(FMath::Abs(R.Y) / FMath::Max(WingSpanLength, 1e-6), 0.0, 1.0);
+            const double AbsSpan = WingSpanOrigin + V * WingSpanLength;
+            Leading = SampleMembrane(MembraneLE, 13, AbsSpan);
+            Trailing = SampleMembrane(MembraneTE, 13, AbsSpan);
+        }
+        else
+        {
+            V = FMath::Clamp(FMath::Abs(R.Y) / (WingDesign==1 ? 95. : (WingDesign==2 || WingDesign==6 ? 100. : (WingDesign==3 ? TurtleFlipperSpan : 102.))), 0.0, 1.0);
+            const double FlipperHalfChord = TurtleFlipperRootChord * FMath::Sqrt(FMath::Max(0.0, 1.0 - 0.82*V*V));
+            const double Sweep = TurtleFlipperSweep(V);
+            Leading = WingDesign==3 ? Sweep+FlipperHalfChord
+                    : WingDesign==2 ? SampleMembrane(MembraneLE,13,V*100)
+                    : WingDesign==6 ? SampleMembrane(MantaLE,13,V*100)
+                    : 17.0 - 14.0*V;
+            Trailing = WingDesign==3 ? Sweep-FlipperHalfChord
+                     : WingDesign==2 ? SampleMembrane(MembraneTE,13,V*100)
+                     : WingDesign==6 ? SampleMembrane(MantaTE,13,V*100)
+                     : Leading - 47.0;
+        }
+        const double Chord = Trailing - Leading;
+        const double ChordLen = -Chord;
+        const double U = FMath::Clamp(ChordLen > 1e-6 ? (Leading - R.X) / ChordLen : 0.5, 0.0, 1.0);
+        RestVerticesCm[I] = FVector(R.X * MeshScale, R.Y * MeshScale, R.Z * MeshScale);
+        GPUAttribs[I] = FVector4f((float)U, (float)V, (float)(ChordLen * MeshScale), (float)(Leading * MeshScale));
+    }
+}
+
+FPrimitiveSceneProxy* UBorn2FlapWingMesh::CreateSceneProxy()
+{
+    if (RestVerticesCm.Num() == 0 || GPUAttribs.Num() != RestVertices.Num())
+        return UProceduralMeshComponent::CreateSceneProxy();
+
+    TArray<FVector> TangentX;
+    TangentX.SetNum(Tangents.Num());
+    for (int32 I = 0; I < Tangents.Num(); ++I)
+        TangentX[I] = Tangents[I].TangentX;
+
+    FBorn2FlapWingSkinCoeffs Coeffs;
+    Coeffs.NumVertices = RestVerticesCm.Num();
+    Coeffs.NumTriangles = Triangles.Num() / 3;
+    Coeffs.NumStations = B2F_WING_STATIONS;
+    Coeffs.Design = WingDesign;
+    Coeffs.Side = (float)WingSide;
+    Coeffs.MeshScale = (float)((WingDesign == 2 || WingDesign == 7) ? KestrelMeshScale : WingDesign == 6 ? MantaMeshScale : 1.0);
+    if (WingDesign == 2 || WingDesign == 6 || WingDesign == 7)
+    {
+        Coeffs.ElasticAxisC0 = 0.30f; Coeffs.ElasticAxisA = 0.20f; Coeffs.ElasticAxisB = 0.70f;
+    }
+    else
+    {
+        Coeffs.ElasticAxisC0 = 0.15f; Coeffs.ElasticAxisA = 0.15f; Coeffs.ElasticAxisB = 0.60f;
+    }
+    Coeffs.WingSpanOrigin = (float)WingSpanOrigin;
+    Coeffs.WingSpanLength = (float)WingSpanLength;
+    Coeffs.bArticulated = WingDesign == 7 ? 1.0f : 0.0f;
+
+    return new FBorn2FlapWingSceneProxy(this, RestVerticesCm, GPUAttribs, Triangles, UV, Colours, TangentX, Coeffs);
+}
+
+void UBorn2FlapWingMesh::UploadSkinCoeffs(const B2F_WingSection* Shape, double MountIncidenceRad, int32 NumStations)
+{
+    if (!Shape || GPUAttribs.Num() == 0 || !SceneProxy) return;
+    FBorn2FlapWingSceneProxy* Proxy = static_cast<FBorn2FlapWingSceneProxy*>(SceneProxy);
+
+    // The solver emits one aero station per configured strip (4..16). Read only the
+    // live count — reading all 16 when the solver produced fewer feeds the shader
+    // out-of-range garbage (the "camber twice the chord" runaway).
+    const int32 N = FMath::Clamp(NumStations, 1, (int32)B2F_WING_STATIONS);
+
+    FBorn2FlapWingSkinCoeffs Coeffs;
+    Coeffs.NumVertices = RestVerticesCm.Num();
+    Coeffs.NumTriangles = Triangles.Num() / 3;
+    Coeffs.NumStations = (uint32)N;
+    Coeffs.Design = WingDesign;
+    Coeffs.Side = (float)WingSide;
+    Coeffs.MountIncidenceRad = (float)MountIncidenceRad;
+
+    double MaxCamber = 0.0;
+    for (int32 I = 0; I < N; ++I) MaxCamber = FMath::Max(MaxCamber, FMath::Abs(Shape[I].camber));
+    for (int32 I = 0; I < N; ++I)
+    {
+        Coeffs.Stations[I] = FVector4f((float)Shape[I].bend_m, (float)Shape[I].twist_geo_rad, (float)Shape[I].twist_elastic_rad, (float)Shape[I].camber);
+        const float LoadNorm = MaxCamber > 1e-9 ? (float)(FMath::Abs(Shape[I].camber) / MaxCamber) : 0.0f;
+        Coeffs.StationAux[I] = FVector4f((float)Shape[I].span_fraction, LoadNorm, 0.0f, 0.0f);
+    }
+    for (int32 I = N; I < (int32)B2F_WING_STATIONS; ++I)
+    {
+        Coeffs.Stations[I] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+        Coeffs.StationAux[I] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    Coeffs.RootSpanFraction = (float)Shape[0].span_fraction;
+    Coeffs.MeshScale = (float)((WingDesign == 2 || WingDesign == 7) ? KestrelMeshScale : WingDesign == 6 ? MantaMeshScale : 1.0);
+    if (WingDesign == 2 || WingDesign == 6 || WingDesign == 7)
+    {
+        Coeffs.ElasticAxisC0 = 0.30f; Coeffs.ElasticAxisA = 0.20f; Coeffs.ElasticAxisB = 0.70f;
+    }
+    else
+    {
+        Coeffs.ElasticAxisC0 = 0.15f; Coeffs.ElasticAxisA = 0.15f; Coeffs.ElasticAxisB = 0.60f;
+    }
+    Coeffs.WingSpanOrigin = (float)WingSpanOrigin;
+    Coeffs.WingSpanLength = (float)WingSpanLength;
+    Coeffs.bArticulated = WingDesign == 7 ? 1.0f : 0.0f;
+
+    FBorn2FlapWingSceneProxy* P = Proxy;
+    ENQUEUE_RENDER_COMMAND(Born2FlapWingUpload)(
+        [P, Coeffs](FRHICommandListImmediate& RHICmdList)
+        {
+            if (P && P->IsValidForRender()) P->SetCoefficients(Coeffs);
+        });
 }
 void UBorn2FlapWingMesh::SetPaintTexture(UTexture2D* Texture)
 {

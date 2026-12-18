@@ -94,6 +94,16 @@ namespace Born2FlapGraphics
     BORN2FLAP_API void  ApplySurfSpray(float V);
     BORN2FLAP_API float GetSurfSpray();
 
+    // Volumetric cloud quality: a resolution + ray-march fidelity ladder
+    // independent of the master graphics tier, persisted in [Graphics]
+    // CloudQuality (0=Low..3=Epic). This drives r.VolumetricRenderTarget.Mode
+    // (quarter/half/full-resolution tracing + reconstruction) — the lever that
+    // removes cloud pixelation — plus the per-ray sample budget cap.
+    BORN2FLAP_API int32 LoadCloudQuality();
+    BORN2FLAP_API void  SaveCloudQuality(int32 Q);
+    BORN2FLAP_API void  ApplyCloudQuality(int32 Q);  // set CVars + cache live
+    BORN2FLAP_API int32 GetCloudQuality();           // cached read
+
     // Master wave-simulation toggle: gates BOTH the Niagara Fluids shallow-water
     // sim AND the GPU-WPO breaking-surf strip + foam/spray emitters. Persisted
     // in [Graphics] WaveSim (0/1), default ON. This is the "checkbox" that turns

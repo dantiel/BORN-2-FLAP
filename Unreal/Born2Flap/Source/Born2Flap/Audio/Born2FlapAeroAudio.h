@@ -32,6 +32,9 @@ struct FTelemetry {
     double stall_margin = 1.0;      // 1 far from stall, 0 stalled
     double wing_force = 0.0;        // 0..1 total per-strip |aero force| (audio drive)
     double wing_flutter = 0.0;      // 0..1 high-frequency force fluctuation (flow separation)
+    // gearbox drive (0 = servo bird / motor off)
+    double motor_rpm = 0.0;         // gearbox rotor RPM
+    double motor_load = 0.0;        // 0..1 gearbox motor torque load
     // perspective (listener-relative)
     double listener_distance = 5.0; // metres
     double listener_bearing = 0.0;  // rad, 0 = straight ahead
@@ -126,6 +129,10 @@ inline ui::FProps ComputeIntrinsic(const std::string& Voice, const FTelemetry& T
         SetNum(P, "gain", Clamp01(T.airspeed / 20.0) * Foliage);
         SetNum(P, "turbulence", Clamp01(0.15 + 0.7 * T.thermal_strength));
         SetNum(P, "brightness", 1.0);
+    } else if (Voice == "motor") {
+        SetNum(P, "motor_rpm", T.motor_rpm);
+        SetNum(P, "motor_load", Clamp01(T.motor_load));
+        SetNum(P, "gain", Clamp01(0.3 + 0.7 * Clamp01(T.motor_rpm / 4000.0)));
     }
     return P;
 }
@@ -145,17 +152,18 @@ inline ui::FProps Compute(const std::string& Voice, const FTelemetry& T) {
     return P;
 }
 
-// All five voices at once, in a fixed order matching the voice-name table below.
-inline void Mix(const FTelemetry& T, ui::FProps Out[5]) {
+// All six voices at once, in a fixed order matching the voice-name table below.
+inline void Mix(const FTelemetry& T, ui::FProps Out[6]) {
     Out[0] = Compute("wind", T);
     Out[1] = Compute("wing", T);
     Out[2] = Compute("servo_l", T);
     Out[3] = Compute("servo_r", T);
     Out[4] = Compute("leaves", T);
+    Out[5] = Compute("motor", T);
 }
 
 inline const char* const* VoiceNames() {
-    static const char* Names[5] = {"wind", "wing", "servo_l", "servo_r", "leaves"};
+    static const char* Names[6] = {"wind", "wing", "servo_l", "servo_r", "leaves", "motor"};
     return Names;
 }
 

@@ -5,6 +5,11 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Game/Born2FlapGameMode.h"
+#include "Game/Born2FlapPoiBeacon.h"
+#include "UI/Born2FlapI18n.h"
+#include "World/Born2FlapWeather.h"
+#include "Kismet/GameplayStatics.h"
+#include "InputCoreTypes.h"
 #include "CollisionShape.h"
 
 namespace
@@ -240,6 +245,9 @@ void ABorn2FlapFlightPawn::MarkResetEntryPoint()
     MarkedRespawnPos = Body->GetComponentLocation();
     MarkedRespawnRot = FRotator(0.f, Body->GetComponentRotation().Yaw, 0.f);
     bMarkedRespawnValid = true;
+    // Surface the mark as a selectable "last reset location" POI at the top of
+    // the F8/map list (the reset entry point becomes an ordinary POI choice).
+    UpsertRespawnPoi();
     EntryToastText = TEXT("RESPAWN POINT SET");
     if (GetWorld())
         EntryToastEnd = GetWorld()->GetTimeSeconds() + 3.0;
@@ -369,6 +377,9 @@ void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
         // exactly this coupling. Without it MMB-drag, Z/X and touch gestures
         // would update ChaseOrbit but never move the actual chase camera.
         CameraBoom->SetRelativeRotation(FRotator(ChaseOrbitPitch, ChaseOrbitYaw, 0));
+        // Page Up/Down raise/lower the chase lens without changing its angle:
+        // the boom's Z is its height above the bird (base 100 cm + offset).
+        CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 100.f + CameraHeightOffset));
         if (!bFlightTest && !bDesktopInputTest)
         {
             // The chase arm honours the persisted arm length, so zooming with
@@ -379,6 +390,19 @@ void ABorn2FlapFlightPawn::CalcCamera(float Dt,FMinimalViewInfo& Out)
             CameraBoom->TargetArmLength = FMath::Lerp(ChaseArmLength, FMath::Max(ChaseArmLength / RmbZoomFactor, 24.f), RmbZoomBlend);
         }
         Camera->GetCameraView(Dt,Out);
+    }
+
+    // Bird's-eye map overview: blend the normal view toward the top-down map
+    // camera. When fully blended (MapBlend == 1) the map is the whole view;
+    // returning to flight eases the same blend back to the prior perspective.
+    if (bMapViewOpen || MapBlend > 0.0001f)
+    {
+        FMinimalViewInfo MapView;
+        ComputeMapView(Dt, MapView);
+        const float A = FMath::Clamp(MapBlend, 0.f, 1.f);
+        Out.Location = FMath::Lerp(Out.Location, MapView.Location, A);
+        Out.Rotation = FQuat::Slerp(Out.Rotation.Quaternion(), MapView.Rotation.Quaternion(), A).Rotator();
+        Out.FOV = FMath::Lerp(Out.FOV, MapView.FOV, A);
     }
 }
 
@@ -542,6 +566,7 @@ void ABorn2FlapFlightPawn::ToggleAutoFollow()
 void ABorn2FlapFlightPawn::ResetCameraView()
 {
     ChaseOrbitYaw = 0.f; ChaseOrbitPitch = -12.f; ChaseArmLength = 480.f;
+    CameraHeightOffset = 0.f;
     GroundZoom = 1.f; GroundLookYaw = 0.f; GroundLookPitch = 0.f;
     ActorOrbitYaw = 0.f; ActorOrbitPitch = 0.f; ActorArmLength = 240.f;
     FpvCameraAngleDeg = 0.f; FpvCameraYawDeg = 0.f;
@@ -629,4 +654,488 @@ bool ABorn2FlapFlightPawn::CheckFlightCameras()
     ResetFlight();
     UE_LOG(LogTemp,Display,TEXT("FlightCameraTest %s: fixed last-landing anchor, gaze tracking, motion blur, body-mounted FPV and launch at new landing"),Pass ? TEXT("PASS") : TEXT("FAIL"));
     return Pass;
+}
+
+void ABorn2FlapFlightPawn::OpenMapView()
+{
+    if (bMapViewOpen || !Body)
+        return;
+    // Close any in-flight overlay so the map is the sole modal surface.
+    ClosePoiOverlay();
+
+    // Frame the whole level: the POI spread plus the bird's current position.
+    const FVector BirdLoc = Body->GetComponentLocation();
+    FVector2D Min(float(BirdLoc.X), float(BirdLoc.Y));
+    FVector2D Max = Min;
+    for (const FBorn2FlapPoi& P : POIs)
+    {
+        Min.X = FMath::Min(Min.X, float(P.Position.X));
+        Min.Y = FMath::Min(Min.Y, float(P.Position.Y));
+        Max.X = FMath::Max(Max.X, float(P.Position.X));
+        Max.Y = FMath::Max(Max.Y, float(P.Position.Y));
+    }
+    const FVector2D Center = (Min + Max) * 0.5f;
+    const FVector2D Size = Max - Min;
+    MapCenter = FVector(Center.X, Center.Y, 0.f);
+    // Height so the wider map axis fits the lens; clamp to a sane range.
+    MapHeight = FMath::Clamp(FMath::Max(Size.X, Size.Y) * 1.15f, 8000.f, 500000.f);
+    MapYaw = 0.f;
+    MapPitch = -90.f;
+    MapFocusPoi = -1;
+    bMapViewOpen = true;
+    MapBlendTarget = 1.f;
+    // Fresh map session: no selection yet, and the desktop drag state is clean.
+    bMapSelectionValid = false;
+    bMapMouseDown = bMapRightMouseDown = false;
+    bMapMouseDragged = false;
+    // Clear any stale flight-gesture tracking so the first map touch reads clean
+    // (the map shares GestureTracked/GesturePrev with UpdateTouchGestures, which
+    // is gated off while the map is open).
+    GestureTracked[0] = GestureTracked[1] = false;
+    MapTouchDragged[0] = MapTouchDragged[1] = false;
+
+    SpawnMapBeacons();
+    SpawnMapMarkers();
+    // Readable ground: hide volumetric clouds and flatten fog while the map is up.
+    if (ABorn2FlapWeather* Weather = Cast<ABorn2FlapWeather>(UGameplayStatics::GetActorOfClass(GetWorld(), ABorn2FlapWeather::StaticClass())))
+        Weather->SetMapMode(true);
+
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        PC->bShowMouseCursor = true;
+        FInputModeGameAndUI Mode;
+        Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        Mode.SetHideCursorDuringCapture(false);
+        PC->SetInputMode(Mode);
+        PC->FlushPressedKeys();
+    }
+}
+
+void ABorn2FlapFlightPawn::CloseMapView()
+{
+    if (!bMapViewOpen)
+        return;
+    bMapViewOpen = false;
+    MapBlendTarget = 0.f;
+    GestureTracked[0] = GestureTracked[1] = false;
+    MapTouchDragged[0] = MapTouchDragged[1] = false;
+    ClearMapBeacons();
+    ClearMapMarkers();
+    // Restore the weather profile (clouds + fog) now that the map is gone.
+    if (ABorn2FlapWeather* Weather = Cast<ABorn2FlapWeather>(UGameplayStatics::GetActorOfClass(GetWorld(), ABorn2FlapWeather::StaticClass())))
+        Weather->SetMapMode(false);
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        PC->bShowMouseCursor = false;
+        PC->SetInputMode(FInputModeGameOnly());
+        PC->FlushPressedKeys();
+    }
+}
+
+void ABorn2FlapFlightPawn::MapSelectPoi(int32 Index)
+{
+    if (!bMapViewOpen || POIs.IsEmpty())
+        return;
+    Index = FMath::Clamp(Index, 0, POIs.Num() - 1);
+    MapFocusPoi = Index;
+    MapCenter = POIs[Index].Position;
+    // Brighten the focused POI beacon so the jump is visible from above.
+    for (int32 I = 0; I < MapBeacons.Num(); ++I)
+        if (MapBeacons[I].IsValid())
+            MapBeacons[I]->SetSelected(I == Index);
+}
+
+void ABorn2FlapFlightPawn::MapRelocateTo(const FVector& WorldPos)
+{
+    if (!bMapViewOpen)
+        return;
+    MapFocusPoi = -1;
+    MapCenter = WorldPos; // keep the map centred on the relocated bird
+    // Snap to ground + clearance so the bird rests where the player clicked.
+    FVector Spawn = WorldPos;
+    if (const ABorn2FlapGameMode* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
+    {
+        const double G = GM->GroundHeight(WorldPos.X, WorldPos.Y);
+        Spawn.Z = float(G + 80.0);
+    }
+    else
+    {
+        Spawn.Z += 80.0;
+    }
+    MapTeleportPos = Spawn;
+    MapTeleportRot = FRotator(0.f, Body ? float(Body->GetComponentRotation().Yaw) : 0.f, 0.f);
+    bMapTeleportPending = true;
+    ResetFlight();
+}
+
+void ABorn2FlapFlightPawn::MapSelectPosition(const FVector& WorldPos)
+{
+    if (!bMapViewOpen)
+        return;
+    MapFocusPoi = -1;
+    bMapSelectionValid = true;
+    MapSelectedPos = WorldPos;
+    // Move (or spawn) the highlight marker to the selected spot.
+    if (MapSelectionMarker.IsValid())
+    {
+        MapSelectionMarker->SetActorLocation(WorldPos);
+    }
+    else
+    {
+        SpawnMapMarkers();
+    }
+}
+
+void ABorn2FlapFlightPawn::MapFlyToSelection()
+{
+    if (!bMapViewOpen || !bMapSelectionValid)
+        return;
+    MapRelocateTo(MapSelectedPos);
+    CloseMapView();
+}
+
+void ABorn2FlapFlightPawn::MapSetResetAtSelection()
+{
+    if (!bMapViewOpen || !bMapSelectionValid)
+        return;
+    MarkedRespawnPos = MapSelectedPos;
+    if (const ABorn2FlapGameMode* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
+        MarkedRespawnPos.Z = float(GM->GroundHeight(MapSelectedPos.X, MapSelectedPos.Y) + 80.0);
+    MarkedRespawnRot = FRotator(0.f, Body ? float(Body->GetComponentRotation().Yaw) : 0.f, 0.f);
+    bMarkedRespawnValid = true;
+    UpsertRespawnPoi();
+    EntryToastText = TEXT("RESPAWN POINT SET");
+    if (GetWorld())
+        EntryToastEnd = GetWorld()->GetTimeSeconds() + 3.0;
+}
+
+void ABorn2FlapFlightPawn::SpawnMapMarkers()
+{
+    UWorld* World = GetWorld();
+    if (!World || !Body)
+        return;
+    // Live bird ("the pilot in game"): a cyan highlight circle under the bird so
+    // it stays findable from altitude — no glowing blob, just the actual bird.
+    if (!MapBirdMarker.IsValid())
+    {
+        if (ABorn2FlapPoiBeacon* M = World->SpawnActor<ABorn2FlapPoiBeacon>(
+                ABorn2FlapPoiBeacon::StaticClass(), Body->GetComponentLocation(), FRotator::ZeroRotator))
+        {
+            M->Initialize(TEXT(""), Body->GetComponentLocation());
+            M->SetMarkerColor(FLinearColor(0.35f, 0.95f, 1.f)); // cyan
+            M->SetMarkerRadius(1000.f);
+            MapBirdMarker = M;
+        }
+    }
+    // Selection preview marker.
+    if (!MapSelectionMarker.IsValid() && bMapSelectionValid)
+    {
+        if (ABorn2FlapPoiBeacon* M = World->SpawnActor<ABorn2FlapPoiBeacon>(
+                ABorn2FlapPoiBeacon::StaticClass(), MapSelectedPos, FRotator::ZeroRotator))
+        {
+            M->Initialize(TEXT(""), MapSelectedPos);
+            M->SetMarkerColor(FLinearColor(1.f, 0.95f, 0.4f)); // warm highlight
+            M->SetMarkerRadius(1200.f);
+            MapSelectionMarker = M;
+        }
+    }
+}
+
+void ABorn2FlapFlightPawn::ClearMapMarkers()
+{
+    if (MapBirdMarker.IsValid())
+        MapBirdMarker->Destroy();
+    if (MapSelectionMarker.IsValid())
+        MapSelectionMarker->Destroy();
+    MapBirdMarker.Reset();
+    MapSelectionMarker.Reset();
+}
+
+void ABorn2FlapFlightPawn::ComputeMapView(float Dt, FMinimalViewInfo& Out)
+{
+    // Drift the map centre toward the focused POI (static when free, -1).
+    FVector Target = MapCenter;
+    if (MapFocusPoi >= 0 && POIs.IsValidIndex(MapFocusPoi))
+        Target = POIs[MapFocusPoi].Position;
+    MapCenter = FMath::VInterpTo(MapCenter, Target, Dt, 8.f);
+    MapCenter.Z = 0.f;
+
+    // Orbit camera: pivot on the ground plane, camera out at MapHeight along
+    // the view ray. Pitch -90 looks straight down (classic top-down); tilting
+    // toward the horizon lets you look across the landscape.
+    const FRotator CamRot(MapPitch, MapYaw, 0.f);
+    Out.Location = MapCenter - CamRot.Vector() * MapHeight;
+    Out.Rotation = CamRot;
+    Out.FOV = 70.f;
+}
+
+void ABorn2FlapFlightPawn::TickMapView(float Dt)
+{
+    if (!bMapViewOpen)
+        return;
+    APlayerController* PC = Cast<APlayerController>(GetController());
+    if (!PC)
+        return;
+    // The highlight circle tracks the live bird (the "pilot") while the map is up.
+    if (MapBirdMarker.IsValid() && Body)
+        MapBirdMarker->SetActorLocation(Body->GetComponentLocation());
+    // Mobile: pan / pinch-zoom / tap-to-select via raw touch. Desktop navigation
+    // (drag / wheel / right-drag / click) lives in UpdateMapMouseNavigation —
+    // GetInputTouchState is a no-op on desktop, so both paths never double-fire.
+    UpdateMapTouch(Dt, PC);
+    UpdateMapMouseNavigation(Dt, PC);
+}
+
+// Mobile map navigation: one-finger drag pans, a two-finger symmetric pinch
+// zooms, a two-finger shared drag pans, and a clean tap selects the touched
+// terrain. Reuses GestureTracked/GesturePrev for finger tracking while the map
+// is open (the flight gesture handler is gated off there).
+void ABorn2FlapFlightPawn::UpdateMapTouch(float Dt, APlayerController* PC)
+{
+    (void)Dt;
+    if (!PC)
+        return;
+
+    float X[2] = { 0.f, 0.f }, Y[2] = { 0.f, 0.f };
+    bool Down[2] = { false, false };
+    PC->GetInputTouchState(ETouchIndex::Touch1, X[0], Y[0], Down[0]);
+    PC->GetInputTouchState(ETouchIndex::Touch2, X[1], Y[1], Down[1]);
+
+    int32 VW = 0, VH = 0;
+    PC->GetViewportSize(VW, VH);
+    if (VW <= 0 || VH <= 0)
+        return;
+    const float InvW = 1.f / VW, InvH = 1.f / VH;
+
+    FVector2D Cur[2];
+    FVector2D Delta[2] = { FVector2D::ZeroVector, FVector2D::ZeroVector };
+    bool Moved[2] = { false, false };
+
+    for (int32 I = 0; I < 2; ++I)
+    {
+        X[I] *= InvW;
+        Y[I] *= InvH;
+        Cur[I] = FVector2D(X[I], Y[I]);
+        if (Down[I] && !GestureTracked[I])
+        {
+            GestureTracked[I] = true;
+            GesturePrev[I] = Cur[I];
+            MapTouchStart[I] = Cur[I];
+            MapTouchDragged[I] = false;
+        }
+        else if (!Down[I] && GestureTracked[I])
+        {
+            GestureTracked[I] = false;
+            // Clean tap (no meaningful drag) → select the touched terrain.
+            if (!MapTouchDragged[I])
+            {
+                FVector WorldOrigin, WorldDir;
+                if (PC->DeprojectScreenPositionToWorld(X[I] * VW, Y[I] * VH, WorldOrigin, WorldDir))
+                {
+                    FCollisionQueryParams Query(SCENE_QUERY_STAT(MapClick), true, this);
+                    FHitResult Hit;
+                    if (GetWorld()->LineTraceSingleByChannel(Hit, WorldOrigin, WorldOrigin + WorldDir * 2000000.f, ECC_Visibility, Query))
+                        MapSelectPosition(Hit.Location);
+                }
+            }
+        }
+        else if (Down[I] && GestureTracked[I])
+        {
+            Delta[I] = Cur[I] - GesturePrev[I];
+            if (Delta[I].SizeSquared() > 1e-7f)
+            {
+                Moved[I] = true;
+                MapTouchDragged[I] = true;
+            }
+            GesturePrev[I] = Cur[I];
+        }
+    }
+
+    const int32 ActiveCount = (GestureTracked[0] ? 1 : 0) + (GestureTracked[1] ? 1 : 0);
+
+    FVector2D Pan = FVector2D::ZeroVector;
+    if (ActiveCount == 1)
+    {
+        Pan = Moved[0] ? Delta[0] : (Moved[1] ? Delta[1] : FVector2D::ZeroVector);
+    }
+    else if (ActiveCount == 2)
+    {
+        if (Moved[0] && Moved[1])
+        {
+            // Symmetric pinch zooms; the shared mid-point motion pans.
+            const float NewDist = (Cur[0] - Cur[1]).Size();
+            const float OldDist = ((Cur[0] - Delta[0]) - (Cur[1] - Delta[1])).Size();
+            const float Pinch = NewDist - OldDist;   // + = spread (zoom in)
+            MapHeight = FMath::Clamp(MapHeight * (1.f - Pinch * 3.f), 4000.f, 600000.f);
+            Pan = (Delta[0] + Delta[1]) * 0.5f;
+        }
+        else if (Moved[0] || Moved[1])
+        {
+            Pan = Moved[0] ? Delta[0] : Delta[1];
+        }
+    }
+
+    if (!Pan.IsNearlyZero())
+    {
+        // Grab-and-pull: the world under the finger follows it, so MapCenter
+        // translates opposite the drag. World span of the lens at FOV 70°
+        // scales with MapHeight (the orbit distance) and the aspect ratio.
+        const float VFovRad = FMath::DegreesToRadians(70.f);
+        const float VSpan = 2.f * MapHeight * FMath::Tan(VFovRad * 0.5f);
+        const float HSpan = VSpan * (float(VW) / float(VH));
+        const FRotator CamRot(MapPitch, MapYaw, 0.f);
+        const FVector GroundRight = FVector(CamRot.RotateVector(FVector::RightVector).X,
+                                             CamRot.RotateVector(FVector::RightVector).Y, 0.f).GetSafeNormal();
+        const FVector GroundUp    = FVector(CamRot.RotateVector(FVector::UpVector).X,
+                                             CamRot.RotateVector(FVector::UpVector).Y, 0.f).GetSafeNormal();
+        const FVector WorldDelta = -GroundRight * (Pan.X * HSpan) + GroundUp * (Pan.Y * VSpan);
+        MapCenter.X += WorldDelta.X;
+        MapCenter.Y += WorldDelta.Y;
+        MapCenter.Z = 0.f;
+    }
+}
+
+// Desktop map navigation: left-drag pans, mouse wheel zooms, right-drag rotates,
+// and a clean left-click selects the terrain (mirrors the mobile gestures).
+void ABorn2FlapFlightPawn::UpdateMapMouseNavigation(float Dt, APlayerController* PC)
+{
+    (void)Dt;
+    if (!PC)
+        return;
+
+    int32 VW = 0, VH = 0;
+    PC->GetViewportSize(VW, VH);
+    if (VW <= 0 || VH <= 0)
+        return;
+
+    float MX = 0.f, MY = 0.f;
+    PC->GetMousePosition(MX, MY);
+    const FVector2D Cur(MX, MY);
+
+    // Normalized pan: translate MapCenter by the on-screen delta, scaled to the
+    // world span of the top-down lens (same maths as UpdateMapTouch).
+    auto PanBy = [&](const FVector2D& PanNorm)
+    {
+        const float VFovRad = FMath::DegreesToRadians(70.f);
+        const float VSpan = 2.f * MapHeight * FMath::Tan(VFovRad * 0.5f);
+        const float HSpan = VSpan * (float(VW) / float(VH));
+        const FRotator CamRot(MapPitch, MapYaw, 0.f);
+        const FVector GroundRight = FVector(CamRot.RotateVector(FVector::RightVector).X,
+                                             CamRot.RotateVector(FVector::RightVector).Y, 0.f).GetSafeNormal();
+        const FVector GroundUp    = FVector(CamRot.RotateVector(FVector::UpVector).X,
+                                             CamRot.RotateVector(FVector::UpVector).Y, 0.f).GetSafeNormal();
+        const FVector WorldDelta = -GroundRight * (PanNorm.X * HSpan) + GroundUp * (PanNorm.Y * VSpan);
+        MapCenter.X += WorldDelta.X;
+        MapCenter.Y += WorldDelta.Y;
+        MapCenter.Z = 0.f;
+    };
+
+    const bool bLmbDown = PC->IsInputKeyDown(EKeys::LeftMouseButton);
+    const bool bRmbDown = PC->IsInputKeyDown(EKeys::RightMouseButton);
+
+    // Left-drag pans; a clean left-click selects (no drag).
+    if (bLmbDown && !bMapMouseDown)
+    {
+        bMapMouseDown = true;
+        bMapMouseDragged = false;
+        MapMousePrev = Cur;
+    }
+    else if (bLmbDown && bMapMouseDown)
+    {
+        const FVector2D Delta = Cur - MapMousePrev;
+        if (Delta.SizeSquared() > 25.f) // a few px of slop before it is a drag
+            bMapMouseDragged = true;
+        if (bMapMouseDragged)
+            PanBy(FVector2D(Delta.X / VW, Delta.Y / VH));
+        MapMousePrev = Cur;
+    }
+    else if (!bLmbDown && bMapMouseDown)
+    {
+        bMapMouseDown = false;
+        if (!bMapMouseDragged)
+        {
+            FVector WorldOrigin, WorldDir;
+            if (PC->DeprojectScreenPositionToWorld(MX, MY, WorldOrigin, WorldDir))
+            {
+                FCollisionQueryParams Query(SCENE_QUERY_STAT(MapClick), true, this);
+                FHitResult Hit;
+                if (GetWorld()->LineTraceSingleByChannel(Hit, WorldOrigin, WorldOrigin + WorldDir * 2000000.f, ECC_Visibility, Query))
+                    MapSelectPosition(Hit.Location);
+            }
+        }
+        bMapMouseDragged = false;
+    }
+
+    // Right-drag spins the view around the vertical axis (yaw only).
+    if (bRmbDown && !bMapRightMouseDown)
+    {
+        bMapRightMouseDown = true;
+        MapRightMousePrev = Cur;
+    }
+    else if (bRmbDown && bMapRightMouseDown)
+    {
+        MapYaw += (Cur - MapRightMousePrev).X * 0.25f;
+        MapRightMousePrev = Cur;
+    }
+    else if (!bRmbDown && bMapRightMouseDown)
+    {
+        bMapRightMouseDown = false;
+    }
+
+    // Middle-drag orbits like first-person mouse-look, centred on the ground
+    // pivot: horizontal drag spins (yaw), vertical drag tilts the camera
+    // between top-down (-90°) and a shallow angle looking across the terrain.
+    const bool bMmbDown = PC->IsInputKeyDown(EKeys::MiddleMouseButton);
+    if (bMmbDown && !bMapMiddleMouseDown)
+    {
+        bMapMiddleMouseDown = true;
+        MapMiddleMousePrev = Cur;
+    }
+    else if (bMmbDown && bMapMiddleMouseDown)
+    {
+        const FVector2D Delta = Cur - MapMiddleMousePrev;
+        MapYaw += Delta.X * 0.25f;
+        MapPitch = FMath::Clamp(MapPitch - Delta.Y * 0.25f, -90.f, -12.f);
+        MapMiddleMousePrev = Cur;
+    }
+    else if (!bMmbDown && bMapMiddleMouseDown)
+    {
+        bMapMiddleMouseDown = false;
+    }
+
+    // Mouse wheel zooms in/out.
+    if (PC->WasInputKeyJustPressed(EKeys::MouseScrollUp))
+        MapHeight = FMath::Clamp(MapHeight * 0.85f, 4000.f, 600000.f);
+    if (PC->WasInputKeyJustPressed(EKeys::MouseScrollDown))
+        MapHeight = FMath::Clamp(MapHeight / 0.85f, 4000.f, 600000.f);
+}
+
+void ABorn2FlapFlightPawn::SpawnMapBeacons()
+{
+    ClearMapBeacons();
+    UWorld* World = GetWorld();
+    if (!World)
+        return;
+    for (int32 I = 0; I < POIs.Num(); ++I)
+    {
+        FString Label = Born2Flap::I18n::T(POIs[I].Key);
+        if (POIs[I].Number > 0)
+            Label += TEXT(" ") + FString::FromInt(POIs[I].Number);
+        ABorn2FlapPoiBeacon* Beacon = World->SpawnActor<ABorn2FlapPoiBeacon>(
+            ABorn2FlapPoiBeacon::StaticClass(), POIs[I].Position, FRotator::ZeroRotator);
+        if (Beacon)
+        {
+            Beacon->Initialize(Label, POIs[I].Position);
+            Beacon->SetSelected(I == SelectedPoi);
+            MapBeacons.Add(Beacon);
+        }
+    }
+}
+
+void ABorn2FlapFlightPawn::ClearMapBeacons()
+{
+    for (TWeakObjectPtr<ABorn2FlapPoiBeacon>& B : MapBeacons)
+        if (B.IsValid())
+            B->Destroy();
+    MapBeacons.Reset();
 }

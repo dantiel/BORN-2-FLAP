@@ -62,10 +62,10 @@ data SectionProfile = SectionProfile
 defaultBirdArmSection :: SectionProfile
 defaultBirdArmSection = SectionProfile
   { spRestCamber = 0.030
-  , spReflex = 0.15
-  , spMembraneK = 0.010
-  , spCamberCap = 0.008
-  , spMembraneTau = 0.025
+  , spReflex = 0.05
+  , spMembraneK = 0.020
+  , spCamberCap = 0.010
+  , spMembraneTau = 0.055
   }
 
 -- | Bird handwing (outboard): lower built-in camber (thin, flatter primaries),
@@ -76,10 +76,10 @@ defaultBirdArmSection = SectionProfile
 defaultBirdHandSection :: SectionProfile
 defaultBirdHandSection = SectionProfile
   { spRestCamber = 0.016
-  , spReflex = 0.40
-  , spMembraneK = 0.030
-  , spCamberCap = 0.028
-  , spMembraneTau = 0.018
+  , spReflex = 0.15
+  , spMembraneK = 0.045
+  , spCamberCap = 0.050
+  , spMembraneTau = 0.040
   }
 
 -- | Zero-lift angle shift from camber [rad]. Thin-airfoil theory: a cambered
@@ -96,8 +96,16 @@ zeroLiftAngle camber = -2.0 * camber
 sectionPitchMomentCoeff :: Double -> Double -> Double
 sectionPitchMomentCoeff camber reflex =
   let momentK = pi
-      trim = clamp01 reflex
-  in -momentK * camber * (1.0 - trim)
+      -- Reflex 0..1 trims the camber nose-down moment toward neutral (reflex = 1
+      -- -> Cm = 0). Past neutral (reflex > 1) the reflexed trailing edge is a
+      -- tail-like upward-deflected flap: its nose-up Cm scales with the excess
+      -- reflex deflection and is INDEPENDENT of camber. This is why a flat but
+      -- strongly reflexed root still produces real aerodynamic downforce (a tail
+      -- moment) instead of vanishing when camber ~ 0 near the shoulder.
+      trim = max 0 reflex
+      camberTerm = -momentK * camber * (1.0 - min 1.0 trim)
+      reflexTerm = 0.3 * max 0 (trim - 1.0)
+  in camberTerm + reflexTerm
 
 -- | Chordwise offset of the aerodynamic centre from the *effective* torsional
 -- axis, as a fraction of chord, at a given span fraction. Thin-airfoil AC sits

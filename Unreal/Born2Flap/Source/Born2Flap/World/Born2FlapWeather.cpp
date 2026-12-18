@@ -1,6 +1,7 @@
 #include "World/Born2FlapWeather.h"
 #include "World/Born2FlapBayTerrain.h"
 #include "Game/Born2FlapGameMode.h"
+#include "Rendering/Born2FlapGraphics.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -27,6 +28,7 @@
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
 #include "Engine/TextureRenderTargetVolume.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Rendering/Born2FlapWindField.h"
 #include "Rendering/Born2FlapGraphics.h"
 #include "Water/Born2FlapSurf.h"
@@ -76,6 +78,28 @@ void ABorn2FlapWeather::Configure(const FString& InLevel,const FBorn2FlapConditi
     Conditions=Born2FlapWeather::Validate(Level,InConditions);
     bApplied=false;
 }
+void ABorn2FlapWeather::SetMapMode(bool bInMapMode)
+{
+    bMapMode=bInMapMode;
+    RefreshCloudAndFog();
+}
+void ABorn2FlapWeather::RefreshCloudAndFog()
+{
+    if(!GetWorld()) return;
+    const auto& W=Born2FlapWeather::Profile(Conditions.Weather);
+    const auto& Ssn=Born2FlapWeather::Season(Conditions.Season);
+    // Volumetric clouds: hidden entirely while the map is open, otherwise the
+    // normal weather rule (mirrors Apply()).
+    Clouds->SetVisibility(!bMapMode && W.Cloud>.04f);
+    // Exponential height fog: near-zero density in map mode so the ground stays
+    // readable; otherwise the weather+season density (mirrors Apply()).
+    const float FogDensity=bMapMode ? .0001f : FMath::Max(0.f,W.Fog+Ssn.FogBias);
+    for(TActorIterator<AActor> It(GetWorld());It;++It)
+    {
+        TInlineComponentArray<UExponentialHeightFogComponent*> Fogs(*It);
+        for(auto* Fog:Fogs) Fog->SetFogDensity(FogDensity);
+    }
+}
 void ABorn2FlapWeather::Apply()
 {
     const auto& W=Born2FlapWeather::Profile(Conditions.Weather);
@@ -97,16 +121,29 @@ void ABorn2FlapWeather::Apply()
     const FLinearColor BaseLight=D.Night ? FLinearColor(.52f,.67f,1.f) :
         ((D.Id==TEXT("dawn") || D.Id==TEXT("sunset")) ? (bWinter ? FLinearColor(.82f,.68f,.92f) : FLinearColor(1.f,.64f,.36f)) : (bWinter ? FLinearColor(.88f,.94f,1.f) : FLinearColor(1.f,.94f,.84f)));
     const FLinearColor LightColor(BaseLight.R*Ssn.LightTint.R,BaseLight.G*Ssn.LightTint.G,BaseLight.B*Ssn.LightTint.B);
-    // Hard direct shadows must never swallow sheltered ground — on any level.
-    // The sun is photometric (70-100 klux) while the skylight is a small
-    // multiplier; a 30000:1 direct:ambient ratio turns every shadow into pure
-    // black once auto-exposure listens to the bright sky. Lift the ambient
-    // (skylight) floor hard, widen the sun penumbra, and more still as the
-    // sun sinks, so shadowed areas stay readable even under canopy.
+    // Balance direct sun against ambient so shadows read as shaded ground, not
+    // black cut-outs — but keep the fill in check: the original over-correction
+    // (skylight floor 32, 5x GI, bright fog inscatter) white-washed distance and
+    // washed the shadows out to grey. The fill now sits lower (harder shadow
+    // edges, more modelling contrast) while the penumbra still widens as the sun
+    // sinks so low-angle light never turns into hard black silhouettes.
     const float SunElevation=D.Elevation+Ssn.SunElevation;
     const float LowSun=FMath::Clamp(1.f-SunElevation/32.f,0.f,1.f);
-    const float AmbientFill=3.2f+1.5f*LowSun;
-    const float SoftAngle=FMath::Lerp(2.2f,4.2f,LowSun);
+    // Overcast sky = diffuse light. A broad cloud deck scatters the sun disc
+    // into a wide soft source (large penumbra) and its own light fills the
+    // shadow side, so shadows read as half-shadow — never hard black cut-outs.
+    // Thick cloud/rain/snow push this almost to a flat, shadowless light.
+    const float Cloudy=FMath::Clamp(W.Cloud,0.f,1.f);
+    const float AmbientFill=26.0f+9.0f*LowSun+11.0f*Cloudy;
+    const float SunScale=0.22f;
+    const float SunIntensity=D.Lux*W.Sunlight*Ssn.SunLux*SunScale;
+    // Wider base penumbra (softer edges in full sun) + a cloud-scaled spread.
+    const float SoftAngle=FMath::Lerp(10.0f,18.0f,LowSun)+10.0f*Cloudy;
+    // Desert canyon (Yunsha) needs extra ambient: bright sand bounces a lot of
+    // light back into the gorge, yet its clear low-humidity sky scatters little,
+    // so the raw sky capture reads dim next to the blinding sun. A per-level
+    // lift keeps the gorge floor out of pitch black without flattening the rest.
+    const float LevelAmbient=Level==TEXT("Yunsha") ? 2.2f : 1.0f;
     bool bFogFound=false;
     int32 SunCount=0;
     for(TActorIterator<AActor> It(GetWorld());It;++It)
@@ -126,20 +163,34 @@ void ABorn2FlapWeather::Apply()
             }
             Sun->SetMobility(EComponentMobility::Movable);
             Sun->SetWorldRotation(SunRotation);
-            Sun->SetIntensity(D.Lux*W.Sunlight*Ssn.SunLux);
+            Sun->SetIntensity(SunIntensity);
             Sun->SetLightColor(LightColor);
             Sun->SetLightSourceSoftAngle(SoftAngle);
             ++SunCount;
             UE_LOG(LogTemp, Warning, TEXT("WEATHERDBG sun-set %s rot=%s int=%.1f"),
                 *Sun->GetOwner()->GetName(), *SunRotation.ToString(),
-                D.Lux*W.Sunlight*Ssn.SunLux);
+                SunIntensity);
         }
         TInlineComponentArray<USkyLightComponent*> Skies(*It);
         for(auto* Sky:Skies)
         {
             Sky->SetMobility(EComponentMobility::Movable);
             Sky->SetRealTimeCapture(true);
-            Sky->SetIntensity((D.Night ? 1.f : AmbientFill)*Ssn.SkyIntensity);
+            // The lower hemisphere defaults to solid black (the "ground blocks the
+            // sky" planet model), so sheltered ground reads pitch-dark even under a
+            // bright sky. Disable it: the lower hemisphere then approximates the
+            // sky's own bounce -- the "reflected from clouds and everything" fill
+            // that softens every shadow instead of cutting it to black.
+            Sky->bLowerHemisphereIsBlack=false;
+            Sky->MarkRenderStateDirty();
+            const float SkyI=(D.Night ? 1.f : AmbientFill*LevelAmbient)*Ssn.SkyIntensity;
+            Sky->SetIntensity(SkyI);
+            // Lumen routes the skylight's GI (indirect) contribution through the
+            // surface cache; a separate multiplier lifts that path so the sky's
+            // own light + cloud/everything bounce actually reach shadowed ground.
+            Sky->SetIndirectLightingIntensity(D.Night ? 1.f : (Level==TEXT("Yunsha") ? 2.0f : 1.5f));
+            UE_LOG(LogTemp, Warning, TEXT("WEATHERDBG skylight-set %s int=%.1f"),
+                *Sky->GetOwner()->GetName(), SkyI);
         }
         TInlineComponentArray<UExponentialHeightFogComponent*> Fogs(*It);
         for(auto* Fog:Fogs)
@@ -147,7 +198,7 @@ void ABorn2FlapWeather::Apply()
             bFogFound=true;
             Fog->SetFogDensity(FMath::Max(0.f,W.Fog+Ssn.FogBias));
             Fog->SetFogHeightFalloff(W.Id==TEXT("mist") ? .08f : .25f);
-            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.08f,.12f,.23f) : (Level==TEXT("Yunsha") && Conditions.Season==TEXT("dry") ? FLinearColor(.67f,.49f,.30f) : FLinearColor(.57f,.66f,.73f)));
+            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.08f,.12f,.23f) : (Level==TEXT("Yunsha") && Conditions.Season==TEXT("dry") ? FLinearColor(.60f,.44f,.26f) : FLinearColor(.45f,.52f,.60f)));
             Fog->SetVolumetricFog(true);
         }
         // The authored cloud props must not survive a clear-weather selection.
@@ -191,14 +242,14 @@ void ABorn2FlapWeather::Apply()
     // drags the adaptation down into black shadows. The wide EV window still
     // bounds the result.
     S.bOverride_AutoExposureLowPercent=S.bOverride_AutoExposureHighPercent=true;
-    S.AutoExposureLowPercent=40.f;
-    S.AutoExposureHighPercent=70.f;
+    S.AutoExposureLowPercent=20.f;
+    S.AutoExposureHighPercent=65.f;
     if(D.Night)
     {
         // Night keeps the histogram (the dark sky no longer drags the
         // adaptation) inside a wide window — moonlit moods still adapt.
         S.AutoExposureBias=0.f;
-        const float EVMin=EV-5.f;
+        const float EVMin=EV-3.f;
         const float EVMax=EV+1.f;
         S.AutoExposureMinBrightness=Range && Range->GetInt() ? EVMin : FMath::Pow(2.f,EVMin);
         S.AutoExposureMaxBrightness=Range && Range->GetInt() ? EVMax : FMath::Pow(2.f,EVMax);
@@ -211,24 +262,35 @@ void ABorn2FlapWeather::Apply()
         // and no material emissive floor (2.0-2.4 HDR) could lift it. The
         // histogram band is now measured on the mid-tones (see LowPercent/
         // HighPercent above), which keeps the adaptation on the ground/water
-        // instead of the sky. A small sun-scaled bias remains for noon's
-        // residual glitter, but the mid-tone band does the heavy lifting.
-        const float EVMin=EV-6.f;
-        const float EVMax=EV+0.5f;
+        // instead of the sky. A constant mild bias keeps the ground lifted
+        // without a sun-elevation swing that intermittently darkens the sky
+        // and washes out noon. The mid-tone band still does the heavy lifting.
+        const float EVMin=EV-3.f;
+        const float EVMax=EV+1.0f;
         S.AutoExposureMinBrightness=Range && Range->GetInt() ? EVMin : FMath::Pow(2.f,EVMin);
         S.AutoExposureMaxBrightness=Range && Range->GetInt() ? EVMax : FMath::Pow(2.f,EVMax);
-        S.AutoExposureBias=0.75f*FMath::Clamp(SunElevation/30.f,0.f,1.f);
+        S.AutoExposureBias=0.05f;
     }
     // TEMP DIAGNOSTIC (black-water): expose the adaptation window so the
     // live game log reveals where the histogram actually lands.
     UE_LOG(LogTemp, Warning, TEXT("WEATHERDBG exposure ev=%.2f night=%d bias=%.2f suns=%d"),
         EV, D.Night ? 1 : 0, S.AutoExposureBias, SunCount);
     // Global ambient floor: multiply the Lumen GI contribution on every level
-    // so direct sun shadowing never blacks out the ground under canopies.
-    // Night keeps a smaller lift to preserve its mood within the exposure
-    // window.
+    // so sky + cloud bounce and everything-reflected light fill out the direct
+    // sun's shadows instead of leaving black cut-outs under canopies. The
+    // multiplier was pulled back from 5x to ~3.5x so distance reads as modelled
+    // air, not a flat white sheet, and shadows keep their edge. Night needs the
+    // largest lift (its exposure window sits 8+ stops below noon).
     S.bOverride_IndirectLightingIntensity=true;
-    S.IndirectLightingIntensity=D.Night?1.4f:1.8f;
+    S.IndirectLightingIntensity=D.Night?5.0f:(Level==TEXT("Yunsha")?4.0f:3.5f);
+    // Lumen skylight leaking is a POST-PROCESS setting, not the r.Lumen.SkylightLeaking
+    // CVar (that CVar does not exist — the graphics ladder writes a no-op). It is the
+    // "sky light seeps into every occluded pocket" ambient floor: canyon walls, rock
+    // creases and under-pillar shade stop reading as pitch black once the sky is allowed
+    // to leak through the surface cache. Yunsha's gorge gets the largest leak; night
+    // keeps a small one so moonlit moods stay dark.
+    S.bOverride_LumenSkylightLeaking=true;
+    S.LumenSkylightLeaking=D.Night?0.008f:(Level==TEXT("Yunsha")?0.03f:0.02f);
     S.WeightedBlendables.Array.Reset();
     if(W.Parhelion && !D.Night)
     {
@@ -265,19 +327,71 @@ void ABorn2FlapWeather::Apply()
             S.AddBlendable(YunshaSkyMaterial,1.f);
         }
     }
-    if(auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst")))
+    // Volumetric clouds. UE 5.8's m_SimpleVolumetricCloud exposes Layout_*
+    // parameters — the legacy Cloud_GlobalCoverage/Cloud_GlobalDensity names the
+    // old code set are gone, so weather had silently stopped driving the sky.
+    // (MI_YunshaVolumetricCloud does not exist yet, so every level falls back
+    // to the engine instance; density/coverage are authored here instead.)
+    UMaterialInterface* CloudParent=nullptr;
+    if(Level==TEXT("Yunsha"))
+        CloudParent=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Yunsha/Materials/MI_YunshaVolumetricCloud"));
+    if(!CloudParent)
+        CloudParent=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst"));
+    if(CloudParent)
     {
-        CloudMaterial=UMaterialInstanceDynamic::Create(Material,this);
-        // Engine material coverage is a noise bias (default -.2), density is
-        // extinction per unit distance (default .008), not normalized opacity.
-        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),FMath::Lerp(-.6f,.05f,W.Cloud));
-        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),.003f+.009f*W.Cloud);
-        CloudMaterial->SetScalarParameterValue(TEXT("StormClouds"),0.f);
-        CloudMaterial->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"),FLinearColor(.98f,.98f,.98f,.5f));
+        CloudMaterial=UMaterialInstanceDynamic::Create(CloudParent,this);
+        // Cloud_GlobalCoverage: positive adds cloud, negative removes. W.Cloud
+        // is 0..1 (sunny .08, cloudy .72, rain .92, mist .35, snow .85). UE 5.8
+        // kept the legacy name -- there is NO "Layout_GlobalCoverage" parameter,
+        // so the old Layout_* guess was a silent no-op that left the sky bare.
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),FMath::Lerp(-.15f,1.f,W.Cloud));
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),2.0f+3.0f*W.Cloud);
+        // Finer cloud field: Layout_CloudGlobalScale is the world-space tile size
+        // (km) of the global cloud pattern — the engine samples uv = world/scale.
+        // The engine default (~100 km) reads as a few huge, coarse blobs; 6 km
+        // matches the Yunsha gorge's sky-temple scale and tiles the pattern tight
+        // enough for a dense, pebbled deck the summits poke through.
+        CloudMaterial->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"),6.0f);
+        // Cloud types: R=stratocumulus, G=altostratus, B=cirrostratus, A=nimbostratus.
+        // A dense stratocumulus deck + thin altostratus; heavy cloud/rain/snow
+        // thickens into nimbostratus. Albedo stays bright so the deck reads as a
+        // solid sea from above rather than a faint nebula.
+        const float Sc=FMath::Clamp(.55f+W.Cloud,0.f,1.f);
+        const float As=FMath::Clamp(W.Cloud*.50f,0.f,1.f);
+        const float Nb=(W.Rain||W.Snow)?FMath::Clamp(W.Cloud,0.f,1.f):FMath::Clamp((W.Cloud-.55f)*2.f,0.f,1.f);
+        CloudMaterial->SetVectorParameterValue(TEXT("Layout_CloudType"),FLinearColor(Sc,As,0.f,Nb));
+        CloudMaterial->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"),FLinearColor(1.f,1.f,1.f,1.f));
+        // Wind drift along the level's prevailing heading, scaled by weather wind.
+        const float Hdg=FMath::DegreesToRadians(Born2FlapWeather::DefaultWindDirection(Level));
+        const float Drift=W.WindSpeed*.015f;
+        CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),
+            FLinearColor(FMath::Cos(Hdg)*Drift,FMath::Sin(Hdg)*Drift,0.f,1.f));
         Clouds->SetMaterial(CloudMaterial);
-        Clouds->SetLayerBottomAltitude(W.Rain || W.Snow ? .6f : 1.5f);
-        Clouds->SetLayerHeight(W.Rain || W.Snow ? 2.5f : 1.5f);
-        Clouds->SetVisibility(W.Cloud>.2f);
+        // Per-ray sample scales follow the user's cloud-quality tier (base 96
+        // view rays, base 10 shadow rays). The resolution/reconstruction mode is
+        // driven separately by Born2FlapGraphics::ApplyCloudQuality
+        // (r.VolumetricRenderTarget.Mode) — that is the lever that removes the
+        // blocky/pixelated look; these scales add ray-march fidelity on top.
+        const int32 CloudQ = Born2FlapGraphics::GetCloudQuality();
+        Clouds->SetViewSampleCountScale(1.0f + static_cast<float>(CloudQ));         // 96..384 rays
+        Clouds->SetShadowViewSampleCountScale(1.0f + 0.5f * static_cast<float>(CloudQ)); // 10..25 rays
+        Clouds->SetbUsePerSampleAtmosphericLightTransmittance(true);
+        if(Level==TEXT("Yunsha"))
+        {
+            // The gorge's cloud sea hugs the sky-temple summits (230-610 m): a
+            // low, thick deck the tallest pillars poke through, so the largest
+            // POI looks DOWN onto a dense cloud sea from above. Rain lowers it.
+            Clouds->SetLayerBottomAltitude(W.Rain ? .15f : .16f);
+            Clouds->SetLayerHeight(W.Rain ? .45f : .40f);
+        }
+        else
+        {
+            Clouds->SetLayerBottomAltitude(W.Rain || W.Snow ? .6f : 1.5f);
+            Clouds->SetLayerHeight(W.Rain || W.Snow ? 2.5f : 1.5f);
+        }
+        // Sunny still shows a few orographic wisps (the Yunsha mask), so show
+        // whenever any cloud is present rather than past a hard threshold.
+        Clouds->SetVisibility(W.Cloud>.04f);
     }
     Precipitation->ClearInstances();
     // HIGH/EPIC: GPU-Niagara drives rain/snow. LOW/MEDIUM (or a missing system
@@ -440,55 +554,74 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
     ++SurfaceFrame;
     const double Time=GetWorld()->GetTimeSeconds();
     const auto& W=Born2FlapWeather::Profile(Conditions.Weather);
+    const auto& D=Born2FlapWeather::DayTime(Conditions.Time);
+    const auto& S=Born2FlapWeather::Season(Conditions.Season);
+    // GPU wind-field parameters — the field is now the single wind authority, so
+    // it is parameterised directly from the weather conditions (heading/strength/
+    // wander/thermal), NOT fed from the CPU-layered Flow vector below.
+    const double SpeedScale   = Conditions.WindSpeed>=0.   ? (double)Conditions.WindSpeed   : 1.;
+    const double GustScale    = Conditions.WindGust>=0.    ? (double)Conditions.WindGust    : 1.;
+    const double RandomScale  = Conditions.WindRandom>=0.  ? (double)Conditions.WindRandom  : 1.;
+    const double ThermalScale = Conditions.WindThermal>=0. ? (double)Conditions.WindThermal : 1.;
+    const double Strength = W.WindSpeed*S.WindSpeedScale*(Level==TEXT("Training") ? .5 : 1.)*(D.Night ? .65 : 1.)*SpeedScale;
+    const double HeadingDeg = (Conditions.WindDir>=0. ? (double)Conditions.WindDir : (double)Born2FlapWeather::DefaultWindDirection(Level)) + (double)S.WindDirBias;
+    const double Heading = FMath::DegreesToRadians(HeadingDeg);
+    const double Wander = S.WindRandom*RandomScale;
+    const double GustMag = W.Gust*S.WindGustScale*GustScale;
+    const double GustLevel = FMath::Clamp(GustMag/4.0, 0.0, 1.0);
+    // Thermals: only the valley vents buoyant columns (Shiomori rides wave wind,
+    // Yunsha the desert soaring wind, Training is calm).
+    const double ThermalFactor = (Level==TEXT("Valley"))
+        ? W.Thermals*S.WindThermalScale*ThermalScale*(D.Night ? .02 : (D.Id==TEXT("noon") ? 1. : .45))
+        : 0.0;
     const FVector Flow=Born2FlapWeather::Wind(Level,Conditions,GetActorLocation(),Time);
     if(CloudMaterial) CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),FLinearColor(Flow.X*.1,Flow.Y*.1,.5f,.333f));
     // Yunsha's dust/mirage/stars drift and shimmer with the same live wind the
     // flight physics and foliage sway already sample. SkyWind.w carries time.
     if(YunshaSkyMaterial) YunshaSkyMaterial->SetVectorParameterValue(TEXT("SkyWind"),FLinearColor(Flow.X,Flow.Y,Flow.Z,(float)Time));
-    // Foliage sway: expose the live atmospheric wind (m/s, world axes) to every
-    // tree/grass/bark material's World Position Offset via MPC_Weather.Wind.
-    // This is the SAME field the flight physics and aero-audio sample, so the
-    // trees bend with the wind the bird actually feels and hears. The sway
-    // strength is scaled by the player's visual settings (0 = rigid foliage);
-    // flight physics and aero-audio keep the unscaled field.
-    if(SurfaceCollection)
-    {
-        auto* MPC=GetWorld()->GetParameterCollectionInstance(SurfaceCollection);
-        const float Sway=Born2FlapGraphics::GetWindSwayIntensity();
-        MPC->SetVectorParameterValue(TEXT("Wind"),FLinearColor(Flow.X*Sway,Flow.Y*Sway,Flow.Z*Sway,1.f));
-    }
     if(auto* Camera=UGameplayStatics::GetPlayerCameraManager(this,0))
     {
         const FVector Center=Camera->GetCameraLocation();
         UpdateMist(Center,DeltaSeconds);
-        // Live GPU wind field: bake the SAME atmospheric wind the flight
-        // physics + foliage sway sample into a divergence-free curl-noise
-        // volume. Consumer/visual layer only — no physics readback; the CPU
-        // flight authority (Born2FlapWind::Sample) stays untouched.
+        // Live GPU wind field — the SINGLE wind authority. Bake the full field
+        // (base wind + wander, curl turbulence, thermals, wave/obstacle drafts)
+        // into the volume, centred on the camera so the flight readback always
+        // covers the bird. It is parameterised from the weather conditions, not
+        // the CPU Flow vector.
         {
             Born2FlapWindField::FParams WF;
-            WF.Origin = Center;
+            WF.Origin = Center - FVector(10000.0);
             WF.Extent = FVector(20000.0);
             WF.Size = FIntVector(64);
             WF.Time = float(Time);
-            WF.Speed = float(Flow.Size());
-            WF.Gust = W.Gust;
-            WF.BaseDir = Flow.IsNearlyZero(1.e-6) ? FVector(1.0, 0.0, 0.0) : Flow.GetSafeNormal();
-            // Ocean-wave coupling: hand the GPU the SAME Gerstner spectrum the
-            // visible sea uses, so the wind drafts + shears off the real waves.
-            if (AShiomoriWaterDirector* Dir = AShiomoriWaterDirector::Get(GetWorld()))
-            {
-                const FOceanParameters O = Dir->GetParameters();
-                WF.bWaveCoupling = true;
-                WF.OceanLevel = O.OceanLevel;
-                WF.SwellAmplitude = O.SwellAmplitude;
-                WF.SwellLength = O.SwellLength;
-                WF.SwellSpeed = O.SwellSpeed;
-                WF.PrimaryWaveDirection = O.PrimaryWaveDirection;
-                WF.SeaState = O.SeaState;
-            }
+            WF.Speed = float(Strength);
+            WF.Gust = float(GustMag);
+            WF.BaseDir = FVector(FMath::Cos(Heading), FMath::Sin(Heading), 0.0);
+            WF.Heading = float(Heading);
+            WF.Wander = float(Wander);
+            WF.ThermalScale = float(ThermalFactor);
+            WF.GustLevel = float(GustLevel);
+            // Wave/obstacle coupling is DISABLED for now: those effects are still
+            // owned by the CPU terrain samplers (Born2FlapWind::WaveDraft /
+            // WaveVortices / WindwardLift / LeeDraft) layered on top of the GPU
+            // base in Born2FlapWeather::Wind. The shader already implements the
+            // Gerstner + volcanic-mound drafts; re-enabling them here is the
+            // follow-up phase that deletes the CPU duplicates.
+            (void)AShiomoriWaterDirector::Get(GetWorld());
             WindFieldTarget = Born2FlapWindField::EnsureTarget(WindFieldTarget.Get(), WF.Size);
-            Born2FlapWindField::Update(WindFieldTarget.Get(), WF);
+            WindFieldReadbackTarget = Born2FlapWindField::EnsureReadbackTarget(WindFieldReadbackTarget.Get(), WF.Size);
+            Born2FlapWindField::Update(WindFieldTarget.Get(), WindFieldReadbackTarget.Get(), WF);
+        }
+        Born2FlapWindField::PollReadback();
+        // Foliage sway: materials now CONSUME the GPU field — a per-frame vector
+        // trilinearly sampled from the volume at the camera, scaled by the sway
+        // preference. This is what makes the GPU wind visible in the world.
+        if(SurfaceCollection)
+        {
+            auto* MPC=GetWorld()->GetParameterCollectionInstance(SurfaceCollection);
+            const float Sway=Born2FlapGraphics::GetWindSwayIntensity();
+            const FVector FieldWind=Born2FlapWindField::SampleWorld(Center);
+            MPC->SetVectorParameterValue(TEXT("Wind"),FLinearColor(FieldWind.X*Sway,FieldWind.Y*Sway,FieldWind.Z*Sway,1.f));
         }
 #if PLATFORM_IOS || PLATFORM_ANDROID
         if (MobileSkyDome)
@@ -499,11 +632,13 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
             // Local-space system follows the camera; wind in cm/s to match the
             // ISM path's Velocity=Wind(...)*100 convention.
             PrecipitationFX->SetWorldLocation(Center);
-            PrecipitationFX->SetVectorParameter(TEXT("Wind"),Flow*100);
+            // Foliage wind slider scales the precipitation drift too: at 0 the
+            // rain/snow falls straight, at 1 it drifts at full wind strength.
+            PrecipitationFX->SetVectorParameter(TEXT("Wind"),Flow*100*Born2FlapGraphics::GetWindSwayIntensity());
         }
         for(int32 I=0;I<Positions.Num();++I)
         {
-            FVector Velocity=Born2FlapWeather::Wind(Level,Conditions,Positions[I],Time)*100;
+            FVector Velocity=Born2FlapWeather::Wind(Level,Conditions,Positions[I],Time)*100*Born2FlapGraphics::GetWindSwayIntensity();
             Velocity.Z=W.Snow ? -100 : -850;
             if(W.Snow) Velocity.X+=35*FMath::Sin(Time*1.8+I);
             Positions[I]+=Velocity*FMath::Min(DeltaSeconds,.1f);

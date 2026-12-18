@@ -139,7 +139,7 @@
   "race.best": "الأفضل",
   "race.complete": "اكتمل السباق",
   "radio.default": "راديو الميدان",
-  "radio.play_tooltip": "تشغيل الراديو أو إيقافه مؤقتًا.",
+  "radio.mute_tooltip": "كتم صوت الراديو أو إلغاء كتمه.",
   "radio.vol": "الصوت",
   "radio.volume_tooltip": "مستوى صوت الراديو.",
   "rc.axis": "محور",

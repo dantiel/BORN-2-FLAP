@@ -100,6 +100,32 @@ double WindExposure(const FVector& P,const FVector& Direction)
         *FMath::Clamp(-Direction.GetSafeNormal2D().Y,0.,1.);
     return FMath::Clamp(1.-.46*Obstruction-.18*Interior-.25*ForestLee,.32,1.);
 }
+// The volcanic islet and offshore rock clusters are hand-placed photoscans
+// (shiomori_volcanic.py) invisible to Height() — the analytic shore/sea profile
+// reads them as open water, so the wind blows straight through. Model each
+// landmass as a smooth gaussian mound so WindwardLift, LeeDraft and
+// GroundReflection pile the wind against them exactly like the sea wall or
+// headlands. Flight ground is unaffected: it line-traces the meshes.
+static double VolcanicObstacleHeight(double X,double Y)
+{
+    auto Bump=[X,Y](double CX,double CY,double Sigma,double Amp)
+    {
+        const double DX=X-CX,DY=Y-CY;
+        return Amp*FMath::Exp(-(DX*DX+DY*DY)/(2.0*Sigma*Sigma));
+    };
+    // Western volcanic islet (proud sea-stack ring + lee terrace, ~9 m).
+    double H=Bump(-45200.0,18800.0,2200.0,900.0);
+    // Eastern volcanic shoal (low wind-scrubbed ledge, ~2.5 m).
+    H=FMath::Max(H,Bump(45200.0,18200.0,2400.0,260.0));
+    // Principal scanned rock clusters (Volcanic outcrop, ~4-6 m).
+    H=FMath::Max(H,Bump(-39500.0,28500.0,700.0,520.0));
+    H=FMath::Max(H,Bump(-36800.0,24800.0,620.0,460.0));
+    H=FMath::Max(H,Bump(-42000.0,31600.0,620.0,420.0));
+    // Outer sea-stack chain trailing from the western islet toward the reef.
+    H=FMath::Max(H,Bump(-43800.0,22500.0,500.0,320.0));
+    H=FMath::Max(H,Bump(-40500.0,24500.0,500.0,300.0));
+    return H;
+}
 double TopHeight(double X,double Y)
 {
     double H=Height(X,Y);
@@ -110,7 +136,8 @@ double TopHeight(double X,double Y)
     const double BuiltBand=FMath::Exp(-FMath::Square((Y+8500.)/2300.));
     const double Building=1100.*BuiltBand
         *(1.-FMath::SmoothStep(43000.,48000.,FMath::Abs(X)));
-    return H+Building;
+    H+=Building;
+    return FMath::Max(H, VolcanicObstacleHeight(X,Y));
 }
 }
 

@@ -4,6 +4,20 @@
 
 class APlayerController;
 struct FBorn2FlapRcPlatform;
+class FConfigFile;
+
+// One row in the transmitter overview: every device we know about, merged from
+// the persisted "configured controllers" registry and the currently-enumerated
+// (physically attached) DirectInput devices. The Brain renders this as a
+// selectable device list with a connected / configured badge per row.
+struct FBorn2FlapRcDeviceSummary
+{
+    FString Id;
+    FString Name;
+    bool bConnected = false;   // physically attached right now (enumerated)
+    bool bConfigured = false;  // has a saved calibration/button config
+    bool bSelected = false;    // currently the active transmitter
+};
 
 // Owns device discovery, per-device calibration and a transmitter-loss gate.
 class FBorn2FlapRcController
@@ -31,6 +45,12 @@ class FBorn2FlapRcController
     FString GetNotice() const { return Notice; }
     int32 GetStage() const { return Stage; }
     TArray<FString> GetDeviceNames() const;
+    // The merged transmitter overview (configured + attached), stable-ordered
+    // for the Brain's device list. Selected first, then connected, then
+    // configured, then alphabetically by name.
+    TArray<FBorn2FlapRcDeviceSummary> GetDeviceOverview() const;
+    // Is this device id currently enumerated as attached?
+    bool IsDeviceConnected(const FString &Id) const;
 
     // --- Semantic (Brain/umghaml) action surface ---------------------------
     // Mirrors the keyboard driver (TAB/C/ENTER/X/G/L/K) so the RC panel can be
@@ -40,12 +60,24 @@ class FBorn2FlapRcController
     void OpenPanel();
     void ClosePanel();
     void NextDevice();
+    // Select the device at the given index in GetDeviceOverview() — used by the
+    // Brain's device list (index-based, since GUIDs are not a clean action key).
+    void SelectDeviceByOverviewIndex(int32 Index);
+    // Select a device by its raw id string (the stable identity across ports).
+    void SelectDeviceById(const FString &Id);
     void StartCalibration();
     void AdvanceCalibration();
     void CancelCalibration();
     void ToggleEnabled();
     void LearnLaunch();
     void LearnReset();
+
+    // --- tab persistence -----------------------------------------------------
+    // The RC workbench tab (STICKS/DEVICE/MAPPING) is persisted in the same
+    // RcControllers.ini so it survives menu close AND app relaunch (parity with
+    // the flight-desk tab, which lives in GameMode memory).
+    int32 GetUiPage() const { return UiPage; }
+    void SetUiPage(int32 Page);
 
     // --- per-channel axis editing (manual, no wizard required) --------------
     // Each of the 6 channels (GAS/ROLL/PITCH/YAW/SPEED/PHASE) can be mapped to a
@@ -75,10 +107,17 @@ class FBorn2FlapRcController
     std::array<bool, 128> PreviousButtons{};
     FString DeviceId, DeviceName = TEXT("Kein Sender ausgewaehlt"), ConfigPath;
     TArray<FString> PrevDeviceIds;
+    // Persisted "configured controllers" registry (parallel id/name lists).
+    TArray<FString> ConfiguredIds, ConfiguredNames;
+    int32 UiPage = 0;
     float ScanTime = 3;
     int32 Stage = -1, LearnButton = 0, LaunchButton = -1, ResetButton = -1;
     bool bPanel = false, bEnabled = false, bConnected = false, bLaunch = false, bReset = false;
     void SelectDevice(int32 Index);
+    void LoadConfiguredList(const FConfigFile &Config);
+    void SaveConfiguredList(FConfigFile &Config);
+    // Upsert a device into the in-memory registry (dedup by id, keep order).
+    void RegisterConfigured(const FString &Id, const FString &Name);
     void LoadCalibration();
     void SaveCalibration();
     // Persist the learned transmitter buttons (START/RESET) independently of a

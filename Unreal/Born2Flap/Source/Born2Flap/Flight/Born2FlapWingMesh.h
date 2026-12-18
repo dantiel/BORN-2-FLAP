@@ -4,6 +4,8 @@
 #include "born2flap_math.h"
 #include "Born2FlapWingMesh.generated.h"
 
+class FBorn2FlapWingSceneProxy;
+
 // UVs describe material coordinates, and never change with aerodynamic loading.
 UCLASS()
 class BORN2FLAP_API UBorn2FlapWingMesh : public UProceduralMeshComponent
@@ -16,7 +18,7 @@ public:
     // hand wing (bOuter=true, wrist -> tip). Each band carries its own spanwise
     // twist; the outer band is a free hinge (no root clamp).
     void InitializeWingArticulated(int32 Side, bool bOuter);
-    void ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad = 0);
+    void ApplyShape(const B2F_WingSection* Shape, double MountIncidenceRad = 0, int32 NumStations = B2F_WING_STATIONS);
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetPaintTexture(UTexture2D* Texture);
     int32 GetWingDesign() const { return WingDesign; }
@@ -26,7 +28,15 @@ public:
     FVector GetWingTipLocal() const;
     // Deformed wing root in mesh-local space — the inboard span anchor.
     FVector GetWingRootLocal() const;
+    // GPU compute-skinning scene proxy (replaces the procedural-mesh render path).
+    virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
 private:
+    // GPU rest mesh (authored -> cm) and per-vertex deformation attributes
+    // (U, V, ChordCm, LeadingCm), built once after Initialize*.
+    TArray<FVector> RestVerticesCm;
+    TArray<FVector4f> GPUAttribs;
+    void BuildDeformAttributes();
+    void UploadSkinCoeffs(const B2F_WingSection* Shape, double MountIncidenceRad, int32 NumStations);
     int32 WingSide = 1;
     int32 WingDesign = 0;
     // Articulated-wing segmentation (Design 7 only). WingSpanOrigin is the

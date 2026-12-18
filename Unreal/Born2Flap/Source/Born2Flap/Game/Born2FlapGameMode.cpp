@@ -466,6 +466,20 @@ bool ABorn2FlapGameMode::IsWater(double X, double Y) const
     return bCoastLevel ? GroundHeight(X, Y) < -50 : bNatureLevel && ABorn2FlapValley::IsWater(X, Y);
 }
 double ABorn2FlapGameMode::WaterHeight() const { return bDesertLevel ? 0 : bCoastLevel ? -50 : ABorn2FlapValley::WaterHeight; }
+double ABorn2FlapGameMode::SurfaceHeight(double X, double Y, double Time) const
+{
+    const double Ground = GroundHeight(X, Y);
+    const double StillWater = WaterHeight();
+    // Over land (ground at or above the waterline) the flight surface is the
+    // terrain/building top, exactly as before.
+    if (Ground >= StillWater) return Ground;
+    // Over open water the surface is the sea/lake level — not the seabed — so
+    // skimming the deck feels the ground effect. On the coast the water surface
+    // is animated (Gerstner): the moving crest itself is the ground-effect
+    // reference, so waves lift and cushion exactly where the swell peaks.
+    if (bCoastLevel) return FMath::Max(Ground, AShiomoriWaterDirector::SampleWaveHeightStatic(X, Y, Time));
+    return StillWater;
+}
 FVector ABorn2FlapGameMode::WindAt(const FVector& P,double Time) const
 {
     // On the coast the analytic wind field also rides the live ocean surface:
@@ -919,11 +933,11 @@ void ABorn2FlapGameMode::PopulatePOIs()
     if (bAirportLevel)
     {
         AddPoi(TEXT("The Runway Head"), -155000.0, 0.0);
-        AddPoi(TEXT("The Aperture Park"), FVector(-127200.0, -61000.0, 180.0), 90.f);
-        AddPoi(TEXT("The Shell Entrance"), FVector(-127200.0, -55000.0, 180.0), 90.f);
-        AddPoi(TEXT("The Tower Cab"), FVector(-121200.0, -35700.0, 11950.0), 0.f);
-        AddPoi(TEXT("The Spiral Gallery"), FVector(-121300.0, -37200.0, 8700.0), 0.f);
-        AddPoi(TEXT("The Outer Gate Spines"), FVector(-72000.0, -27000.0, 180.0), -90.f);
+        AddPoi(TEXT("The Aperture Park"), FVector(-128000.0, -62000.0, 228.0), 90.f);
+        AddPoi(TEXT("The Shell Entrance"), FVector(-122923.0, -51350.0, 300.0), 90.f);
+        AddPoi(TEXT("The Tower Cab"), FVector(-122500.0, -34300.0, 13775.0), 0.f);
+        AddPoi(TEXT("The Spiral Gallery"), FVector(-123800.0, -35100.0, 10665.0), 0.f);
+        AddPoi(TEXT("The Outer Gate Spines"), FVector(-101009.0, -38506.0, 202.0), -90.f);
         AddPoi(TEXT("The Approach Lane"), 145000.0, 0.0);
         AddPoi(TEXT("The Wetland Basin"), -150000.0, 150000.0);
         AddPoi(TEXT("Hangar Row"), 70000.0, -39800.0);
@@ -1101,8 +1115,12 @@ void ABorn2FlapGameMode::Tick(float DeltaSeconds)
             if (PC->WasInputKeyJustPressed(born2flap::keybinds::Get(TEXT("ToggleMenu"))))
             {
                 if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+                {
                     if (Bird->IsPoiOverlayOpen())
                         Bird->ClosePoiOverlay();
+                    if (Bird->IsMapViewOpen())
+                        Bird->CloseMapView();
+                }
                 ShowMainMenu(true);
             }
             // ToggleRc routes through the Brain's own action handling; there is
@@ -1218,19 +1236,19 @@ void ABorn2FlapGameMode::Tick(float DeltaSeconds)
             // aerodynamic support must agree, including calm/offshore cases.
             for(double X:{-80000.,-72000.,-64000.})
             {
-                const double Edge=Born2FlapBay::CliffEdge(X);
+                const double EdgeY=Born2FlapBay::CliffEdge(X);
                 for(double Offset:{-2400.,-500.,500.,1700.})
                 {
-                    const double H=Born2FlapBay::Height(X,Edge+Offset);
+                    const double H=Born2FlapBay::Height(X,EdgeY+Offset);
                     FHitResult Hit;
-                    const bool Found=GetWorld()->LineTraceSingleByChannel(Hit,FVector(X,Edge+Offset,6000),FVector(X,Edge+Offset,-4000),ECC_Visibility);
+                    const bool Found=GetWorld()->LineTraceSingleByChannel(Hit,FVector(X,EdgeY+Offset,6000),FVector(X,EdgeY+Offset,-4000),ECC_Visibility);
                     const double Error=Found?FMath::Abs(Hit.ImpactPoint.Z-H):9999;
                     Pass &= Found && Error<100;
                     UE_LOG(LogTemp,Display,TEXT("CliffTransect x=%.0f offset=%.0f height=%.1f hit=%d error=%.1f"),X,Offset,H,Found,Error);
                 }
                 // The eroded face starts 8 m inland; sample above its crest,
                 // not above the lower ledge in the middle of the escarpment.
-                const FVector P(X,Edge+450,Born2FlapBay::Height(X,Edge-1100)+350);
+                const FVector P(X,EdgeY+450,Born2FlapBay::Height(X,EdgeY-1100)+350);
                 const double On=Born2FlapBay::CliffLift(P,FVector(0,-4,0));
                 const double Off=Born2FlapBay::CliffLift(P,FVector(0,4,0));
                 Pass &= On>2 && Off==0 && Born2FlapBay::CliffLift(P,FVector::ZeroVector)==0;
@@ -1288,7 +1306,7 @@ void ABorn2FlapGameMode::Tick(float DeltaSeconds)
         return;
     }
 
-    // Unified radio controls — identical across every level (M pause, [ / ] volume).
+    // Unified radio controls — identical across every level (M mute, [ / ] volume).
     if (RadioStation)
     {
         RadioStation->Tick(DeltaSeconds);
@@ -1579,6 +1597,18 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         Born2FlapGraphics::ApplySurfSpray(V);
         return;
     }
+    // VOLUMETRIC CLOUD QUALITY — resolution + ray-march fidelity ladder
+    // (0=Low..3=Epic). Drives r.VolumetricRenderTarget.Mode (quarter/half/full
+    // resolution tracing + reconstruction) so the cloud deck stops looking
+    // pixelated at the higher tiers. Applied live via console variables, so the
+    // menu change takes effect on the very next frame without a re-spawn.
+    if (Action == TEXT("visual.cloud_quality"))
+    {
+        const int32 V = FMath::Clamp(FMath::RoundToInt(Value), 0, 3);
+        Born2FlapGraphics::SaveCloudQuality(V);
+        Born2FlapGraphics::ApplyCloudQuality(V);
+        return;
+    }
     // WAVE SIMULATION — master on/off checkbox. Gates BOTH wave systems (the
     // Niagara Fluids shallow-water sim and the WPO breaking-surf strip + its
     // foam/spray emitters) so the sea can be flattened entirely for perf or
@@ -1611,8 +1641,12 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     auto* ActiveRc = ActiveBird ? ActiveBird->GetRcControllerMutable() : BrainRc.Get();
     if (Action.StartsWith(TEXT("rc.axis.")) || Action.StartsWith(TEXT("rc.invert.")) || Action.StartsWith(TEXT("rc.learn.axis."))) {
         const int32 Channel=FCString::Atoi(*Action.Mid(Action.Find(TEXT("."),ESearchCase::CaseSensitive,ESearchDir::FromEnd)+1));
-        if(ActiveRc && Channel>=0 && Channel<5) {
-            if(Action.StartsWith(TEXT("rc.axis."))) ActiveRc->AssignChannelAxis(Channel,FMath::Clamp(FMath::RoundToInt(Value),0,7));
+        // 6 channels (GAS/ROLL/PITCH/YAW/SPEED/PHASE) — was <5, which silently
+        // dropped PHASE so its LEARN AXIS / INVERT / axis Select never did
+        // anything from the MAPPING tab.
+        if(ActiveRc && Channel>=0 && Channel<6) {
+            // Axis dropdown index 0 = "NONE" (unassign), 1..8 = axis 0..7.
+            if(Action.StartsWith(TEXT("rc.axis."))) ActiveRc->AssignChannelAxis(Channel,FMath::RoundToInt(Value)-1);
             else if(Action.StartsWith(TEXT("rc.invert."))) ActiveRc->ToggleChannelInvert(Channel);
             else ActiveRc->LearnChannelAxis(Channel);
         }
@@ -1622,7 +1656,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         auto& S=BrainPreferences;
         bool Changed=true;
         if(Action==TEXT("bird.select")) {
-            const int32 NewModel=FMath::Clamp(FMath::RoundToInt(Value),0,10);
+            const int32 NewModel=FMath::Clamp(FMath::RoundToInt(Value),0,11);
             if(NewModel!=S.BirdModel) {
                 born2flap::MenuSettingsSave(S);              // persist the old model's edits
                 S.BirdModel=NewModel;
@@ -1630,11 +1664,52 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
             }
         }
         else if(Action==TEXT("profile.select")) {
-            // Flight character (CRUISE/THERMAL/AEROBATIC/CALM). Re-applies the
-            // profile's CG/cadence/ferocity/glide/battery defaults on top of the
-            // model's tuning — the servo stays invariant (see ApplyFlightProfile).
-            S.FlightProfile=FMath::Clamp(FMath::RoundToInt(Value),0,born2flap::tuning::FlightProfileCount-1);
-            born2flap::tuning::ApplyFlightProfile(S.Tuning,S.CgOffsetMm,S.FlightProfile);
+            // Switching profile swaps the whole desk to that profile's saved
+            // snapshot (per model), falling back to factory + character defaults.
+            const int32 Model = S.BirdModel;
+            const int32 MaxProfile = born2flap::MenuSettingsProfiles(S, Model).Names.Num() - 1;
+            const int32 P = FMath::Clamp(FMath::RoundToInt(Value), 0, FMath::Max(0, MaxProfile));
+            if (P != born2flap::MenuSettingsSelectedProfile(S, Model))
+            {
+                born2flap::MenuSettingsSave(S);              // persist the old profile's edits
+                born2flap::MenuSettingsSelectProfile(S, Model, P);
+                born2flap::MenuSettingsLoadModelProfile(S, Model);
+            }
+        }
+        else if(Action==TEXT("profile.add")) {
+            // New named profile: inherits the current profile's flight character
+            // but starts from that model's clean defaults (a fresh desk).
+            const int32 Model = S.BirdModel;
+            const FString Name = FString::Printf(TEXT("CUSTOM %d"),
+                born2flap::MenuSettingsProfiles(S, Model).Names.Num() - born2flap::tuning::FlightProfileCountBuiltin + 1);
+            born2flap::MenuSettingsSave(S);                  // persist current profile edits
+            born2flap::MenuSettingsSelectProfile(S, Model,
+                born2flap::MenuSettingsAddProfile(S, Model, Name, born2flap::MenuSettingsSelectedProfile(S, Model)));
+            born2flap::MenuSettingsLoadModelProfile(S, Model);  // clean defaults for the new profile
+        }
+        else if(Action==TEXT("profile.copy")) {
+            // Full clone: new profile inherits the current profile's character
+            // AND this model's current desk snapshot.
+            const int32 Model = S.BirdModel;
+            const auto& Names = born2flap::MenuSettingsProfiles(S, Model).Names;
+            const int32 Cur = born2flap::MenuSettingsSelectedProfile(S, Model);
+            const FString SrcName = Names.IsValidIndex(Cur) ? Names[Cur] : FString(TEXT("PROFILE"));
+            born2flap::MenuSettingsSelectProfile(S, Model,
+                born2flap::MenuSettingsCopyProfile(S, Model, Cur, SrcName + TEXT(" COPY")));
+            // Keep the in-memory desk as-is so the clone carries the snapshot.
+        }
+        else if(Action==TEXT("profile.rename")) {
+            const int32 Model = S.BirdModel;
+            static const TCHAR* Palette[] = { TEXT("SOARER"), TEXT("GLIDER"), TEXT("RACER"),
+                TEXT("HUNTER"), TEXT("STORM"), TEXT("WANDERER"), TEXT("SCOUT"), TEXT("PHANTOM") };
+            const auto& Names = born2flap::MenuSettingsProfiles(S, Model).Names;
+            const int32 P = FMath::Clamp(born2flap::MenuSettingsSelectedProfile(S, Model), 0, Names.Num() - 1);
+            FString Cur = Names[P];
+            int32 At = -1;
+            for (int32 I = 0; I < UE_ARRAY_COUNT(Palette); ++I)
+                if (Cur == Palette[I]) { At = I; break; }
+            const int32 Next = (At + 1) % UE_ARRAY_COUNT(Palette);
+            born2flap::MenuSettingsRenameProfile(S, Model, P, FString(Palette[Next]));
         }
         else if(Action==TEXT("servo.preset")) {
             // Load a tested servo's speed/torque/backdrive + rated pack voltage.
@@ -1645,6 +1720,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         else if(Action==TEXT("bird.weight")) S.BodyMassKg=FMath::Clamp(Value,.01f,2.f);
         else if(Action==TEXT("bird.cg")) S.CgOffsetMm=FMath::Clamp(Value,-100.f,100.f);
         else if(Action==TEXT("bird.coupled")) S.bCoupledThrottle=Value>.5f;
+        else if(Action==TEXT("firmware.coupled")) S.bCoupledThrottle=Value>.5f;
         else if(Action==TEXT("camera.fpv")) S.bFpvAirView=!S.bFpvAirView;
         else if(Action==TEXT("camera.angle")) S.FpvCameraAngleDeg=Value;
         else if(Action==TEXT("camera.freelook.invert")) S.bFreeLookInvert=Value>.5f;
@@ -1657,8 +1733,9 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         else if(Action==TEXT("simulation.wake_hz")) S.WakeShedHz=FMath::Clamp(Value,15.0,60.0);
         else if(Action==TEXT("simulation.aero_detail")) S.AeroDetail=FMath::Clamp(FMath::RoundToInt(Value),0,2);
         else if(Action==TEXT("simulation.wake_model")) S.WakeModel=FMath::Clamp(FMath::RoundToInt(Value),0,2);
+        else if(Action==TEXT("simulation.strips")) S.StripResolution=FMath::Clamp(FMath::RoundToInt(Value),4,16);
         else if(Action.StartsWith(TEXT("mouse.gain."))) S.MouseGains[FMath::Clamp(FCString::Atoi(*Action.Mid(11)),0,2)]=Value;
-        else if(Action==TEXT("mouse.reset")) S.MouseGains=FVector(1,-1,1);
+        else if(Action==TEXT("mouse.reset")) { S.MouseGains=FVector(1,-1,1); S.ControlExpo=0.65f; }
         else if(Action==TEXT("flight.safety")) S.FlightSafety=Value;
         else if(Action==TEXT("replay.spirits")) S.bReplaySpirits=Value>.5f;
         else if(Action==TEXT("trick.toasts")) S.bShowTrickToasts=Value>.5f;
@@ -1691,6 +1768,41 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
             Bird->SelectPoi(FCString::Atoi(*Action.Mid(4)));
             Bird->ClosePoiOverlay();
         }
+        return;
+    }
+
+    // Bird's-eye map overview (opened from the in-game menu).
+    if (Action == TEXT("map.open"))
+    {
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+        {
+            CloseMainMenu();
+            Bird->OpenMapView();
+        }
+        return;
+    }
+    if (Action == TEXT("map.close"))
+    {
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->CloseMapView();
+        return;
+    }
+    if (Action.StartsWith(TEXT("map.poi.")))
+    {
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->MapSelectPoi(FCString::Atoi(*Action.Mid(8)));
+        return;
+    }
+    if (Action == TEXT("map.flyhere"))
+    {
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->MapFlyToSelection();
+        return;
+    }
+    if (Action == TEXT("map.setreset"))
+    {
+        if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->MapSetResetAtSelection();
         return;
     }
 
@@ -1810,6 +1922,13 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         if (ActiveRc) ActiveRc->NextDevice();
         return;
     }
+    // Direct device selection from the transmitter overview list (index into
+    // GetDeviceOverview(), which is stable-ordered so clicks never drift).
+    if (Action == TEXT("rc.device.select"))
+    {
+        if (ActiveRc) ActiveRc->SelectDeviceByOverviewIndex(FMath::RoundToInt(Value));
+        return;
+    }
     if (Action == TEXT("rc.calibrate.start"))
     {
         if (ActiveRc) ActiveRc->StartCalibration();
@@ -1848,9 +1967,8 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
             MenuPage = FMath::Clamp(FMath::RoundToInt(Value), 0, MaxPage);
             return;
         }
-    if (Action == TEXT("settings.page")) { SettingsPage=FMath::Clamp(FMath::RoundToInt(Value),0,6); return; }
     if (Action == TEXT("settings.page")) { SettingsPage=FMath::Clamp(FMath::RoundToInt(Value),0,4); return; }
-    if (Action == TEXT("rc.page")) { RcPage=FMath::Clamp(FMath::RoundToInt(Value),0,2); return; }
+    if (Action == TEXT("rc.page")) { RcPage=FMath::Clamp(FMath::RoundToInt(Value),0,2); if(ActiveRc) ActiveRc->SetUiPage(RcPage); return; }
     if (Action == TEXT("preferences.page")) { PrefsPage=FMath::Clamp(FMath::RoundToInt(Value),0,4); return; }
     if (Action == TEXT("settings.close") || Action == TEXT("editor.close"))
     {
@@ -1862,15 +1980,29 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if (Action == TEXT("bird.select"))
     {
         if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
-            Bird->SelectBirdModel(FMath::Clamp(FMath::RoundToInt(Value), 0, 10));
+        {
+            // Switching silhouette swaps the whole flight desk to that model's
+            // saved (model × profile) snapshot — not just the mesh.
+            born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);
+            born2flap::MenuSettingsSave(BrainPreferences);       // persist old model edits
+            BrainPreferences.BirdModel = FMath::Clamp(FMath::RoundToInt(Value), 0, 11);
+            born2flap::MenuSettingsLoadModelProfile(BrainPreferences, BrainPreferences.BirdModel);
+            born2flap::MenuSettingsToPawn(BrainPreferences, Bird);
+            born2flap::MenuSettingsSave(BrainPreferences);
+        }
         return;
     }
     if (Action == TEXT("radio.play") || Action == TEXT("radio.volume") || Action == TEXT("radio.mute"))
     {
         if(RadioStation) {
-            if(Action == TEXT("radio.play")) RadioStation->TogglePlayPause();
-            else if(Action == TEXT("radio.mute")) RadioStation->ToggleMute();
-            else RadioStation->SetVolume(FMath::Clamp(Value,0.f,1.f));
+            // The radio is always on air: "radio.play" and "radio.mute" both
+            // toggle the mute duck — it can never be paused/stopped. Muting only
+            // drops volume to 0 while the track keeps running, so unmuting
+            // resumes immediately from the exact background position.
+            if(Action == TEXT("radio.volume"))
+                RadioStation->SetVolume(FMath::Clamp(Value,0.f,1.f));
+            else
+                RadioStation->ToggleMute();
         } else if(Action==TEXT("radio.volume")) UBorn2FlapRadioStation::SavePreferenceVolume(Value);
         return;
     }
@@ -1940,6 +2072,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
             Bird->SetMouseGain(0, 1.f);
             Bird->SetMouseGain(1, -1.f);
             Bird->SetMouseGain(2, 1.f);
+            Bird->SetControlExpo(0.65f);
         }
         return;
     }
@@ -1979,17 +2112,15 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     if (Action == TEXT("tuning.reset"))
     {
         auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
-        const int32 Model = Bird ? Bird->GetBirdModel() : FMath::Max(0, BrainPreferences.BirdModel);
         if (Bird)
-        {
-            born2flap::FMenuSettings Def;
-            Def.Tuning = born2flap::tuning::DefaultTuningForModel(Model);
-            for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
-                Bird->SetTuning(ETuningField(I), born2flap::MenuSettingsGetTuning(Def, ETuningField(I)));
-            Bird->SetBodyMassKg(born2flap::tuning::DefaultBodyMassForModel(Model));
-            Bird->SetCgOffsetMm(born2flap::tuning::DefaultCgOffsetForModel(Model));
-        }
+            born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);  // sync live model + control fields
+        const int32 Model = Bird ? Bird->GetBirdModel() : FMath::Max(0, BrainPreferences.BirdModel);
+        BrainPreferences.BirdModel = Model;
+        // Reset the current (model, profile) desk to factory + profile character
+        // and push it onto the live pawn (control authority stays untouched).
         born2flap::MenuSettingsResetTuningForModel(BrainPreferences, Model);
+        if (Bird)
+            born2flap::MenuSettingsToPawn(BrainPreferences, Bird);
         born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
@@ -1997,8 +2128,20 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
     {
         const auto F=born2flap::tuning::FromKey(Action.Mid(15));
         if(F!=ETuningField::Count)
+        {
             if(auto* Bird=Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this,0)))
+            {
                 Bird->SetTuning(F,born2flap::tuning::FromDisplayValue(F,Value));
+                // Persist the per-(model, profile) snapshot too so a live edit
+                // survives a model/profile switch and a restart (the pawn only
+                // writes the active [Tuning] block).
+                born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);
+                born2flap::MenuSettingsSave(BrainPreferences);
+                if (F == ETuningField::ServoSpeed || F == ETuningField::StallTorque ||
+                    F == ETuningField::Backdrive || F == ETuningField::BatteryVoltage)
+                    BrainServoPreset = -1;
+            }
+        }
         return;
     }
     if (Action == TEXT("audio.wingbeat"))
@@ -2073,6 +2216,15 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
+    if (Action == TEXT("simulation.strips"))
+    {
+        const int32 Strips = FMath::Clamp(FMath::RoundToInt(Value), 4, 16);
+        BrainPreferences.StripResolution = Strips;
+        if (auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+            Bird->SetStripResolution(Strips);
+        born2flap::MenuSettingsSave(BrainPreferences);
+        return;
+    }
     // Flight profile (CRAFT tab): re-apply the character defaults on top of the
     // live pawn's tuning — servo stays invariant (see ApplyFlightProfile).
     if (Action == TEXT("profile.select"))
@@ -2081,11 +2233,65 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         if (Bird)
         {
             born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);   // re-sync live edits
-            BrainPreferences.FlightProfile = FMath::Clamp(FMath::RoundToInt(Value), 0, born2flap::tuning::FlightProfileCount - 1);
-            born2flap::tuning::ApplyFlightProfile(BrainPreferences.Tuning, BrainPreferences.CgOffsetMm, BrainPreferences.FlightProfile);
+            born2flap::MenuSettingsSave(BrainPreferences);             // persist old profile edits
+            const int32 Model = BrainPreferences.BirdModel;
+            const int32 MaxProfile = born2flap::MenuSettingsProfiles(BrainPreferences, Model).Names.Num() - 1;
+            born2flap::MenuSettingsSelectProfile(BrainPreferences, Model,
+                FMath::Clamp(FMath::RoundToInt(Value), 0, FMath::Max(0, MaxProfile)));
+            born2flap::MenuSettingsLoadModelProfile(BrainPreferences, Model);
             born2flap::MenuSettingsToPawn(BrainPreferences, Bird);
             born2flap::MenuSettingsSave(BrainPreferences);
         }
+        return;
+    }
+    if (Action == TEXT("profile.add"))
+    {
+        auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
+        if (Bird)
+        {
+            born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);
+            born2flap::MenuSettingsSave(BrainPreferences);
+            const int32 Model = BrainPreferences.BirdModel;
+            const FString Name = FString::Printf(TEXT("CUSTOM %d"),
+                born2flap::MenuSettingsProfiles(BrainPreferences, Model).Names.Num() - born2flap::tuning::FlightProfileCountBuiltin + 1);
+            born2flap::MenuSettingsSelectProfile(BrainPreferences, Model,
+                born2flap::MenuSettingsAddProfile(BrainPreferences, Model, Name, born2flap::MenuSettingsSelectedProfile(BrainPreferences, Model)));
+            born2flap::MenuSettingsLoadModelProfile(BrainPreferences, Model);
+            born2flap::MenuSettingsToPawn(BrainPreferences, Bird);
+            born2flap::MenuSettingsSave(BrainPreferences);
+        }
+        return;
+    }
+    if (Action == TEXT("profile.copy"))
+    {
+        auto* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
+        if (Bird)
+        {
+            born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);
+            const int32 Model = BrainPreferences.BirdModel;
+            const auto& Names = born2flap::MenuSettingsProfiles(BrainPreferences, Model).Names;
+            const int32 Cur = born2flap::MenuSettingsSelectedProfile(BrainPreferences, Model);
+            const FString SrcName = Names.IsValidIndex(Cur) ? Names[Cur] : FString(TEXT("PROFILE"));
+            born2flap::MenuSettingsSelectProfile(BrainPreferences, Model,
+                born2flap::MenuSettingsCopyProfile(BrainPreferences, Model, Cur, SrcName + TEXT(" COPY")));
+            born2flap::MenuSettingsToPawn(BrainPreferences, Bird);
+            born2flap::MenuSettingsSave(BrainPreferences);
+        }
+        return;
+    }
+    if (Action == TEXT("profile.rename"))
+    {
+        const int32 Model = BrainPreferences.BirdModel;
+        static const TCHAR* Palette[] = { TEXT("SOARER"), TEXT("GLIDER"), TEXT("RACER"),
+            TEXT("HUNTER"), TEXT("STORM"), TEXT("WANDERER"), TEXT("SCOUT"), TEXT("PHANTOM") };
+        const auto& Names = born2flap::MenuSettingsProfiles(BrainPreferences, Model).Names;
+        const int32 P = FMath::Clamp(born2flap::MenuSettingsSelectedProfile(BrainPreferences, Model), 0, Names.Num() - 1);
+        FString Cur = Names[P];
+        int32 At = -1;
+        for (int32 I = 0; I < UE_ARRAY_COUNT(Palette); ++I)
+            if (Cur == Palette[I]) { At = I; break; }
+        born2flap::MenuSettingsRenameProfile(BrainPreferences, Model, P, FString(Palette[(At + 1) % UE_ARRAY_COUNT(Palette)]));
+        born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
     // Servo preset (SERVO tab): load tested speed/torque/backdrive + rated
@@ -2103,7 +2309,8 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         }
         return;
     }
-    // TUNING tab (12 firmware knobs).
+    // TUNING tab (12 firmware knobs) — bare-key fallback (the flight desk
+    // itself emits "tuning.display.<Field>", handled above).
     const ETuningField Field = born2flap::tuning::FromKey(Action);
     if (Field != ETuningField::Count)
     {
@@ -2414,9 +2621,12 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         }
         Root->SetBoolField(TEXT("settings"), Bird->IsFlightSettingsOpen());
         Root->SetBoolField(TEXT("poi"), Bird->IsPoiOverlayOpen());
+        Root->SetBoolField(TEXT("map"), Bird->IsMapViewOpen());
+        Root->SetNumberField(TEXT("map_focus"), Bird->GetMapFocusPoi());
+        Root->SetBoolField(TEXT("map_has_selection"), Bird->HasMapSelection());
         // F7 hides the whole HUD layer (cockpit + radio). Mirrors the native
         // cockpit collapse in Born2FlapFlightHUD::Refresh().
-        Root->SetBoolField(TEXT("hud"), !(Bird->IsFlightSettingsOpen() || Bird->IsUIHidden()));
+        Root->SetBoolField(TEXT("hud"), !(Bird->IsFlightSettingsOpen() || Bird->IsUIHidden() || Bird->IsMapViewOpen()));
 
         // POI list (current level).
         const TArray<FBorn2FlapPoi>& PoiList = Bird->GetPOIs();
@@ -2500,9 +2710,24 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
             Knobs.Add(MakeShared<FJsonValueObject>(K));
         }
         Root->SetArrayField(TEXT("tuning_fields"),Knobs);
-        // Flight profile (CRAFT tab selector) — the profile character is menu
-        // state, not a tuning knob, so it rides beside the tuning fields.
-        Root->SetNumberField(TEXT("profile"), Settings.FlightProfile);
+        // Flight profiles: the dynamic, named registry + the selected index +
+        // whether the current (model, profile) snapshot differs from its
+        // defaults (drives the RESET button on every desk tab).
+        {
+            TArray<TSharedPtr<FJsonValue>> ProfileArr;
+            const auto& P = born2flap::MenuSettingsProfiles(Settings, Settings.BirdModel);
+            for (int32 I = 0; I < P.Names.Num(); ++I)
+                ProfileArr.Add(MakeShared<FJsonValueString>(P.Names[I]));
+            Root->SetArrayField(TEXT("profile_names"), ProfileArr);
+        }
+        Root->SetNumberField(TEXT("profile"), born2flap::MenuSettingsSelectedProfile(Settings, Settings.BirdModel));
+        Root->SetBoolField(TEXT("profile_dirty"), born2flap::MenuSettingsProfileDirty(Settings, Settings.BirdModel));
+        // The selected model's display name, so every desk tab can show it.
+        {
+            const int32 M = FMath::Clamp(Settings.BirdModel, 0, 11);
+            Root->SetNumberField(TEXT("model_count"), 11);
+            Root->SetStringField(TEXT("model_name"), born2flap::tuning::ModelName(M));
+        }
         // Servo desk (SERVO/BATTERY tabs): the preset catalog + the current
         // selection with its power-degradation series. The Brain lays the desk
         // out; this is the data backend (born2flap::servo::Presets).
@@ -2539,6 +2764,25 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
             Root->SetNumberField(TEXT("servo_rated_voltage"), Sp.Voltage);
             Root->SetStringField(TEXT("servo_name"), bHasPreset ? FString(Sp.Name) : TEXT(""));
         }
+        // Motor desk (MOTOR tab): the gearbox outrunner catalog + the current
+        // selection. The name embeds the Kv so the hangar shows the speed
+        // constant (RPM/V), not just the stator size.
+        {
+            TArray<TSharedPtr<FJsonValue>> MotorArr;
+            for (int32 I = 0; I < born2flap::motor::PresetCount; ++I)
+            {
+                const born2flap::motor::FMotorPreset& Mp = born2flap::motor::Presets[I];
+                auto O = MakeShared<FJsonObject>();
+                O->SetStringField(TEXT("name"), Mp.Name);
+                O->SetNumberField(TEXT("kv"), Mp.Kv);
+                O->SetNumberField(TEXT("stall_torque"), Mp.StallTorqueNm);
+                O->SetNumberField(TEXT("stall_current"), Mp.StallCurrentA);
+                O->SetNumberField(TEXT("voltage"), Mp.ReferenceVoltage);
+                MotorArr.Add(MakeShared<FJsonValueObject>(O));
+            }
+            Root->SetArrayField(TEXT("motor_presets"), MotorArr);
+            Root->SetNumberField(TEXT("motor_preset"), FMath::Clamp(Settings.GearboxMotorIndex, 0, born2flap::motor::PresetCount - 1));
+        }
         Root->SetNumberField(TEXT("wingbeat_volume"),Settings.WingbeatVolume);
         Root->SetNumberField(TEXT("footstep_volume"),Settings.FootstepVolume);
         Root->SetBoolField(TEXT("freelook_invert"),Settings.bFreeLookInvert);
@@ -2553,6 +2797,7 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
             Root->SetNumberField(TEXT("wake_hz"), (double)Settings.WakeShedHz);
             Root->SetNumberField(TEXT("aero_detail"), (double)Settings.AeroDetail);
             Root->SetNumberField(TEXT("wake_model"), (double)Settings.WakeModel);
+            Root->SetNumberField(TEXT("aero_strips"), (double)Settings.StripResolution);
         }
         // Display + pilot avatar (Brain "General Settings" page).
         Root->SetNumberField(TEXT("display_mode"), Settings.WindowMode);
@@ -2595,6 +2840,22 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
                 DevArr.Add(MakeShareable(new FJsonValueString(N)));
         Root->SetArrayField(TEXT("rc_devices"), DevArr);
 
+        // Transmitter overview: configured + attached devices merged, each with
+        // a connected/configured/selected badge for the device list UI.
+        TArray<TSharedPtr<FJsonValue>> OverviewArr;
+        if (Rc)
+            for (const auto& D : Rc->GetDeviceOverview())
+            {
+                TSharedPtr<FJsonObject> O = MakeShareable(new FJsonObject());
+                O->SetStringField(TEXT("id"), D.Id);
+                O->SetStringField(TEXT("name"), D.Name);
+                O->SetBoolField(TEXT("connected"), D.bConnected);
+                O->SetBoolField(TEXT("configured"), D.bConfigured);
+                O->SetBoolField(TEXT("selected"), D.bSelected);
+                OverviewArr.Add(MakeShareable(new FJsonValueObject(O)));
+            }
+        Root->SetArrayField(TEXT("rc_device_overview"), OverviewArr);
+
         // Live axes (8) for the meter readout.
         TArray<TSharedPtr<FJsonValue>> AxArr;
         if (Rc)
@@ -2628,6 +2889,7 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
     Root->SetNumberField(TEXT("surf_detail"), Born2FlapGraphics::LoadSurfDetail());
     Root->SetNumberField(TEXT("surf_spray"), Born2FlapGraphics::LoadSurfSpray());
     Root->SetBoolField(TEXT("wave_sim"), Born2FlapGraphics::LoadWaveSim());
+    Root->SetNumberField(TEXT("cloud_quality"), Born2FlapGraphics::LoadCloudQuality());
     Root->SetStringField(TEXT("lang"),Born2Flap::I18n::GetLocale());
     TArray<TSharedPtr<FJsonValue>> Keys;
     for(const auto& A:born2flap::keybinds::Catalog()) {
@@ -2657,12 +2919,17 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
     Root->SetBoolField(TEXT("apply_mode"), bMenuInLevel);
     Root->SetBoolField(TEXT("preferences"), bBrainPrefsOpen);
     Root->SetNumberField(TEXT("preferences_page"), PrefsPage);
+#if PLATFORM_ANDROID || PLATFORM_IOS
+    Root->SetBoolField(TEXT("is_mobile"), true);
+#else
+    Root->SetBoolField(TEXT("is_mobile"), false);
+#endif
         Root->SetNumberField(TEXT("world_index"), MenuWorldIndex);
         Root->SetNumberField(TEXT("menu_page"), MenuPage);
         Root->SetNumberField(TEXT("world_stage"), MenuWorldStage);
     Root->SetNumberField(TEXT("nav_page"), MenuNavPage);
     Root->SetNumberField(TEXT("settings_page"), SettingsPage);
-    Root->SetNumberField(TEXT("rc_page"), RcPage);
+    Root->SetNumberField(TEXT("rc_page"), Rc ? Rc->GetUiPage() : RcPage);
     // DLC catalogue state — the Brain shows a banner when the manifest is
     // unreachable or the last fetch failed (e.g. the local test server is down).
     {

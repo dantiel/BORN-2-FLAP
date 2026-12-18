@@ -139,7 +139,7 @@
   "race.best": "最佳",
   "race.complete": "比赛完成",
   "radio.default": "场地电台",
-  "radio.play_tooltip": "播放或暂停收音机。",
+  "radio.mute_tooltip": "静音或取消静音收音机。",
   "radio.vol": "音量",
   "radio.volume_tooltip": "收音机音量。",
   "rc.axis": "轴",

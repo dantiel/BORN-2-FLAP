@@ -160,6 +160,7 @@ private:
         // Determine the voice kind from its distinct params (cheap tag).
         if (p.count("gust_depth"))     kind = "wind";
         else if (p.count("whoosh"))    kind = "wing";
+        else if (p.count("motor_rpm")) kind = "motor";
         else if (p.count("groan"))     kind = "servo";
         else if (p.count("turbulence")) kind = "leaves";
 
@@ -262,6 +263,36 @@ private:
             const double whistleBreath=LowPass(v.whistleLp,wHp,whistleHz*2.8);
             const double whistleVoice=(.35*whistleTone+.65*whistleBreath)*whistle*0.18;
             return glideWhoosh + (smooth + smoothMid + paperWhoosh) * gain * 1.9 + sepNoise * 0.44 + whistleVoice;
+        }
+        if (kind == "motor") {
+            // Gearbox drive: an outrunner's commutation whine plus TWO gear-mesh
+            // stages (motor pinion → first gear, first gear → crank gear). Pitch
+            // follows rotor RPM; load pulls the drone down and hardens it. A
+            // stopped motor is silent (no idle servo hiss).
+            const double rpm = clampRaw(num(p, "motor_rpm", 0.0), 0.0, 30000.0);
+            const double load = LowPass(v.load, clamp(p, "motor_load", 0, 1), 10);
+            const double motion = clampRaw(rpm / 4000.0, 0.0, 1.0);
+            const double n = Noise(v);
+            // Outrunner electrical whine (~7 pole-pairs), upper-mid band.
+            const double elecHz = (rpm / 60.0) * 7.0 * pitch;
+            Advance(v.phase1, elecHz);
+            const double whine = std::sin(v.phase1) + .30 * std::sin(v.phase1 * 2.76)
+                               + .12 * std::sin(v.phase1 * 5.40);
+            const double whineVoice = whine * load * (0.10 + 0.18 * motion);
+            // Two gear stages, each a gear-mesh buzz (band-passed noise) at
+            // teeth × shaft speed. Stage 1 meshes high (motor pinion), stage 2
+            // lower (after the reduction).
+            const double mesh1 = rpm / 60.0 * 14.0 * pitch;
+            const double mesh2 = rpm / 60.0 * 4.0 * pitch;
+            const double metal1 = BandPass(v.gearA, n, mesh1, 1.6) + BandPass(v.refLow, n, mesh1 * 2.0, 2.0);
+            const double metal2 = BandPass(v.gearB, n, mesh2, 1.8) + BandPass(v.refHigh, n, mesh2 * 2.0, 2.2);
+            const double gears = (metal1 * 0.9 + metal2 * 0.7) * motion;
+            // Low gearcase drone, drooping under load.
+            const double droneHz = (140.0 + 120.0 * motion - 60.0 * load) * pitch;
+            Advance(v.phase3, droneHz);
+            const double drone = (std::sin(v.phase3) + .28 * std::sin(v.phase3 * 2.01))
+                               * load * (0.06 + 0.10 * load);
+            return (whineVoice + gears + drone) * gain;
         }
         if (kind == "servo") {
             const double motion=LowPass(v.chirp,clamp(p,"chirp",0,1),16);

@@ -17,6 +17,156 @@ FString PreferencesPath()
     return FPaths::ProjectSavedDir() / (FParse::Param(FCommandLine::Get(), TEXT("B2FDesktopInputTest"))
         ? TEXT("Automation/FlightPreferences.ini") : TEXT("Config/FlightPreferences.ini"));
 }
+
+// FProfileCharacter <-> born2flap::tuning::FProfilePreset bridging (the header
+// keeps a self-contained struct to avoid including Born2FlapTuning.h).
+born2flap::tuning::FProfilePreset ToPreset(const born2flap::FProfileCharacter& C)
+{
+    born2flap::tuning::FProfilePreset P{};
+    P.CgOffsetMm = C.CgOffsetMm;
+    P.FlapBaseFreqDhz = C.FlapBaseFreqDhz;
+    P.StrokeFerocity = C.StrokeFerocity;
+    P.ReturnFerocity = C.ReturnFerocity;
+    P.GlideAngleDeg = C.GlideAngleDeg;
+    P.FlapCentreDeg = C.FlapCentreDeg;
+    P.TailElevatorAngleDeg = C.TailElevatorAngleDeg;
+    P.BatteryCapacityAh = C.BatteryCapacityAh;
+    P.BatteryCRating = C.BatteryCRating;
+    P.BatteryBurstCRating = C.BatteryBurstCRating;
+    P.BodyMassKg = C.BodyMassKg;
+    return P;
+}
+
+born2flap::FProfileCharacter FromPreset(const born2flap::tuning::FProfilePreset& P)
+{
+    born2flap::FProfileCharacter C;
+    C.CgOffsetMm = P.CgOffsetMm;
+    C.FlapBaseFreqDhz = P.FlapBaseFreqDhz;
+    C.StrokeFerocity = P.StrokeFerocity;
+    C.ReturnFerocity = P.ReturnFerocity;
+    C.GlideAngleDeg = P.GlideAngleDeg;
+    C.FlapCentreDeg = P.FlapCentreDeg;
+    C.TailElevatorAngleDeg = P.TailElevatorAngleDeg;
+    C.BatteryCapacityAh = P.BatteryCapacityAh;
+    C.BatteryCRating = P.BatteryCRating;
+    C.BatteryBurstCRating = P.BatteryBurstCRating;
+    C.BodyMassKg = P.BodyMassKg;
+    return C;
+}
+
+// Each silhouette's default flight character — the profile it selects on first
+// visit (and the one reset falls back to). Derived from the model's physical
+// character: a giant glider defaults to THERMAL, a micro racer to AEROBATIC, a
+// training workhorse to CALM, the reference birds to CRUISE.
+int32 DefaultSelectedProfileIndexForModel(int32 Model)
+{
+    switch (Model)
+    {
+    case 1:  return 3;  // PROTOTYPE — CALM (gentle training workhorse)
+    case 4:  return 2;  // KESTREL LIGHT — AEROBATIC (fast micro)
+    case 5:  return 1;  // PTEROSAUR — THERMAL (desert glider)
+    case 6:  return 1;  // AETHER MANTA — THERMAL (broad-fin soarer)
+    case 10: return 2;  // DUNE — AEROBATIC (four-wing agility)
+    case 11: return 1;  // ARTHURDACTYLUS — THERMAL (giant glider)
+    default: return 0;  // CRUISE (balanced reference)
+    }
+}
+
+// Load one model's named profile registry from [Profiles.Model<N>]. Built-in
+// characters are canonical (hard-coded); user profiles persist their character
+// + name. Falls back to the four built-ins when the section is absent. The
+// pre-per-model GLOBAL [Profiles] section is folded into model 0 (one-time
+// migration) so the user's custom profiles survive in the first silhouette
+// rather than leaking into every model.
+void LoadModelProfiles(born2flap::FMenuSettings& S, FConfigFile& Config, int32 Model)
+{
+    const int32 M = FMath::Clamp(Model, 0, born2flap::FlightModelCount - 1);
+    const FString Sec = FString::Printf(TEXT("Profiles.Model%d"), M);
+    if (S.ModelProfiles.Num() <= M)
+        S.ModelProfiles.SetNum(born2flap::FlightModelCount);
+    auto& P = S.ModelProfiles[M];
+    P.Names.Reset();
+    P.Chars.Reset();
+
+    const bool bHasSection = Config.Contains(Sec);
+    const bool bMigrateGlobal = (M == 0) && !bHasSection && Config.Contains(TEXT("Profiles"));
+    const FString SrcSec = bMigrateGlobal ? TEXT("Profiles") : Sec;
+
+    int32 Count = born2flap::tuning::FlightProfileCountBuiltin;
+    Config.GetInt(*SrcSec, TEXT("Count"), Count);
+    Count = FMath::Clamp(Count, born2flap::tuning::FlightProfileCountBuiltin, 64);
+
+    for (int32 I = 0; I < Count; ++I)
+    {
+        FString Name = (I < born2flap::tuning::FlightProfileCountBuiltin)
+            ? FString(born2flap::tuning::FlightProfileLabel(I))
+            : FString::Printf(TEXT("CUSTOM %d"), I - born2flap::tuning::FlightProfileCountBuiltin + 1);
+        Config.GetString(*SrcSec, *FString::Printf(TEXT("Name%d"), I), Name);
+        P.Names.Add(Name);
+
+        born2flap::FProfileCharacter C;
+        if (I < born2flap::tuning::FlightProfileCountBuiltin)
+        {
+            C = FromPreset(born2flap::tuning::ProfilePreset(I));
+        }
+        else
+        {
+            const FString Prefix = FString::Printf(TEXT("Char%d."), I);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Cg")), C.CgOffsetMm);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Flap")), C.FlapBaseFreqDhz);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Stroke")), C.StrokeFerocity);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Return")), C.ReturnFerocity);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Glide")), C.GlideAngleDeg);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Centre")), C.FlapCentreDeg);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Tail")), C.TailElevatorAngleDeg);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Cap")), C.BatteryCapacityAh);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("CRate")), C.BatteryCRating);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Burst")), C.BatteryBurstCRating);
+            Config.GetFloat(*SrcSec, *(Prefix + TEXT("Mass")), C.BodyMassKg);
+        }
+        P.Chars.Add(C);
+    }
+
+    // Selected profile: the per-model section wins; otherwise the model's own
+    // default character.
+    P.Selected = DefaultSelectedProfileIndexForModel(M);
+    Config.GetInt(*Sec, TEXT("Selected"), P.Selected);
+    P.Selected = FMath::Clamp(P.Selected, 0, P.Names.Num() - 1);
+}
+
+void SaveModelProfiles(const born2flap::FMenuSettings& S, FConfigFile& Config, int32 Model)
+{
+    const int32 M = FMath::Clamp(Model, 0, born2flap::FlightModelCount - 1);
+    if (S.ModelProfiles.Num() <= M)
+        return;
+    const auto& P = S.ModelProfiles[M];
+    // Never clobber the registry with an empty list (a store that was never
+    // loaded must not erase a user's custom profiles).
+    if (P.Names.Num() == 0)
+        return;
+    const FString Sec = FString::Printf(TEXT("Profiles.Model%d"), M);
+    Config.SetInt64(*Sec, TEXT("Selected"), P.Selected);
+    Config.SetInt64(*Sec, TEXT("Count"), P.Names.Num());
+    for (int32 I = 0; I < P.Names.Num(); ++I)
+    {
+        Config.SetString(*Sec, *FString::Printf(TEXT("Name%d"), I), *P.Names[I]);
+        if (I < born2flap::tuning::FlightProfileCountBuiltin)
+            continue;
+        const born2flap::FProfileCharacter& C = P.Chars[I];
+        const FString Prefix = FString::Printf(TEXT("Char%d."), I);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Cg")), C.CgOffsetMm);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Flap")), C.FlapBaseFreqDhz);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Stroke")), C.StrokeFerocity);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Return")), C.ReturnFerocity);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Glide")), C.GlideAngleDeg);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Centre")), C.FlapCentreDeg);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Tail")), C.TailElevatorAngleDeg);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Cap")), C.BatteryCapacityAh);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("CRate")), C.BatteryCRating);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Burst")), C.BatteryBurstCRating);
+        Config.SetFloat(*Sec, *(Prefix + TEXT("Mass")), C.BodyMassKg);
+    }
+}
 }
 
 namespace born2flap
@@ -61,6 +211,8 @@ float MenuSettingsTuningClamp(ETuningField Field, float Value)
     case ETuningField::GearboxFlapAmplitude: return FMath::Clamp(Value, 5.f, 70.f);
     case ETuningField::GearboxFlapDihedral:  return FMath::Clamp(Value, -20.f, 20.f);
     case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
+    case ETuningField::GearboxMotor:         return FMath::Clamp(Value, 0.f, 7.f);
+    case ETuningField::GearboxGearRatio:     return FMath::Clamp(Value, 2.f, 150.f);
     case ETuningField::PhaseShift:           return FMath::Clamp(Value, -180.f, 180.f);
     case ETuningField::BackStrokeScale:      return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::BackCentre:           return FMath::Clamp(Value, -40.f, 40.f);
@@ -108,6 +260,8 @@ float MenuSettingsGetTuning(const FMenuSettings& S, ETuningField Field)
     case ETuningField::GearboxFlapAmplitude: return S.GearboxFlapAmplitudeDeg;
     case ETuningField::GearboxFlapDihedral:  return S.GearboxFlapDihedralDeg;
     case ETuningField::GearboxElevonAngle:   return S.GearboxElevonAngleDeg;
+    case ETuningField::GearboxMotor:         return float(S.GearboxMotorIndex);
+    case ETuningField::GearboxGearRatio:     return S.GearboxGearRatioValue;
     case ETuningField::PhaseShift:           return float(S.Tuning.phase_shift_deg);
     case ETuningField::BackStrokeScale:      return float(S.Tuning.back_stroke_scale);
     case ETuningField::BackCentre:           return float(S.Tuning.back_centre_deg);
@@ -157,6 +311,8 @@ void MenuSettingsSetTuning(FMenuSettings& S, ETuningField Field, float Value)
     case ETuningField::GearboxFlapAmplitude: S.GearboxFlapAmplitudeDeg = Value; break;
     case ETuningField::GearboxFlapDihedral:  S.GearboxFlapDihedralDeg = Value; break;
     case ETuningField::GearboxElevonAngle:   S.GearboxElevonAngleDeg = Value; break;
+    case ETuningField::GearboxMotor:         S.GearboxMotorIndex = FMath::RoundToInt(Value); break;
+    case ETuningField::GearboxGearRatio:     S.GearboxGearRatioValue = Value; break;
     case ETuningField::PhaseShift:           S.Tuning.phase_shift_deg = Value; break;
     case ETuningField::BackStrokeScale:      S.Tuning.back_stroke_scale = Value; break;
     case ETuningField::BackCentre:           S.Tuning.back_centre_deg = Value; break;
@@ -167,7 +323,7 @@ void MenuSettingsSetTuning(FMenuSettings& S, ETuningField Field, float Value)
 
 FString MenuSettingsModelTuningSection(int32 Model)
 {
-    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 10));
+    return FString::Printf(TEXT("Tuning.Model%d"), FMath::Clamp(Model, 0, 11));
 }
 
 namespace
@@ -196,17 +352,17 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model)
     S.GearboxFlapAmplitudeDeg = 35.0f;
     S.GearboxFlapDihedralDeg = 0.0f;
     S.GearboxElevonAngleDeg = 0.0f;
-    S.Tuning = born2flap::tuning::DefaultTuningForModel(Model);
-    S.BodyMassKg = born2flap::tuning::DefaultBodyMassForModel(Model);
-    S.CgOffsetMm = born2flap::tuning::DefaultCgOffsetForModel(Model);
-    born2flap::tuning::ApplyFlightProfile(S.Tuning, S.CgOffsetMm, S.FlightProfile);
+    S.GearboxMotorIndex = 1;
+    S.GearboxGearRatioValue = 8.0f;
+    MenuSettingsProfileDefaults(S, Model, MenuSettingsSelectedProfile(S, Model), S.Tuning, S.BodyMassKg, S.CgOffsetMm);
     PreserveControlFields(ControlBackup, S.Tuning);
 }
 
 void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
 {
-    if (Model < 0 || Model > 10)
+    if (Model < 0 || Model > 11)
         return;
+    MenuSettingsEnsureProfiles(S, Model);
     // Control authority is global (CONTROL SETTINGS) — preserved across the
     // per-model load so a silhouette can never shadow the shared rates.
     const B2F_TuningConfig ControlBackup = S.Tuning;
@@ -217,11 +373,23 @@ void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
     S.GearboxFlapAmplitudeDeg = 35.0f;
     S.GearboxFlapDihedralDeg = 0.0f;
     S.GearboxElevonAngleDeg = 0.0f;
+    S.GearboxMotorIndex = 1;
+    S.GearboxGearRatioValue = 8.0f;
     const FString Path = PreferencesPath();
     FConfigFile Config;
     Config.Read(Path);
     Config.bCanSaveAllSections = true;
-    const FString Section = MenuSettingsModelTuningSection(Model);
+
+    // The model's *selected profile* lives under [Tuning.Model<N>] (legacy home);
+    // the tuned snapshot for that profile lives under [Tuning.Model<N>.Profile<P>].
+    const FString LegacySection = MenuSettingsModelTuningSection(Model);
+    int32 Profile = MenuSettingsSelectedProfile(S, Model);
+    if (Config.Contains(LegacySection))
+        Config.GetInt(*LegacySection, born2flap::tuning::FlightProfileKey(), Profile);
+    MenuSettingsSelectProfile(S, Model,
+        FMath::Clamp(Profile, 0, MenuSettingsProfiles(S, Model).Names.Num() - 1));
+
+    const FString Section = MenuSettingsProfileSection(Model, MenuSettingsSelectedProfile(S, Model));
     if (Config.Contains(Section))
     {
         for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
@@ -239,18 +407,155 @@ void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
         float ModelCg = S.CgOffsetMm;
         Config.GetFloat(*Section, TEXT("CgOffsetMm"), ModelCg);
         S.CgOffsetMm = FMath::IsFinite(ModelCg) ? FMath::Clamp(ModelCg, -300.f, 300.f) : S.CgOffsetMm;
-        int32 Profile = S.FlightProfile;
-        Config.GetInt(*Section, born2flap::tuning::FlightProfileKey(), Profile);
-        S.FlightProfile = FMath::Clamp(Profile, 0, born2flap::tuning::FlightProfileCount - 1);
+    }
+    else if (Config.Contains(LegacySection))
+    {
+        // One-time migration: the pre-profile era stored the tuned snapshot flat
+        // under [Tuning.Model<N>] — absorb it into the current profile.
+        for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
+        {
+            const ETuningField Field = ETuningField(I);
+            if (born2flap::tuning::IsControlField(Field))
+                continue;
+            float Value = MenuSettingsGetTuning(S, Field);
+            Config.GetFloat(*LegacySection, born2flap::tuning::Key(Field), Value);
+            MenuSettingsSetTuning(S, Field, Value);
+        }
+        float ModelMass = S.BodyMassKg;
+        Config.GetFloat(*LegacySection, TEXT("BodyMassKg"), ModelMass);
+        S.BodyMassKg = FMath::IsFinite(ModelMass) ? FMath::Clamp(ModelMass, 0.01f, 2.0f) : S.BodyMassKg;
+        float ModelCg = S.CgOffsetMm;
+        Config.GetFloat(*LegacySection, TEXT("CgOffsetMm"), ModelCg);
+        S.CgOffsetMm = FMath::IsFinite(ModelCg) ? FMath::Clamp(ModelCg, -300.f, 300.f) : S.CgOffsetMm;
     }
     else
     {
-        S.Tuning = born2flap::tuning::DefaultTuningForModel(Model);
-        S.BodyMassKg = born2flap::tuning::DefaultBodyMassForModel(Model);
-        S.CgOffsetMm = born2flap::tuning::DefaultCgOffsetForModel(Model);
-        born2flap::tuning::ApplyFlightProfile(S.Tuning, S.CgOffsetMm, S.FlightProfile);
+        MenuSettingsProfileDefaults(S, Model, MenuSettingsSelectedProfile(S, Model), S.Tuning, S.BodyMassKg, S.CgOffsetMm);
     }
     PreserveControlFields(ControlBackup, S.Tuning);
+}
+
+// ── Per-model flight profiles ──────────────────────────────────────────────
+
+FModelProfileList& MenuSettingsProfiles(FMenuSettings& S, int32 Model)
+{
+    const int32 M = FMath::Clamp(Model, 0, FlightModelCount - 1);
+    if (S.ModelProfiles.Num() < FlightModelCount)
+        S.ModelProfiles.SetNum(FlightModelCount);
+    MenuSettingsEnsureProfiles(S, M);
+    return S.ModelProfiles[M];
+}
+
+const FModelProfileList& MenuSettingsProfiles(const FMenuSettings& S, int32 Model)
+{
+    const int32 M = FMath::Clamp(Model, 0, FlightModelCount - 1);
+    static const FModelProfileList Empty;
+    if (S.ModelProfiles.Num() <= M)
+        return Empty;
+    return S.ModelProfiles[M];
+}
+
+int32 MenuSettingsSelectedProfile(const FMenuSettings& S, int32 Model)
+{
+    const auto& P = MenuSettingsProfiles(S, Model);
+    return FMath::Clamp(P.Selected, 0, FMath::Max(0, P.Names.Num() - 1));
+}
+
+void MenuSettingsSelectProfile(FMenuSettings& S, int32 Model, int32 Profile)
+{
+    auto& P = MenuSettingsProfiles(S, Model);
+    P.Selected = FMath::Clamp(Profile, 0, FMath::Max(0, P.Names.Num() - 1));
+}
+
+void MenuSettingsEnsureProfiles(FMenuSettings& S, int32 Model)
+{
+    const int32 M = FMath::Clamp(Model, 0, FlightModelCount - 1);
+    if (S.ModelProfiles.Num() < FlightModelCount)
+        S.ModelProfiles.SetNum(FlightModelCount);
+    auto& P = S.ModelProfiles[M];
+    if (P.Names.Num() > 0)
+        return;
+    for (int32 I = 0; I < born2flap::tuning::FlightProfileCountBuiltin; ++I)
+    {
+        P.Names.Add(FString(born2flap::tuning::FlightProfileLabel(I)));
+        P.Chars.Add(FromPreset(born2flap::tuning::ProfilePreset(I)));
+    }
+    P.Selected = DefaultSelectedProfileIndexForModel(M);
+}
+
+FString MenuSettingsProfileSection(int32 Model, int32 Profile)
+{
+    return FString::Printf(TEXT("Tuning.Model%d.Profile%d"),
+        FMath::Clamp(Model, 0, 11), FMath::Max(0, Profile));
+}
+
+FProfileCharacter MenuSettingsProfileCharacter(const FMenuSettings& S, int32 Model, int32 Profile)
+{
+    const auto& P = MenuSettingsProfiles(S, Model);
+    const int32 N = P.Chars.Num();
+    if (N <= 0)
+        return FProfileCharacter();
+    return P.Chars[FMath::Clamp(Profile, 0, N - 1)];
+}
+
+void MenuSettingsProfileDefaults(const FMenuSettings& S, int32 Model, int32 Profile,
+                                 B2F_TuningConfig& OutTuning, float& OutMassKg, float& OutCgMm)
+{
+    OutTuning = born2flap::tuning::DefaultTuningForModel(Model);
+    OutMassKg = born2flap::tuning::DefaultBodyMassForModel(Model);
+    OutCgMm = born2flap::tuning::DefaultCgOffsetForModel(Model);
+    auto Character = ToPreset(MenuSettingsProfileCharacter(S, Model, Profile));
+    if (Model == 2 && Profile == 0)
+        Character.TailElevatorAngleDeg = OutTuning.tail_elevator_angle_deg;
+    born2flap::tuning::ApplyProfileCharacter(OutTuning, OutCgMm, Character);
+}
+
+bool MenuSettingsProfileDirty(const FMenuSettings& S, int32 Model)
+{
+    B2F_TuningConfig DefTuning;
+    float DefMass, DefCg;
+    MenuSettingsProfileDefaults(S, Model, MenuSettingsSelectedProfile(S, Model), DefTuning, DefMass, DefCg);
+    if (!FMath::IsNearlyEqual(S.BodyMassKg, DefMass, 1e-4f) ||
+        !FMath::IsNearlyEqual(S.CgOffsetMm, DefCg, 1e-2f))
+        return true;
+    // A reference store holds the default tuning plus the reset-default separate
+    // members (the struct initializer already sets those to the reset targets).
+    FMenuSettings Ref;
+    Ref.Tuning = DefTuning;
+    for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
+    {
+        const ETuningField Field = ETuningField(I);
+        if (born2flap::tuning::IsControlField(Field))
+            continue;
+        if (!FMath::IsNearlyEqual(MenuSettingsGetTuning(S, Field), MenuSettingsGetTuning(Ref, Field), 1e-4f))
+            return true;
+    }
+    return false;
+}
+
+int32 MenuSettingsAddProfile(FMenuSettings& S, int32 Model, const FString& Name, int32 SourceProfile)
+{
+    MenuSettingsEnsureProfiles(S, Model);
+    auto& P = MenuSettingsProfiles(S, Model);
+    const FProfileCharacter Src = MenuSettingsProfileCharacter(S, Model, SourceProfile);
+    P.Names.Add(Name);
+    P.Chars.Add(Src);
+    return P.Names.Num() - 1;
+}
+
+void MenuSettingsRenameProfile(FMenuSettings& S, int32 Model, int32 Profile, const FString& Name)
+{
+    MenuSettingsEnsureProfiles(S, Model);
+    auto& P = MenuSettingsProfiles(S, Model);
+    const int32 N = P.Names.Num();
+    if (N <= 0)
+        return;
+    P.Names[FMath::Clamp(Profile, 0, N - 1)] = Name;
+}
+
+int32 MenuSettingsCopyProfile(FMenuSettings& S, int32 Model, int32 FromProfile, const FString& NewName)
+{
+    return MenuSettingsAddProfile(S, Model, NewName, FromProfile);
 }
 
 void MenuSettingsLoad(FMenuSettings& Out)
@@ -259,6 +564,12 @@ void MenuSettingsLoad(FMenuSettings& Out)
     FConfigFile Config;
     Config.Read(Path);
     Config.bCanSaveAllSections = true;
+
+    // Per-model profile registries first (LoadModelProfile depends on them).
+    if (Out.ModelProfiles.Num() < FlightModelCount)
+        Out.ModelProfiles.SetNum(FlightModelCount);
+    for (int32 M = 0; M < FlightModelCount; ++M)
+        LoadModelProfiles(Out, Config, M);
 
     float Expo = Out.ControlExpo;
     Config.GetFloat(TEXT("Controls"), TEXT("Expo"), Expo);
@@ -328,6 +639,9 @@ void MenuSettingsLoad(FMenuSettings& Out)
     int32 WakeMdl = Out.WakeModel;
     Config.GetInt(TEXT("Simulation"), TEXT("WakeModel"), WakeMdl);
     Out.WakeModel = FMath::Clamp(WakeMdl, 0, 2);
+    int32 Strips = Out.StripResolution;
+    Config.GetInt(TEXT("Simulation"), TEXT("StripResolution"), Strips);
+    Out.StripResolution = FMath::Clamp(Strips, 4, 16);
 
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
@@ -349,49 +663,13 @@ void MenuSettingsLoad(FMenuSettings& Out)
     // Bird model: only persist an explicit choice. -1 means "level default".
     int32 Model = -1;
     Config.GetInt(TEXT("Flight"), TEXT("BirdModel"), Model);
-    Out.BirdModel = (Model >= 0 && Model <= 10) ? Model : -1;
+    Out.BirdModel = (Model >= 0 && Model <= 11) ? Model : -1;
 
-    // Per-model profile: a saved override wins; otherwise this model starts from
-    // its factory defaults (not another model's edits).
+    // Per-model per-profile: a saved snapshot wins; otherwise this model starts
+    // from its factory defaults + the selected profile's character (never
+    // another model's edits).
     if (Out.BirdModel >= 0)
-    {
-        const FString Section = MenuSettingsModelTuningSection(Out.BirdModel);
-        if (Config.Contains(Section))
-        {
-            for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
-            {
-                const ETuningField Field = ETuningField(I);
-                if (born2flap::tuning::IsControlField(Field))
-                    continue;
-                float Value = MenuSettingsGetTuning(Out, Field);
-                Config.GetFloat(*Section, born2flap::tuning::Key(Field), Value);
-                MenuSettingsSetTuning(Out, Field, Value);
-            }
-            float ModelMass = Out.BodyMassKg;
-            Config.GetFloat(*Section, TEXT("BodyMassKg"), ModelMass);
-            Out.BodyMassKg = FMath::IsFinite(ModelMass) ? FMath::Clamp(ModelMass, 0.01f, 2.0f) : Out.BodyMassKg;
-            float ModelCg = Out.CgOffsetMm;
-            Config.GetFloat(*Section, TEXT("CgOffsetMm"), ModelCg);
-            Out.CgOffsetMm = FMath::IsFinite(ModelCg) ? FMath::Clamp(ModelCg, -300.f, 300.f) : Out.CgOffsetMm;
-            int32 Profile = Out.FlightProfile;
-            Config.GetInt(*Section, born2flap::tuning::FlightProfileKey(), Profile);
-            Out.FlightProfile = FMath::Clamp(Profile, 0, born2flap::tuning::FlightProfileCount - 1);
-        }
-        else
-        {
-            Out.Tuning = born2flap::tuning::DefaultTuningForModel(Out.BirdModel);
-            Out.LeftWingCamberBiasPercent = Out.RightWingCamberBiasPercent = 0.25f;
-            Out.ShoulderLeverArmMm = 0.0f;
-            Out.HandWingLeverArmMm = 17.5f;
-            Out.WristSpringSoftness = 50.0f;
-            Out.GearboxFlapAmplitudeDeg = 35.0f;
-            Out.GearboxFlapDihedralDeg = 0.0f;
-            Out.GearboxElevonAngleDeg = 0.0f;
-            Out.BodyMassKg = born2flap::tuning::DefaultBodyMassForModel(Out.BirdModel);
-            Out.CgOffsetMm = born2flap::tuning::DefaultCgOffsetForModel(Out.BirdModel);
-            born2flap::tuning::ApplyFlightProfile(Out.Tuning, Out.CgOffsetMm, Out.FlightProfile);
-        }
-    }
+        MenuSettingsLoadModelProfile(Out, Out.BirdModel);
 
     // Control authority is global (app settings → CONTROL SETTINGS): loaded
     // AFTER the per-model overlay so no silhouette's section can shadow it.
@@ -466,6 +744,7 @@ void MenuSettingsSave(const FMenuSettings& In)
     Config.SetDouble(TEXT("Simulation"), TEXT("WakeShedHz"), In.WakeShedHz);
     Config.SetInt64(TEXT("Simulation"), TEXT("AeroDetail"), In.AeroDetail);
     Config.SetInt64(TEXT("Simulation"), TEXT("WakeModel"), In.WakeModel);
+    Config.SetInt64(TEXT("Simulation"), TEXT("StripResolution"), In.StripResolution);
     for (int32 Axis = 0; Axis < 3; ++Axis)
         Config.SetDouble(TEXT("Mouse"), *FString::Printf(TEXT("Gain%d"), Axis), In.MouseGains[Axis]);
     for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
@@ -482,9 +761,19 @@ void MenuSettingsSave(const FMenuSettings& In)
         if (born2flap::tuning::IsControlField(Field))
             Config.SetFloat(TEXT("Controls"), born2flap::tuning::Key(Field), MenuSettingsGetTuning(In, Field));
     }
-    if (In.BirdModel >= 0 && In.BirdModel <= 10)
+    // Per-model profile registries (names + custom characters) — must persist
+    // before the per-(model, profile) snapshots reference them by index.
+    for (int32 M = 0; M < FlightModelCount; ++M)
+        SaveModelProfiles(In, Config, M);
+
+    if (In.BirdModel >= 0 && In.BirdModel <= 11)
     {
-        const FString Section = MenuSettingsModelTuningSection(In.BirdModel);
+        // The model's selected profile lives under the legacy [Tuning.Model<N>].
+        const FString LegacySection = MenuSettingsModelTuningSection(In.BirdModel);
+        Config.SetInt64(*LegacySection, born2flap::tuning::FlightProfileKey(), MenuSettingsSelectedProfile(In, In.BirdModel));
+        // The tuned snapshot is captured PER (model, profile) so each profile
+        // keeps its own distinct desk state.
+        const FString Section = MenuSettingsProfileSection(In.BirdModel, MenuSettingsSelectedProfile(In, In.BirdModel));
         for (uint8 I = 0; I < uint8(ETuningField::Count); ++I)
         {
             const ETuningField Field = ETuningField(I);
@@ -494,9 +783,8 @@ void MenuSettingsSave(const FMenuSettings& In)
         }
         Config.SetFloat(*Section, TEXT("BodyMassKg"), In.BodyMassKg);
         Config.SetFloat(*Section, TEXT("CgOffsetMm"), In.CgOffsetMm);
-        Config.SetInt64(*Section, born2flap::tuning::FlightProfileKey(), In.FlightProfile);
     }
-    if (In.BirdModel >= 0 && In.BirdModel <= 10)
+    if (In.BirdModel >= 0 && In.BirdModel <= 11)
         Config.SetInt64(TEXT("Flight"), TEXT("BirdModel"), In.BirdModel);
     Config.SetBool(TEXT("Avatar"), TEXT("Enabled"), In.bAvatarEnabled);
     Config.SetInt64(TEXT("Avatar"), TEXT("Person"), In.AvatarPerson);
@@ -539,6 +827,7 @@ void MenuSettingsFromPawn(const ABorn2FlapFlightPawn* Pawn, FMenuSettings& Out)
     Out.SolverRateHz = Pawn->GetSolverRateHz();
     Out.AeroDetail = Pawn->GetAeroDetail();
     Out.WakeModel = Pawn->GetWakeModel();
+    Out.StripResolution = Pawn->GetStripResolution();
     Out.bReplaySpirits = Pawn->GetReplaySpiritsEnabled();
     Out.bShowTrickToasts = Pawn->GetTrickToastsEnabled();
     Out.FlightSafety = Pawn->GetFlightSafety();
@@ -554,7 +843,7 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
         Pawn->SetTuning(ETuningField(I), MenuSettingsGetTuning(In, ETuningField(I)));
     // Select the model first so the CG offset is clamped to the correct
     // length-derived range (a larger craft allows a wider CG travel).
-    if (In.BirdModel >= 0 && In.BirdModel <= 10)
+    if (In.BirdModel >= 0 && In.BirdModel <= 11)
         Pawn->SelectBirdModel(In.BirdModel);
     Pawn->SetAvatarEnabled(In.bAvatarEnabled);
     Pawn->SetAvatarPerson(In.AvatarPerson);
@@ -581,6 +870,7 @@ void MenuSettingsToPawn(const FMenuSettings& In, ABorn2FlapFlightPawn* Pawn)
     Pawn->SetWakeShedHz(In.WakeShedHz);
     Pawn->SetAeroDetail(In.AeroDetail);
     Pawn->SetWakeModel(In.WakeModel);
+    Pawn->SetStripResolution(In.StripResolution);
     Pawn->SetReplaySpiritsEnabled(In.bReplaySpirits);
     Pawn->SetTrickToastsEnabled(In.bShowTrickToasts);
     Pawn->SetFlightSafety(In.FlightSafety);

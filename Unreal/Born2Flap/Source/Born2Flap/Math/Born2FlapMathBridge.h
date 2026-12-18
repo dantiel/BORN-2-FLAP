@@ -33,7 +33,8 @@ public:
     bool ReadBackWingFields(B2F_WingField* Left, B2F_WingField* Right) const; // four-wing back pair (dune)
     bool ReadWingLoads(B2F_WingLoads* Left, B2F_WingLoads* Right) const;
     bool ReadTailIncidence(double& Degrees) const;
-    int32 ReadTailFields(B2F_TailField* Fields) const; // returns patch count written, 0 on failure
+    int32 ReadTailFields(B2F_TailField* Fields) const;
+    bool ReadFanNormal(FVector& Normal) const;
     int32 ReadBodyFields(B2F_TailField* Fields) const; // lifting-body patches, 0 on failure
     bool ReadTailBend(double& Q, double& V) const;     // flexible manta tail tip deflection/rate [m, m/s]
     bool ReadTailBendShape(double* Stations, double* Shape) const; // 33 stations, phi (0 root, 1 tip)
@@ -45,6 +46,8 @@ public:
     bool SetWakeResolution(double ShedHz, double LifespanSeconds) const;
     bool SetAeroDetail(int32 Detail) const;
     bool SetWakeModel(int32 Model) const;
+    bool SetStripResolution(int32 StripCount) const; // spanwise aero strips (4..16)
+    int32 GetStripCount() const;                     // current strip resolution, 0 if unready
     bool TransportAirfields(const FVector& RotationVector) const;
     bool SetStripWind(const double* Left, const double* Right) const;
     bool ReadMassProperties(double CgX, B2F_MassProperties& Out) const;
@@ -148,6 +151,10 @@ private:
     SetAeroDetailFn SetAeroDetailHook = nullptr;
     using SetWakeModelFn = int32_t (*)(B2F_MathContext*, int32_t);
     SetWakeModelFn SetWakeModelHook = nullptr;
+    using SetStripResolutionFn = int32_t (*)(B2F_MathContext*, int32_t);
+    SetStripResolutionFn SetStripResolutionHook = nullptr;
+    using GetStripCountFn = int32_t (*)(B2F_MathContext*);
+    GetStripCountFn GetStripCountHook = nullptr;
     GetTailFieldsFn GetTailFields = nullptr;
     GetBodyFieldsFn GetBodyFields = nullptr;
     GetTailBendFn GetTailBend = nullptr;

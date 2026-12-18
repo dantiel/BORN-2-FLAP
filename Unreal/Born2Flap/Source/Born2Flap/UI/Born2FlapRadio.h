@@ -65,7 +65,6 @@ public:
     void Initialize(UWorld* World, const FString& LevelName);
     void Tick(float DeltaSeconds);
 
-    void TogglePlayPause();
     void SetPaused(bool bPaused);
     static float PreferenceVolume();
     static void SavePreferenceVolume(float Value);

@@ -2,7 +2,7 @@
 -- [vCG.x,vCG.y,vCG.z,omega.x,omega.y,omega.z,leftRate,rightRate].
 -- Added fluid carries inertia, not weight. Normal-only fluid inertia is
 -- assembled at its chordwise distribution, including its pitching moment.
-module Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, multiply) where
+module Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, rolledTailFluidInertia, multiply) where
 
 import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Model (WingModel(..))
@@ -178,10 +178,17 @@ spatialSystem model mass cg inert density angles velocity g =
 -- Keep rotation/basis terms, but exclude the Munk couple already included
 -- in the complete quarter-chord section polar (same convention as wings).
 tailFluidInertia :: Double -> Double -> Double -> [Double] -> (Mat,[Double])
-tailFluidInertia cg density incidence velocity =
+tailFluidInertia cg density incidence = rolledTailFluidInertia cg density incidence 0
+
+rolledTailFluidInertia :: Double -> Double -> Double -> Double -> [Double] -> (Mat,[Double])
+rolledTailFluidInertia cg density incidence roll velocity =
   let ci=cos incidence; si=sin incidence; z=[0,0,0]
-      rows=[[-si,0,0],z,[ci,0,0],[0,0,ci],
-            [tailRootX*(1-ci)+ci*cg,-1,0],[0,0,si],z,z]
+      cr=cos roll; sr=sin roll
+      pitchArm=tailRootX*(1-ci)+ci*cg
+      -- Rotate both the membrane normal and r cross normal about the same
+      -- body-X hinge used by the pressure and circulation patches.
+      rows=[[-si,0,0],[-sr*ci,0,0],[cr*ci,0,0],[0,0,ci],
+            [cr*pitchArm,-cr,-sr*si],[sr*pitchArm,-sr,cr*si],z,z]
       m=matScale density (gram tailFluidCovariance rows)
       momentum=multiply m velocity
       v=take 3 velocity; omega=take 3(drop 3 velocity)

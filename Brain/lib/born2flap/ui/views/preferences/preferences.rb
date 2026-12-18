@@ -7,15 +7,16 @@ module Born2Flap
         def panel_locals(locals = {})
           base = { page: 0, graphics_quality: 0, ui_scale: 1.0, view_distance: 1.0, lang: 'en', camera_fpv: false, fpv_angle: 0,
             wetness_intensity: 0.75, wind_intensity: 1.0, surf_detail: 2, surf_spray: 1.0,
+            cloud_quality: 2,
             freelook_invert: false, wingbeat_volume: 1, radio_volume: 0.5, keybindings: [],
             display_mode: 1, display_follow_system: true, display_resolution: 0,
             avatar_enabled: true, avatar_person: 0, trick_toasts: true,
             # CONTROL tab (input shaping + flight helpers, moved from the desk).
             mouse_gains: [1, -1, 1], control_expo: 65, speed_modifier: 0.5,
-            flight_safety: 1, replay_spirits: true, frontend: false,
+            flight_safety: 1, replay_spirits: true, frontend: false, is_mobile: false,
             # SIMULATION (solver accuracy vs. cost) — persisted in C++ [Simulation].
             solver_tolerance: 50, solver_iterations: 15, solver_rate: 120, wake_hz: 60,
-            aero_detail: 2, wake_model: 2,
+            aero_detail: 2, wake_model: 2, aero_strips: 16,
             # AUDIO tab: on-foot pilot footsteps (0..1).
             footstep_volume: 1,
             # MOBILE twin-stick layout + VISUAL extras (ported from native menu).

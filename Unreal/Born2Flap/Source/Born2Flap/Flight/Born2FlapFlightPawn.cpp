@@ -1,4 +1,5 @@
 #include "Flight/Born2FlapFlightPawn.h"
+#include "Flight/Born2FlapTuning.h"
 #include "Flight/Born2FlapWingMesh.h"
 #include "Avatar/Born2FlapAvatar.h"
 #include "Camera/CameraComponent.h"
@@ -64,16 +65,78 @@ constexpr double MathDt = 1.0 / 120.0;
 // Matches aetherMantaMountAngleDeg in MathCore/src/Born2Flap/Math/Model.hs.
 constexpr float MantaMountSweepDeg = 13.0f;
 // Dune four-wing mount geometry (mirrors duneFrontWing / duneBackWing in
-// MathCore/src/Born2Flap/Math/Model.hs): each pair mounts its servo hinge on a
-// yawed axis (front +12° / back -8° horizontal) yet its wing is pitched back the
-// OTHER way on the arm, so BOTH pairs end up back-swept +4° at zero stroke and
-// the net incidence is ∓2°. The front and back hinges therefore flap on OPPOSITE
-// axes but the four wings sit symmetric (no forward-stretched hind wing). Mount
-// X positions live in Born2FlapRavenCrow.cpp (BuildDune).
-constexpr float DuneFrontSweepDeg = 4.0f;    // wsMountAngleDeg 12 + wsArmAngleDeg -8
-constexpr float DuneFrontPitchDeg = -2.0f;   // wsServoPitchDeg -8 + wsWingPitchDeg 6
-constexpr float DuneBackSweepDeg = 4.0f;     // wsMountAngleDeg -8 + wsArmAngleDeg 12
-constexpr float DuneBackPitchDeg = 2.0f;     // wsServoPitchDeg 8 + wsWingPitchDeg -6
+// MathCore/src/Born2Flap/Math/Model.hs). The four angles are DECOUPLED: the
+// flap HINGE axis (wsMountAngleDeg yaw + wsServoPitchDeg pitch) stays near the
+// body-X roll axis with only a small front/back tilt so the two pairs flap in
+// slightly DIFFERENT (non-parallel) planes; the net WING SWEEP is
+// wsMountAngleDeg + wsArmAngleDeg; the WING INCIDENCE is wsServoPitchDeg +
+// wsWingPitchDeg. Net sweep = +4° both pairs (clean X-wing); net incidence =
+// +1° front / -3° back (the hind pair trims nose-down as the "tail"). The flap
+// stroke rotates about the slightly tilted hinge axis — see DuneShoulderRotation
+// below. Mount X positions live in Born2FlapRavenCrow.cpp (BuildDune).
+constexpr float DuneFrontMountAngleDeg = 3.0f;    // wsMountAngleDeg (hinge yaw)
+constexpr float DuneFrontArmAngleDeg   = 1.0f;    // wsArmAngleDeg (wing yaw on arm)
+constexpr float DuneFrontServoPitchDeg = 1.0f;    // wsServoPitchDeg (hinge pitch)
+constexpr float DuneFrontWingPitchDeg  = 0.0f;    // wsWingPitchDeg (wing incidence)
+constexpr float DuneBackMountAngleDeg  = -3.0f;   // wsMountAngleDeg (hinge yaw)
+constexpr float DuneBackArmAngleDeg    = 7.0f;    // wsArmAngleDeg (wing yaw on arm)
+constexpr float DuneBackServoPitchDeg  = -1.0f;   // wsServoPitchDeg (hinge pitch)
+constexpr float DuneBackWingPitchDeg   = -2.0f;   // wsWingPitchDeg (wing incidence)
+
+// Replicate WingGeometry.sectionFrame for the rigid dune shoulder: the flap is a
+// rotation about the tilted servo hinge axis
+//   axis = (cos m·cos p,  side·sin m·cos p,  sin p)
+// and the wing carries net sweep (mount+arm) plus net incidence
+// (servoPitch+wingPitch). FQuat(axis,θ) uses the same Rodrigues formula as the
+// solver's rotateAxis, so the shoulder matches the F5 strip view exactly.
+// StrokeDeg is side-signed per the existing call convention (left +FlapL, right
+// -FlapR); Side flips the hinge-axis yaw.
+static FRotator DuneShoulderRotation(float MountDeg, float ArmDeg, float ServoPitchDeg, float WingPitchDeg, float StrokeDeg, float Side)
+{
+    const float Mount  = FMath::DegreesToRadians(MountDeg);
+    const float Servo  = FMath::DegreesToRadians(ServoPitchDeg);
+    const float Sweep  = Mount + FMath::DegreesToRadians(ArmDeg);
+    const float Angle  = Servo + FMath::DegreesToRadians(WingPitchDeg);
+    const float Stroke = FMath::DegreesToRadians(StrokeDeg);
+
+    const FVector Axis(
+        FMath::Cos(Mount) * FMath::Cos(Servo),
+        Side * FMath::Sin(Mount) * FMath::Cos(Servo),
+        FMath::Sin(Servo));
+    // The solver applies rotateAxis(side*stroke, axis) in sectionFrame; the call
+    // sites here pass a side-signed stroke (left +FlapL, right -FlapR), so negate
+    // to reproduce side*stroke. Without this the flap-stroke centre (pitch trim)
+    // is mirrored — the wings visibly move OPPOSITE the pitch command while the
+    // physics (which uses the correct sign) still flies correctly.
+    const FQuat Turn(Axis, -Stroke);
+
+    // Chord0 mirrors on Side (the chord/tip yaw tilts outboard-opposite for the
+    // two sides), but Span0 must NOT mirror its Y component: the dune wing mesh
+    // is already mirrored across the sagittal plane (P.Y *= Side in BuildDune),
+    // so local +Y is INBOARD on the left wing. Feeding the solver's side=-1 span
+    // (-Y) here would double-mirror and park the left tip on the RIGHT side.
+    // Correct: span Y is always +1 (outboard in the un-mirrored right-wing local
+    // frame) and only the sweep X-component mirrors (-Side*sin). The left wing's
+    // tip (local -Y) then lands at world -Y via the geometry mirror alone.
+    const FVector Chord0(FMath::Cos(Sweep), Side * FMath::Sin(Sweep), 0.0f);
+    const FVector Span0(-Side * FMath::Sin(Sweep), FMath::Cos(Sweep), 0.0f);
+    const FVector Normal0(0.0f, 0.0f, 1.0f);
+
+    const FVector TurnChord0  = Turn.RotateVector(Chord0);
+    const FVector TurnNormal0 = Turn.RotateVector(Normal0);
+    const FVector Span = Turn.RotateVector(Span0);
+
+    const float C = FMath::Cos(Angle), S = FMath::Sin(Angle);
+    const FVector Chord = C * TurnChord0 + S * TurnNormal0;
+    const FVector Normal = C * TurnNormal0 - S * TurnChord0;
+
+    FMatrix M(
+        FPlane(Chord.X, Chord.Y, Chord.Z, 0.0f),
+        FPlane(Span.X, Span.Y, Span.Z, 0.0f),
+        FPlane(Normal.X, Normal.Y, Normal.Z, 0.0f),
+        FPlane(0.0f, 0.0f, 0.0f, 1.0f));
+    return M.Rotator();
+}
 bool Finite(const FVector &V)
 {
     return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
@@ -306,8 +369,8 @@ float TuningClamp(ETuningField Field, float Value)
     case ETuningField::GearboxFlapAmplitude: return FMath::Clamp(Value, 5.f, 70.f);
     case ETuningField::GearboxFlapDihedral:  return FMath::Clamp(Value, -20.f, 20.f);
     case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
-    case ETuningField::GearboxMotor:         return FMath::Clamp(Value, 0.f, 3.f);
-    case ETuningField::GearboxGearRatio:     return FMath::Clamp(Value, 2.f, 20.f);
+    case ETuningField::GearboxMotor:         return FMath::Clamp(Value, 0.f, 7.f);
+    case ETuningField::GearboxGearRatio:     return FMath::Clamp(Value, 2.f, 150.f);
     case ETuningField::PhaseShift:           return FMath::Clamp(Value, -180.f, 180.f);
     case ETuningField::BackStrokeScale:      return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::BackCentre:           return FMath::Clamp(Value, -40.f, 40.f);
@@ -416,6 +479,63 @@ void ABorn2FlapFlightPawn::SetTuning(ETuningField Field, float Value)
     ApplyTuning();
     SaveTuningPreference(Field);
 }
+void ABorn2FlapFlightPawn::UpdateArthur(float Dt)
+{
+    if (!ArthurNeckPivot && !ArthurLeftLeg && !ArthurRightLeg)
+        return;
+    // Neck servo: the head yaws to follow the pilot's yaw command (the
+    // "turns left/right" servo), smoothly eased. The flat crest fin on the head
+    // makes this yaw act as a front rudder.
+    // Neck servo: head yaw. INVERTED — stick-yaw-right now turns the head the
+    // same direction as the other birds (the whole response was reversed).
+    ArthurHeadYawDeg = FMath::FInterpTo(ArthurHeadYawDeg, YawInput * -40.f, Dt, 8.f);
+    if (ArthurNeckPivot) ArthurNeckPivot->SetRelativeRotation(FRotator(0, ArthurHeadYawDeg, 0));
+    // Two leg servos: pitch (both legs raise/lower together) + aileron (legs
+    // raise/lower ASYMMETRICALLY). Both are INVERTED relative to the stick (they
+    // were reversed). The legs deflect the reflex hind edge up/down — common =
+    // pitch, differential = roll — in the SAME up/down plane, never sideways.
+    const float LegPitch = PitchInput * -30.f;
+    const float LegRoll  = RollInput * 24.f;
+    if (ArthurLeftLeg)  ArthurLeftLeg->SetRelativeRotation(FRotator(LegPitch + LegRoll, 0, 0));
+    if (ArthurRightLeg) ArthurRightLeg->SetRelativeRotation(FRotator(LegPitch - LegRoll, 0, 0));
+    // The wing membrane's hind edge follows the legs: common leg pitch raises/
+    // lowers the reflex, roll deflects it ASYMMETRICALLY. The dynamic term is
+    // the NEGATION of the (inverted) leg travel, so the membrane keeps its
+    // original correct direction and now moves WITH the corrected legs (they
+    // were articulating opposite).
+    const float ReflexScale = 0.5f;
+    const float LeftReflex  = ArthurReflexLiftCm - (LegPitch + LegRoll) * ReflexScale;
+    const float RightReflex = ArthurReflexLiftCm - (LegPitch - LegRoll) * ReflexScale;
+    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  ArthurLeftWingWeight,  LeftReflex);
+    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, ArthurRightWingWeight, RightReflex);
+}
+
+void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
+                                                  const TArray<float>& Weight, float TotalReflexCm)
+{
+    if (!Mesh || Weight.Num() != Data.Positions.Num())
+        return;
+    TArray<FVector> Positions = Data.Positions;
+    for (int32 I = 0; I < Positions.Num(); ++I)
+        Positions[I].Z = TotalReflexCm * Weight[I];
+
+    // Recompute per-triangle normals, preserving each face's front/back sign
+    // (the same scheme as the flexible manta tail).
+    TArray<FVector> Normals = Data.Normals;
+    for (int32 I = 0; I + 2 < Data.Triangles.Num(); I += 3)
+    {
+        const int32 A = Data.Triangles[I];
+        const int32 B = Data.Triangles[I + 1];
+        const int32 C = Data.Triangles[I + 2];
+        FVector N = FVector::CrossProduct(Positions[C] - Positions[A], Positions[B] - Positions[A]).GetSafeNormal();
+        if (N.IsNearlyZero()) N = FVector(0.f, 0.f, 1.f);
+        if ((N | Normals[A]) < 0.f) N = -N;
+        Normals[A] = N; Normals[B] = N; Normals[C] = N;
+    }
+
+    Mesh->UpdateMeshSection_LinearColor(0, Positions, Normals, Data.UV, Data.Colors, {});
+}
+
 void ABorn2FlapFlightPawn::UpdateGearboxKestrel(float Dt)
 {
     (void)Dt;
@@ -441,60 +561,37 @@ void ABorn2FlapFlightPawn::UpdateGearboxKestrel(float Dt)
     const bool bHaveElevons = MathBridge && MathBridge->GetGearboxElevons(CommonDeg, DiffDeg);
     const float LeftPitch  = bHaveElevons ? (float)(CommonDeg + DiffDeg) : 0.f;
     const float RightPitch = bHaveElevons ? (float)(CommonDeg - DiffDeg) : 0.f;
-    if (GearboxKestrelLeftTailV)  GearboxKestrelLeftTailV->SetRelativeRotation(FRotator(0.f, 0.f, -GearboxElevonAngleDeg));
-    if (GearboxKestrelRightTailV) GearboxKestrelRightTailV->SetRelativeRotation(FRotator(0.f, 0.f, GearboxElevonAngleDeg));
+    if (GearboxKestrelLeftTailV)  GearboxKestrelLeftTailV->SetRelativeRotation(FRotator(0.f, 0.f, GearboxElevonAngleDeg));
+    if (GearboxKestrelRightTailV) GearboxKestrelRightTailV->SetRelativeRotation(FRotator(0.f, 0.f, -GearboxElevonAngleDeg));
     if (GearboxKestrelLeftElevon)  GearboxKestrelLeftElevon->SetRelativeRotation(FRotator(LeftPitch, 0.f, 0.f));
     if (GearboxKestrelRightElevon) GearboxKestrelRightElevon->SetRelativeRotation(FRotator(RightPitch, 0.f, 0.f));
-    if (GearboxArticulatedLeftTailV)  GearboxArticulatedLeftTailV->SetRelativeRotation(FRotator(0.f, 0.f, -GearboxElevonAngleDeg));
-    if (GearboxArticulatedRightTailV) GearboxArticulatedRightTailV->SetRelativeRotation(FRotator(0.f, 0.f, GearboxElevonAngleDeg));
+    if (GearboxArticulatedLeftTailV)  GearboxArticulatedLeftTailV->SetRelativeRotation(FRotator(0.f, 0.f, GearboxElevonAngleDeg));
+    if (GearboxArticulatedRightTailV) GearboxArticulatedRightTailV->SetRelativeRotation(FRotator(0.f, 0.f, -GearboxElevonAngleDeg));
     if (GearboxArticulatedLeftElevon)  GearboxArticulatedLeftElevon->SetRelativeRotation(FRotator(LeftPitch, 0.f, 0.f));
     if (GearboxArticulatedRightElevon) GearboxArticulatedRightElevon->SetRelativeRotation(FRotator(RightPitch, 0.f, 0.f));
 }
 
-namespace
-{
-// Outrunner presets for the gearbox kestrel. Each differs in rotor no-load
-// speed, stall torque and rotor (flywheel) inertia — the three dials that
-// trade cadence against authority. Kept in sync with Motor.hs `motorPresets`.
-struct FMotorPreset
-{
-    const TCHAR* Name;
-    double NoLoadRotorDegPerSec;
-    double StallTorqueNm;
-    double StallCurrentA;
-    double RotorInertia;
-};
-static const FMotorPreset GMotorPresets[] =
-{
-    { TEXT("1806 micro outrunner"), 90000.0, 0.04,  6.0, 0.8e-6 },
-    { TEXT("2204 outrunner"),       84000.0, 0.06,  7.0, 1.2e-6 },
-    { TEXT("2206 outrunner"),       78000.0, 0.09,  9.0, 1.8e-6 },
-    { TEXT("2306 heavy outrunner"), 66000.0, 0.14, 12.0, 2.8e-6 },
-};
-constexpr int32 GMotorPresetCount = 4;
-constexpr double GMotorReferenceVoltage = 7.4;  // 2S LiPo
-} // namespace
-
 void ABorn2FlapFlightPawn::ApplyPropulsion()
 {
     if (!MathBridge || !MathBridge->IsReady()) return;
-    // Model 8 (gearbox kestrel) and 9 (gearbox + articulation) share one motor
-    // crank with fixed amplitude/dihedral, tail-only control. Every other bird
-    // keeps the two-servo drive.
-    const bool bGearbox = (BirdModel == 8 || BirdModel == 9);
+    // Model 8 (gearbox kestrel), 9 (gearbox + articulation) and 11
+    // (Arthurdactylus — the giant gearbox ornithopter) share one motor crank
+    // with fixed amplitude/dihedral, tail-only control. Every other bird keeps
+    // the two-servo drive.
+    const bool bGearbox = (BirdModel == 8 || BirdModel == 9 || BirdModel == 11);
     if (bGearbox)
     {
-        const int32 Idx = FMath::Clamp(GearboxMotorIndex, 0, GMotorPresetCount - 1);
-        const FMotorPreset& P = GMotorPresets[Idx];
-        // 6 doubles: [no_load_rotor_deg_s, stall_torque_nm, stall_current_a,
+        const int32 Idx = FMath::Clamp(GearboxMotorIndex, 0, born2flap::motor::PresetCount - 1);
+        const born2flap::motor::FMotorPreset& P = born2flap::motor::Presets[Idx];
+        // 6 doubles: [kv_rpm_per_v, stall_torque_nm, stall_current_a,
         //             rotor_inertia, reference_voltage, gear_ratio]
         const double MotorConfig[6] =
         {
-            P.NoLoadRotorDegPerSec,
+            P.Kv,
             P.StallTorqueNm,
             P.StallCurrentA,
             P.RotorInertia,
-            GMotorReferenceVoltage,
+            P.ReferenceVoltage,
             double(GearboxGearRatioValue),
         };
         MathBridge->SetPropulsion(1u, MotorConfig, GearboxFlapAmplitudeDeg, GearboxFlapDihedralDeg, GearboxElevonAngleDeg);
@@ -543,8 +640,13 @@ void ABorn2FlapFlightPawn::ApplyTuning()
         const bool bWakeApplied = MathBridge->SetWakeResolution(WakeShedHz, WakeLifespanSeconds);
         const bool bAeroDetailApplied = MathBridge->SetAeroDetail(AeroDetail);
         const bool bWakeModelApplied = MathBridge->SetWakeModel(WakeModel);
-        UE_LOG(LogTemp, Display, TEXT("FlightSolverQuality tolerance=%.2e maxIter=%d rateHz=%d wakeHz=%.0f wakeLife=%.2f aeroDetail=%d wakeModel=%d applied=%d wakeApplied=%d"),
-            SolverTolerance, SolverMaxIterations, SolverRateHz, WakeShedHz, WakeLifespanSeconds, AeroDetail, WakeModel, bSolverApplied ? 1 : 0, bWakeApplied ? 1 : 0);
+        // Strip resolution rebuilds the wing's station/elastic tables + strip
+        // memory, so only re-apply on an actual change (avoids resetting the
+        // aeroelastic history mid-flight when other tuning knobs call ApplyTuning).
+        const bool bStripsApplied =
+            MathBridge->GetStripCount() != StripResolution && MathBridge->SetStripResolution(StripResolution);
+        UE_LOG(LogTemp, Display, TEXT("FlightSolverQuality tolerance=%.2e maxIter=%d rateHz=%d wakeHz=%.0f wakeLife=%.2f aeroDetail=%d wakeModel=%d strips=%d stripsApplied=%d applied=%d wakeApplied=%d"),
+            SolverTolerance, SolverMaxIterations, SolverRateHz, WakeShedHz, WakeLifespanSeconds, AeroDetail, WakeModel, StripResolution, bStripsApplied ? 1 : 0, bSolverApplied ? 1 : 0, bWakeApplied ? 1 : 0);
         UE_LOG(LogTemp, Display, TEXT("FlightAirfoilBias leftPercent=%.4f rightPercent=%.4f applied=%d strokeFerocity=%.3f returnFerocity=%.3f"),
             LeftWingCamberBiasPercent, RightWingCamberBiasPercent, bCamberApplied ? 1 : 0, Tuning.stroke_ferocity, Tuning.return_ferocity);
         B2F_MassProperties Props{};
@@ -665,7 +767,8 @@ int32 ABorn2FlapFlightPawn::DefaultBirdModel() const
     // the RavenCrow rules the nature valley, and the Prototype trains in the
     // indoor arena. Loading a map therefore swaps the bird automatically.
     const auto* GameMode = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
-    if (GameMode && GameMode->IsDesertLevel())return 5;
+    if (GameMode && GameMode->IsDesertLevel())
+        return 11;                      // Yunsha -> the giant Arthurdactylus
     if (GameMode && GameMode->IsVoidLevel())
         return 3;                       // Neon Abyss -> the neon turtle
     if (GameMode && GameMode->IsCoastLevel())
@@ -823,7 +926,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         int32 TestBirdModel = BirdModel;
         if (FParse::Value(FCommandLine::Get(), TEXT("B2FTestBirdModel="), TestBirdModel))
-            BirdModel = FMath::Clamp(TestBirdModel, 0, 10);
+            BirdModel = FMath::Clamp(TestBirdModel, 0, 11);
     }
     SelectBirdModel(BirdModel);   // applies the loaded mass + CG for this model
     // Sparse wind motes: a few tiny specks advected by the atmospheric field so
@@ -1020,7 +1123,15 @@ void ABorn2FlapFlightPawn::ResetFlight(bool bSafety)
     // start from the same spot.
     FVector Spawn = FVector(0, 0, 80);
     FRotator SpawnRot = FRotator::ZeroRotator;
-    if (bMarkedRespawnValid)
+    if (bMapTeleportPending)
+    {
+        // Map overview relocation: place the bird exactly where the player
+        // clicked (ground + clearance), overriding both the mark and the POI.
+        Spawn = MapTeleportPos;
+        SpawnRot = MapTeleportRot;
+        bMapTeleportPending = false;
+    }
+    else if (bMarkedRespawnValid)
     {
         Spawn = MarkedRespawnPos;
         SpawnRot = MarkedRespawnRot;
@@ -2065,6 +2176,7 @@ void ABorn2FlapFlightPawn::LaunchFlight()
     // Hard-reset the virtual mouse stick at the moment of the throw so a residual
     // look offset never yanks the bird off its launch heading (hard, immediate).
     Desktop.mouseRoll = Desktop.mousePitch = Desktop.mouseYaw = 0;
+    Desktop.rawMouseX = Desktop.rawMouseY = 0;
     RememberLanding(Body->GetComponentLocation());
     UE_LOG(LogTemp, Display, TEXT("FlightHandLaunch fromPilot=%d speed=%.1fm/s vertical=%.1fm/s pitch=%.0f charge=%.2f"), bFromPilot, LaunchVel.Size2D() / 100.f, LaunchVel.Z / 100.f, LaunchPitch, Charge);
 }
@@ -2374,11 +2486,13 @@ bool ABorn2FlapFlightPawn::StepMath(float DeltaSeconds)
     B2F_BodyState State{};
     State.delta_time_s = MathDt;
     State.roll_inertia_kg_m2 = Inertia.X > 0.0 ? Inertia.X : DryRollInertiaKgM2;
-    // Ground effect: body-origin height above the surface below (terrain +
-    // rocks/buildings via GroundHeight), in metres. The math core normalises
-    // this by wingspan and applies per-strip lift/drag/thrust corrections.
+    // Ground effect: body-origin height above the surface below — terrain and
+    // building tops on land, the (animated) water surface over open water so
+    // the sea, lakes and the moving Gerstner swell all produce ground effect
+    // (a swell crest cushions like a hill). The math core normalises this by
+    // wingspan and applies per-strip lift/drag/thrust corrections.
     State.ground_clearance_m = FMath::Max(0.0,
-        WindMode ? (BodyPos.Z - WindMode->GroundHeight(BodyPos.X, BodyPos.Y)) / 100.0 : 1000.0);
+        WindMode ? (BodyPos.Z - WindMode->SurfaceHeight(BodyPos.X, BodyPos.Y, WorldTime)) / 100.0 : 1000.0);
     // Share Chaos's simulated time. At 12 fps the old solver advanced wings
     // ~83 ms while the rigid body advanced only 33 ms: the reaction impulse
     // was lost and the bird appeared to move its wings around a pinned body.
@@ -2396,13 +2510,9 @@ bool ABorn2FlapFlightPawn::StepMath(float DeltaSeconds)
     if (bFlightTest && FParse::Value(FCommandLine::Get(), TEXT("B2FPhysicsHz="), TestHz) &&
         FMath::IsFinite(TestHz) && TestHz >= 240 && TestHz <= 3840)
         TargetMathDt = 1.0 / TestHz;
-    // Align sample boundaries with Chaos's actual partition, including frames
-    // that are not an integer multiple of MathDt.
-    const int32 ChaosSteps = PhysicsSettings->bSubstepping && PhysicsSettings->MaxSubstepDeltaTime > 0
-        ? FMath::Clamp(FMath::CeilToInt(PhysicsDt / PhysicsSettings->MaxSubstepDeltaTime),
-                       1, PhysicsSettings->MaxSubsteps) : 1;
-    const int32 StepCount = ChaosSteps * FMath::Max(1,
-        FMath::CeilToInt(PhysicsDt / ChaosSteps / TargetMathDt - 1.e-6));
+    // PhysicsLoads consumes each sample by duration and splits its impulse
+    // across Chaos substeps. Size the aerodynamic steps by the selected rate.
+    const int32 StepCount = FMath::Max(1, FMath::CeilToInt(PhysicsDt / TargetMathDt - 1.e-6));
     const double StepDt = PhysicsDt / StepCount;
     if (StepDt <= 0) return false;
     State.delta_time_s = StepDt;
@@ -2522,7 +2632,17 @@ bool ABorn2FlapFlightPawn::StepMath(float DeltaSeconds)
                 if (!CgPass) FPlatformMisc::RequestExitWithStatus(false, 1);
             }
         }
-        Valid = Valid && Finite(F) && Finite(M) && Finite(Mcg) && F.Size() < 100 && M.Size() < 50 &&
+        // Mass-scaled force/moment ceilings. The math core clamps the host
+        // force to 6·m·g and the moment to 3·m·g (FFI clampVecMag). The old
+        // fixed 100 N / 50 N·m thresholds were kestrel-sized: a heavy bird
+        // (Arthurdactylus = 2.0 kg → 6 g ≈ 117.7 N, 3 g·m ≈ 58.9 N·m) could
+        // exceed them on a legitimate hard pull-up and get disarmed —
+        // "too strong force → flight core crashes". Scale to the configured
+        // mass with a small margin so the exact clamp value is never rejected.
+        const double MassKg = FMath::Max(0.001, double(BodyMassKg));
+        const double ForceCeiling  = 6.0 * MassKg * 9.81 * 1.05;
+        const double MomentCeiling = 3.0 * MassKg * 9.81 * 1.05;
+        Valid = Valid && Finite(F) && Finite(M) && Finite(Mcg) && F.Size() < ForceCeiling && M.Size() < MomentCeiling &&
                 FMath::IsFinite(O.left_flap_deg) && FMath::IsFinite(O.right_flap_deg) &&
                 FMath::Abs(O.left_flap_deg) <= 85 && FMath::Abs(O.right_flap_deg) <= 85;
         if (!Valid)
@@ -2648,8 +2768,24 @@ void ABorn2FlapFlightPawn::UpdateAeroAudio(float Dt)
     Tel.altitude = GetAltitude();
     Tel.thermal_strength = FMath::Clamp((double)Wind.Z / 6.0, 0.0, 1.0);
     const double Load = FMath::Clamp(LastMechanicalPower / 50.0, 0.0, 1.0);
-    Tel.servo_load_l = Load;
-    Tel.servo_load_r = Load;
+    // Gearbox birds (8, 9, 11) drive a single motor + two gear stages, NOT a
+    // servo pair. Feed the motor voice from the crank cadence (rotor RPM = crank
+    // Hz × gear ratio × 60) and the mechanical load, and silence the servo
+    // voices. Servo birds keep the servo whine and leave the motor silent.
+    const bool bGearbox = (BirdModel == 8 || BirdModel == 9 || BirdModel == 11);
+    if (bGearbox)
+    {
+        const double CrankHz = FMath::Max(FlapHz, MeasuredWingbeatHz);
+        Tel.motor_rpm = CrankHz * 60.0 * double(GearboxGearRatioValue);
+        Tel.motor_load = Load;
+        Tel.servo_load_l = 0.0;
+        Tel.servo_load_r = 0.0;
+    }
+    else
+    {
+        Tel.servo_load_l = Load;
+        Tel.servo_load_r = Load;
+    }
     const float FlapDelta = LeftFlap - PrevLeftFlap;                     // deg this tick; + = wing rising
     Tel.sweep_rate = Dt > 0.f ? FMath::Abs((double)FlapDelta) / Dt : 0.0;
     // Lock the audio beat to the REAL stroke instead of a 2+5·throttle guess
@@ -2715,22 +2851,23 @@ void ABorn2FlapFlightPawn::UpdateAeroAudio(float Dt)
     Tel.listener_bearing = FMath::Atan2(FVector::DotProduct(Listener->GetRightVector(), ToBirdN), FVector::DotProduct(CamFwd, ToBirdN));
     Tel.approach_speed = bGroundView ? -FVector::DotProduct(V, ToBirdN) : 0.0;
 
-    born2flap::ui::FProps Voices[5];
+    born2flap::ui::FProps Voices[6];
     born2flap::aeroaudio::Mix(Tel, Voices);
     const char* const* Names = born2flap::aeroaudio::VoiceNames();
     // Headroom before the synth sums/clamps voices, especially at onboard distance.
     const double CameraGain=bGroundView ? 1.0 : (bFpvAirView ? .40 : .50);
-    for (int32 I = 0; I < 5; ++I)
+    for (int32 I = 0; I < 6; ++I)
     {
         double Gain=born2flap::aeroaudio::GetNum(Voices[I],"gain");
-        // Voice 1 is "wing" — the wingbeat, and voices 2/3 are the servo whine
-        // ("servo_l"/"servo_r"). The servos are the mechanical partner of the
-        // flap, so they ride the SAME WINGBEAT VOLUME slider as the wing but at
-        // 80% (the whine reads best as a texture slightly under the thump), and
-        // are exempt from the onboard headroom cut (CameraGain) for the same
-        // reason: that cut was what buried the flap and its servo texture in FPV.
+        // Voice 1 is "wing" — the wingbeat, voices 2/3 are the servo whine
+        // ("servo_l"/"servo_r"), and voice 5 is the gearbox "motor". The servos
+        // and motor are the mechanical partner of the flap, so they ride the
+        // SAME WINGBEAT VOLUME slider as the wing (servos at 80%), and are
+        // exempt from the onboard headroom cut (CameraGain) for the same reason:
+        // that cut was what buried the flap and its mechanical texture in FPV.
         if (I == 1)            Gain *= WingbeatVolume;
         else if (I == 2 || I == 3) Gain *= WingbeatVolume * 0.80;
+        else if (I == 5)       Gain *= WingbeatVolume;
         else                   Gain *= CameraGain;
         born2flap::aeroaudio::SetNum(Voices[I],"gain",Gain);
         AudioSynth->SetVoiceParams(Names[I], Voices[I]);
@@ -2744,6 +2881,25 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (bTerrainWait)
         TickTerrainWait(DeltaSeconds);
+    // Deferred-spawn safety: if the POI list never arrived from the GameMode at
+    // spawn time (the one-time copy in BeginPlay ran before the auth GameMode was
+    // reachable — seen on mobile), the lone "START LINE" fallback is all we have.
+    // Re-sync from the GameMode's authoritative list the moment it is available
+    // so the F8 / map overlay show the real level POIs instead of one stale entry.
+    if (POIs.IsEmpty() || (POIs.Num() == 1 && POIs[0].Key == TEXT("poi.start_line")))
+    {
+        if (const ABorn2FlapGameMode* Mode = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
+        {
+            if (!Mode->GetPOIs().IsEmpty())
+            {
+                POIs = Mode->GetPOIs();
+                SelectedPoi = FMath::Clamp(Mode->GetInitialPoiIndex(), 0, POIs.Num() - 1);
+            }
+        }
+    }
+    // Ease the map overview blend every frame (both in and out) so the camera
+    // transitions smoothly between the normal view and the top-down map.
+    MapBlend = FMath::FInterpTo(MapBlend, MapBlendTarget, FMath::Clamp(DeltaSeconds, 0.f, .1f), 3.5f);
     // F8/Esc are owned here, in one place. The panel is NOT a paused menu any
     // more (no SetPause), so this tick runs while it is open and simply freezes
     // the simulation below. The keys are captured by a Slate input pre-processor
@@ -2773,6 +2929,17 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         const ABorn2FlapGameMode* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
         return GM && GM->IsMenuOpen();
     }();
+    // Bird's-eye map overview: modal to flight. While open, the map camera is
+    // blended in and the flight simulation freezes; Esc closes it back to the
+    // previous (first/third-person) view.
+    if (bMapViewOpen)
+    {
+        if (bEscPressed && !bMenuOpen)
+            CloseMapView();
+        else
+            TickMapView(FMath::Clamp(DeltaSeconds, 0.f, .1f));
+        return;
+    }
     if (bF8Pressed && !bMenuOpen)
     {
         // F8 toggles the POI overlay (settings are reached from the F10 menu now).
@@ -2905,6 +3072,12 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             else if (bGroundView || bThirdPersonActor) ApplyPilotOrbit(0.f, CamDelta);
             else ChaseOrbitPitch = FMath::Clamp(ChaseOrbitPitch + CamDelta, -80.f, 10.f);
         }
+        // Page Up/Down translate the chase lens vertically (height, not angle).
+        // FPV is the bird's own eye so it has no height offset to translate.
+        const float CamHeight = (PC->IsInputKeyDown(Get(TEXT("CameraRaise"))) ? 1.f : 0.f) -
+                                (PC->IsInputKeyDown(Get(TEXT("CameraLower"))) ? 1.f : 0.f);
+        if (!FMath::IsNearlyZero(CamHeight) && !bMenuOpen && !bRmbZoom && !bFpvAirView)
+            CameraHeightOffset = FMath::Clamp(CameraHeightOffset + CamHeight * 140.f * Dt, -150.f, 450.f);
         if (RcController && RcController->IsPanelOpen())
         {
             MouseX = MouseY = Wheel = 0;
@@ -2952,11 +3125,16 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             const float RollX     = bRollRight     ? RightX    : LeftX;
             const float YawX      = bRollRight     ? LeftX     : RightX;
 
-            // Throttle is the bottom-zero latched lever (Born2FlapTouchControls),
-            // NOT a self-centring stick. The engine DefaultVirtualJoysticks Y is
-            // deliberately excluded so the on-screen stick never droops back to
-            // centre after the pilot sets a throttle level — the lever holds the
-            // value, and the stick carries only yaw on X.
+            // Throttle is a LATCHED lever — it holds its value on release. The
+            // dedicated bottom lever (Born2FlapTouchControls -> SetLatchedThrottle)
+            // and the virtual throttle stick write the SAME latched value. The
+            // stick is an ABSOLUTE source (push up = full, centre = half, push
+            // down = zero) so the channel tracks the stick while touched and
+            // parks where it was when released. The engine thumb still recenters
+            // visually on lift (an SVirtualJoystick limitation), but the latched
+            // value — mirrored by the bottom lever — does not.
+            if (FMath::Abs(LeftUpY) > 0.12f)
+                LatchedThrottle = FMath::Clamp((LeftUpY + 1.f) * 0.5f, 0.f, 1.f);
             const float TouchThrottle = LatchedThrottle;
             Effort = TouchThrottle;
             WDown  = TouchThrottle > 0.05f;
@@ -3231,7 +3409,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     // Mobile multi-touch: a single-finger drag (or a parallel two-finger pan)
     // rotates the view — chase orbit in the air, free-look on the ground — while
     // pinch + pivot walk the ground observer. Mirrors the desktop MMB orbit/walk.
-    if (!bMenuOpen && !IsFlightSettingsOpen() && !IsPoiOverlayOpen() && !bFlightTest && !bDesktopInputTest)
+    if (!bMenuOpen && !IsFlightSettingsOpen() && !IsPoiOverlayOpen() && !IsMapViewOpen() && !bFlightTest && !bDesktopInputTest)
     {
         UpdateTouchGestures(DeltaSeconds, Cast<APlayerController>(GetController()));
         if (!FMath::IsNearlyZero(GestureViewYaw) || !FMath::IsNearlyZero(GestureViewPitch))
@@ -3248,6 +3426,16 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 ChaseOrbitYaw -= GestureViewYaw;
                 ChaseOrbitPitch -= GestureViewPitch;
                 ChaseOrbitPitch = FMath::Clamp(ChaseOrbitPitch, -80.f, 10.f);
+            }
+        }
+        // Pinch → camera zoom (in the air; the ground observer keeps the walk
+        // mapping above and zooms its own lens below).
+        if (!bGroundView && !FMath::IsNearlyZero(GesturePinchZoom))
+        {
+            if (!bFpvAirView && !bThirdPersonActor)
+            {
+                const float ZoomF = FMath::Clamp(1.f - GesturePinchZoom * 3.f, 0.5f, 2.f);
+                ChaseArmLength = FMath::Clamp(ChaseArmLength * ZoomF, 60.f, 2000.f);
             }
         }
         if (bGroundView)
@@ -3378,12 +3566,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             // move fully while held/carried without touching the body.
             VisualRoot->SetRelativeRotation(FRotator::ZeroRotator);
             const float MountPitch = float(Tuning.vertical_mount_angle_deg);
-            float FlapL = LeftFlap, FlapR = RightFlap;
-            if (Throttle < 0.05f)
-            {
-                FlapL = FMath::Clamp(LeftFlap, -12.f, 12.f);
-                FlapR = FMath::Clamp(RightFlap, -12.f, 12.f);
-            }
+            const float FlapL = LeftFlap, FlapR = RightFlap;   // visual follows the physics stroke exactly
             if (RavenLeftShoulder) RavenLeftShoulder->SetRelativeRotation(FRotator(MountPitch, 0, FlapL));
             if (RavenRightShoulder) RavenRightShoulder->SetRelativeRotation(FRotator(MountPitch, 0, -FlapR));
             LeftShoulder->SetRelativeRotation(FRotator(MountPitch, 0, FlapL));
@@ -3398,10 +3581,13 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             if(TurtleRightShoulder) TurtleRightShoulder->SetRelativeRotation(RightShoulder->GetRelativeRotation());
             if(MantaLeftShoulder) MantaLeftShoulder->SetRelativeRotation(FRotator(0, -MantaMountSweepDeg, FlapL));
             if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0, +MantaMountSweepDeg, -FlapR));
-            if(DuneFrontLeftShoulder)  DuneFrontLeftShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, -DuneFrontSweepDeg, FlapL));
-            if(DuneFrontRightShoulder) DuneFrontRightShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, +DuneFrontSweepDeg, -FlapR));
-            if(DuneBackLeftShoulder)   DuneBackLeftShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, -DuneBackSweepDeg, BackLeftFlap));
-            if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, +DuneBackSweepDeg, -BackRightFlap));
+            if(DuneFrontLeftShoulder)  DuneFrontLeftShoulder->SetRelativeRotation(DuneShoulderRotation(DuneFrontMountAngleDeg, DuneFrontArmAngleDeg, DuneFrontServoPitchDeg, DuneFrontWingPitchDeg, FlapL, -1.0f));
+            if(DuneFrontRightShoulder) DuneFrontRightShoulder->SetRelativeRotation(DuneShoulderRotation(DuneFrontMountAngleDeg, DuneFrontArmAngleDeg, DuneFrontServoPitchDeg, DuneFrontWingPitchDeg, -FlapR, 1.0f));
+            if(DuneBackLeftShoulder)   DuneBackLeftShoulder->SetRelativeRotation(DuneShoulderRotation(DuneBackMountAngleDeg, DuneBackArmAngleDeg, DuneBackServoPitchDeg, DuneBackWingPitchDeg, BackLeftFlap, -1.0f));
+            if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(DuneShoulderRotation(DuneBackMountAngleDeg, DuneBackArmAngleDeg, DuneBackServoPitchDeg, DuneBackWingPitchDeg, -BackRightFlap, 1.0f));
+            if(ArthurLeftShoulder) ArthurLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+            if(ArthurRightShoulder) ArthurRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
+            UpdateArthur(Dt);
             UpdateArticulatedWings(Dt);
         }
         return;
@@ -3601,14 +3787,18 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 FPlatformMisc::RequestExitWithStatus(false, 0);
             }
         }
-        if (FParse::Param(FCommandLine::Get(), TEXT("B2FRollResponseTest")))
+        const bool bGlideTurnTest = FParse::Param(FCommandLine::Get(), TEXT("B2FGlideTurnTest"));
+        const bool bPoweredTurnTest = FParse::Param(FCommandLine::Get(), TEXT("B2FPoweredTurnTest"));
+        const bool bTurnTest = bGlideTurnTest || bPoweredTurnTest;
+        if (bTurnTest || FParse::Param(FCommandLine::Get(), TEXT("B2FRollResponseTest")))
         {
             // Loaded tow fixture: constrain forward speed, pitch and yaw while
             // Chaos integrates heave, lateral motion and roll. Measure the actual
             // bent surfaces as well as body/tail; unloaded shoulder angles alone
             // cannot establish pressure-supported roll.
             Effort = Steer = Pitch = 0; Launch = Reset = false;
-            double AuditRamp = 8.0, AuditSpeed = 8.0, AuditThrottle = 0.0, AuditRoll = .25;
+            double AuditRamp = bTurnTest ? .25 : 8.0, AuditSpeed = 8.0, AuditThrottle = bPoweredTurnTest ? .55 : 0.0;
+            double AuditRoll = bTurnTest ? .12 : .25;
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditRamp="), AuditRamp);
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditSpeed="), AuditSpeed);
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditThrottle="), AuditThrottle);
@@ -3621,7 +3811,13 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             double InitialBank = 0, InitialSink = 0;
             const bool AuditRelease = FParse::Value(FCommandLine::Get(), TEXT("B2FAuditInitialBank="), InitialBank);
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditInitialSink="), InitialSink);
-            const bool AuditFree = FParse::Param(FCommandLine::Get(), TEXT("B2FAuditFree")) || (AuditRelease && TestTime >= 3);
+            if (bTurnTest)
+            {
+                if (bGlideTurnTest) AuditThrottle = 0;
+                InitialBank = 0;
+                InitialSink = 0.55;
+            }
+            const bool AuditFree = FParse::Param(FCommandLine::Get(), TEXT("B2FAuditFree")) || ((AuditRelease || bTurnTest) && TestTime >= 3);
             const bool AuditYawFree = FParse::Param(FCommandLine::Get(), TEXT("B2FAuditYawFree"));
             Effort = FMath::Clamp(AuditThrottle, 0.0, 1.0);
             const double AuditBlend = TestTime < 3.0 + AuditInputDuration
@@ -3670,7 +3866,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 if (!AuditYawFree) Rates.Z = 0;
                 Body->SetPhysicsAngularVelocityInRadians(Rates);
             }
-            if (AuditRelease && Previous < 3 && TestTime >= 3)
+            if ((AuditRelease || bTurnTest) && Previous < 3 && TestTime >= 3)
             {
                 // Initial-condition fixture only: settle the articulated wings,
                 // then release all axes into the specified bank and descent.
@@ -3779,6 +3975,33 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                     FVector::DotProduct(WingMomentBody,NormalBody),WingMomentBody.X,MeanU[0],MeanU[1],
                     FVector::DotProduct(Lift[0],NormalBody),FVector::DotProduct(Lift[1],NormalBody));
             }
+            const double TurnTestEnd = bPoweredTurnTest ? 8. : 10.;
+            if (bTurnTest && TestTime >= 3)
+            {
+                const double Yaw = Body->GetComponentRotation().Yaw;
+                TurnTestHeading += FMath::FindDeltaAngleDegrees(TurnTestPreviousYaw, Yaw);
+                TurnTestPreviousYaw = Yaw;
+                if (Previous < 6 && TestTime >= 6)
+                    TurnTestEarlyTravelM = Body->GetComponentLocation().Y / 100.;
+            }
+            if (bTurnTest && TestTime >= 5 && TestTime < TurnTestEnd)
+            {
+                YawTestBankIntegral += Body->GetComponentRotation().Roll * DeltaSeconds;
+                YawTestDuration += DeltaSeconds;
+            }
+            if (bTurnTest && TestTime >= TurnTestEnd && !bTestFinished)
+            {
+                bTestFinished = true;
+                const double Direction = FMath::Sign(FMath::IsNearlyZero(AuditRoll) ? AuditYaw : AuditRoll);
+                const double MeanBank = YawTestBankIntegral / FMath::Max(.001, YawTestDuration);
+                const double Heading = TurnTestHeading;
+                const bool Pass = bHealthy && MathFailures == 0 && SafetyResets == 0 &&
+                    GetAltitude() > 3 && Direction * MeanBank > 2 &&
+                    Direction * Heading > 15 && Direction * TurnTestEarlyTravelM > 1;
+                UE_LOG(LogTemp, Display, TEXT("%sTurnTest %s roll=%.3f yaw=%.3f meanBank=%.2f heading=%.2f travelAt3sM=%.2f altitude=%.2f failures=%d"),
+                    bPoweredTurnTest ? TEXT("Powered") : TEXT("Glide"), Pass ? TEXT("PASS") : TEXT("FAIL"), AuditRoll, AuditYaw, MeanBank, Heading, TurnTestEarlyTravelM, GetAltitude(), MathFailures);
+                FPlatformMisc::RequestExitWithStatus(false, Pass ? 0 : 1);
+            }
             if (TestTime >= 13.0 && !bTestFinished)
             {
                 bTestFinished = true;
@@ -3786,6 +4009,15 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 const double LeftWorld = HaveFields ? FMath::FindDeltaAngleDegrees(RollTestBaseline.Y, SurfaceBank(FieldsL)) : 999;
                 const double RightWorld = HaveFields ? FMath::FindDeltaAngleDegrees(RollTestBaseline.Z, SurfaceBank(FieldsR)) : 999;
                 const double TailRoll = MembraneTailPivot->GetComponentRotation().Roll;
+                bool TailAligned = FMath::Abs(FMath::FindDeltaAngleDegrees(Body->GetComponentRotation().Roll, TailRoll)) < 1;
+                if (BirdModel == 2 || BirdModel == 7)
+                {
+                    FVector FanNormal;
+                    const auto* Fan = BirdModel == 2 ? MembraneTailPivot.Get() : ArticulatedKestrelTailPivot.Get();
+                    TailAligned = Fan && MathBridge && MathBridge->ReadFanNormal(FanNormal) &&
+                        FVector::DotProduct(Fan->GetRelativeRotation().RotateVector(FVector::UpVector), FanNormal) >
+                            FMath::Cos(FMath::DegreesToRadians(1.));
+                }
                 // UE Euler roll has the opposite sign to the span-normal bank
                 // used above. Test relative joint response, not a world horizon.
                 // Subtract on the circle before averaging: either wing can
@@ -3815,7 +4047,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                     (FMath::Abs(BodyRoll) >= 0.3 * CommandedDifferential);
                 const bool Pass = bHealthy && HaveFields && MathFailures == 0 && RelativeRoll < -3 &&
                     LevelGate && GripGate &&
-                    FMath::Abs(FMath::FindDeltaAngleDegrees(Body->GetComponentRotation().Roll, TailRoll)) < 1;
+                    TailAligned;
                 UE_LOG(LogTemp, Display, TEXT("RollResponseTest %s body=%.3f leftSurfaceWorld=%.3f rightSurfaceWorld=%.3f relative=%.3f tail=%.3f peakRate=%.3f mass=%.4f commandedDiff=%.2f legacyLevelGate=%d torqueSumX=%.5f momentSumX=%.5f mathSteps=%d"),
                     Pass ? TEXT("PASS") : TEXT("FAIL"), BodyRoll, LeftWorld, RightWorld, RelativeRoll, TailRoll, RollTestPeakRate, Body->GetMass(), CommandedDifferential, LegacyLevelSupport, RollTestTorqueSumX, RollTestMomentSumX, RollTestMathSteps);
                 FPlatformMisc::RequestExitWithStatus(false, Pass ? 0 : 1);
@@ -3944,6 +4176,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
         Desktop.phaseModifier = FMath::Clamp(double(Channels[5]) * 0.5 + 0.5, 0.0, 1.0);
         Desktop.keyboard = {};
         Desktop.mouseRoll = Desktop.mousePitch = Desktop.mouseYaw = 0;
+        Desktop.rawMouseX = Desktop.rawMouseY = 0;
     }
     // Walking (MMB/ALT) latches the bird to its last channel inputs so it keeps
     // its throttle + stick attitude while the player walks the ground observer,
@@ -4087,20 +4320,10 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     //     tilts leading-edge-up when positive. This is the knob the solver feeds
     //     into the strip's geometric twist, so visual and physics now share one
     //     axis and sign.
-    // Grounded anti-sink: hold the wings near the +16° neutral dihedral so a
-    // residual flap cannot dip the tips below the body plane and into the sand.
-    // The clamp only bites once the bird is settled (not while flying), so it
-    // never fights the aeroelastic stroke during a landing approach.
     const float MountPitch = float(Tuning.vertical_mount_angle_deg);
-    float FlapL = LeftFlap, FlapR = RightFlap;
-    if (!bFlying && Throttle < 0.05f)
-    {
-        // At rest, hold the wings level (no artificial dihedral offset) so the
-        // rendered wing matches the physics stroke angle exactly. When throttling
-        // on the ground (repositioning), let the full stroke show.
-        FlapL = FMath::Clamp(LeftFlap, -12.f, 12.f);
-        FlapR = FMath::Clamp(RightFlap, -12.f, 12.f);
-    }
+    // The rendered stroke follows the physics flap angle exactly in every state
+    // (grounded, held, flying) — no visual clamp, so what F5 shows is what you see.
+    const float FlapL = LeftFlap, FlapR = RightFlap;
     if (RavenLeftShoulder) RavenLeftShoulder->SetRelativeRotation(FRotator(MountPitch, 0, FlapL));
     if (RavenRightShoulder) RavenRightShoulder->SetRelativeRotation(FRotator(MountPitch, 0, -FlapR));
     LeftShoulder->SetRelativeRotation(FRotator(MountPitch, 0, FlapL));
@@ -4126,11 +4349,15 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     if(MantaRightShoulder) MantaRightShoulder->SetRelativeRotation(FRotator(0, +MantaMountSweepDeg, -FlapR));
     // Dune four-wing: front pair flaps with the front stroke, the back pair
     // follows the phase-shifted back stroke (BackLeftFlap / BackRightFlap from
-    // the quad-wing firmware) on its own forward-swept, nose-up mount.
-    if(DuneFrontLeftShoulder)  DuneFrontLeftShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, -DuneFrontSweepDeg, FlapL));
-    if(DuneFrontRightShoulder) DuneFrontRightShoulder->SetRelativeRotation(FRotator(DuneFrontPitchDeg, +DuneFrontSweepDeg, -FlapR));
-    if(DuneBackLeftShoulder)   DuneBackLeftShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, -DuneBackSweepDeg, BackLeftFlap));
-    if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(FRotator(DuneBackPitchDeg, +DuneBackSweepDeg, -BackRightFlap));
+    // the quad-wing firmware). The flap is about the TILTED servo hinge axis
+    // (see DuneShoulderRotation), matching the solver's F5 section frames.
+    if(DuneFrontLeftShoulder)  DuneFrontLeftShoulder->SetRelativeRotation(DuneShoulderRotation(DuneFrontMountAngleDeg, DuneFrontArmAngleDeg, DuneFrontServoPitchDeg, DuneFrontWingPitchDeg, FlapL, -1.0f));
+    if(DuneFrontRightShoulder) DuneFrontRightShoulder->SetRelativeRotation(DuneShoulderRotation(DuneFrontMountAngleDeg, DuneFrontArmAngleDeg, DuneFrontServoPitchDeg, DuneFrontWingPitchDeg, -FlapR, 1.0f));
+    if(DuneBackLeftShoulder)   DuneBackLeftShoulder->SetRelativeRotation(DuneShoulderRotation(DuneBackMountAngleDeg, DuneBackArmAngleDeg, DuneBackServoPitchDeg, DuneBackWingPitchDeg, BackLeftFlap, -1.0f));
+    if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(DuneShoulderRotation(DuneBackMountAngleDeg, DuneBackArmAngleDeg, DuneBackServoPitchDeg, DuneBackWingPitchDeg, -BackRightFlap, 1.0f));
+    if(ArthurLeftShoulder) ArthurLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+    if(ArthurRightShoulder) ArthurRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
+    UpdateArthur(DeltaSeconds);
     // Gearbox kestrel: wings flap on a fixed crank, elevons hold their V-angle.
     UpdateGearboxKestrel(DeltaSeconds);
     // Read the physics tail incidence. The tail is FIXED to the fuselage and
@@ -4139,7 +4366,16 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     if (MathBridge) MathBridge->ReadTailIncidence(TailPitch);
     if (RavenTailPivot) RavenTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
     if (PterosaurTailPivot) PterosaurTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
-    if (MembraneTailPivot) MembraneTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
+    if (BirdModel == 2 || BirdModel == 7)
+    {
+        USceneComponent* Fan = BirdModel == 2 ? MembraneTailPivot.Get() : ArticulatedKestrelTailPivot.Get();
+        FVector FanNormal;
+        if (Fan && MathBridge && MathBridge->ReadFanNormal(FanNormal))
+        {
+            const double RollRad = FMath::Atan2(-FanNormal.Y, FanNormal.Z);
+            Fan->SetRelativeRotation(FQuat(FVector::ForwardVector, RollRad) * FRotator(TailPitch, 0, 0).Quaternion());
+        }
+    }
     if (TurtleTailPivot) TurtleTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
     if (MantaTailPivot) MantaTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
     // The manta tail is a physically flexible cantilever: the pivot carries the
@@ -4166,15 +4402,22 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             if (!Pass) FPlatformMisc::RequestExitWithStatus(false, 1);
         }
     }
-    B2F_WingSection LeftShape[B2F_WING_STATIONS], RightShape[B2F_WING_STATIONS];
+    // Zero-init so any solver station beyond the live strip count reads 0, not
+    // stale garbage (the GPU skinner reads NumStations entries, never 16 hard).
+    B2F_WingSection LeftShape[B2F_WING_STATIONS] = {};
+    B2F_WingSection RightShape[B2F_WING_STATIONS] = {};
     if(MathBridge && MathBridge->ReadWingShape(LeftShape,RightShape))
     {
+        // The shape read returns one station per configured strip (4..16). Thread
+        // that live count into the GPU skinner so the shader never samples beyond
+        // the valid spanwise stations.
+        const int32 ShapeStrips = FMath::Clamp(MathBridge->GetStripCount(), 4, (int32)B2F_WING_STATIONS);
         for(USceneComponent* Shoulder : {LeftShoulder.Get(),RightShoulder.Get(),RavenLeftShoulder.Get(),RavenRightShoulder.Get(),MembraneLeftShoulder.Get(),MembraneRightShoulder.Get(),TurtleLeftShoulder.Get(),TurtleRightShoulder.Get(),MantaLeftShoulder.Get(),MantaRightShoulder.Get(),ArticulatedKestrelLeftShoulder.Get(),ArticulatedKestrelRightShoulder.Get(),GearboxKestrelLeftShoulder.Get(),GearboxKestrelRightShoulder.Get(),GearboxArticulatedLeftShoulder.Get(),GearboxArticulatedRightShoulder.Get()})
             if(Shoulder)
                 for(USceneComponent* Child : Shoulder->GetAttachChildren())
                     if(auto* Wing=Cast<UBorn2FlapWingMesh>(Child))
                         Wing->ApplyShape((Shoulder==LeftShoulder || Shoulder==RavenLeftShoulder || Shoulder==MembraneLeftShoulder || Shoulder==TurtleLeftShoulder || Shoulder==MantaLeftShoulder || Shoulder==ArticulatedKestrelLeftShoulder || Shoulder==GearboxKestrelLeftShoulder || Shoulder==GearboxArticulatedLeftShoulder) ? LeftShape : RightShape,
-                            (Wing->GetWingDesign()==2 || Wing->GetWingDesign()==6 || Wing->GetWingDesign()==7) ? FMath::DegreesToRadians(double(MountPitch)) : 0.);
+                            (Wing->GetWingDesign()==2 || Wing->GetWingDesign()==6 || Wing->GetWingDesign()==7) ? FMath::DegreesToRadians(double(MountPitch)) : 0., ShapeStrips);
         // Articulated kestrel OUTER hand wings hang from the wrist hinges (not the
         // shoulders), each carrying its own spanwise twist.
         for(USceneComponent* Wrist : {ArticulatedKestrelLeftWrist.Get(), ArticulatedKestrelRightWrist.Get(), GearboxArticulatedLeftWrist.Get(), GearboxArticulatedRightWrist.Get()})
@@ -4182,7 +4425,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                 for(USceneComponent* Child : Wrist->GetAttachChildren())
                     if(auto* Wing=Cast<UBorn2FlapWingMesh>(Child))
                         Wing->ApplyShape((Wrist==ArticulatedKestrelLeftWrist.Get() || Wrist==GearboxArticulatedLeftWrist.Get()) ? LeftShape : RightShape,
-                            FMath::DegreesToRadians(double(MountPitch)));
+                            FMath::DegreesToRadians(double(MountPitch)), ShapeStrips);
     }
     UpdateArticulatedWings(Dt);
     SweepWingColliders(Dt);
@@ -4632,7 +4875,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
 //   • two-finger pivot (1 still)        → walk in the moving finger's direction
 void ABorn2FlapFlightPawn::UpdateTouchGestures(float Dt, APlayerController* PC)
 {
-    GestureViewYaw = GestureViewPitch = GestureWalkForward = GestureWalkStrafe = 0.f;
+    GestureViewYaw = GestureViewPitch = GestureWalkForward = GestureWalkStrafe = GesturePinchZoom = 0.f;
     if (!PC)
         return;
 
@@ -4739,6 +4982,7 @@ void ABorn2FlapFlightPawn::UpdateTouchGestures(float Dt, APlayerController* PC)
             const float OldDist = (PrevA - PrevB).Size();
             const float Pinch = NewDist - OldDist;   // + = spread (zoom-in)
             GestureWalkForward += Pinch * 800.f;     // cm (zoom-in → closer)
+            GesturePinchZoom   += Pinch;             // camera zoom (air)
         }
     }
 }

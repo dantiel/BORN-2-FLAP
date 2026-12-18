@@ -1,13 +1,12 @@
-// Born2FlapWindField.h — the GPU half of the wind.
+// Born2FlapWindField.h — the single wind authority (GPU).
 //
-// The atmospheric field is split across two layers with opposite contracts:
-//   • Born2FlapWind (CPU, deterministic) is the authority for FLIGHT — it owns
-//     the obstacle-aware terms (edge vortices, downbursts, ground reflection)
-//     and feeds the bit-exact MathCore replay contract through WindAt.
-//   • Born2FlapWindField (GPU) bakes divergence-free curl-noise turbulence into
-//     a 3D volume each frame for the CONSUMER layer — foliage, leaves, insects,
-//     particles and any material — sampled per-instance/per-pixel with no CPU
-//     round-trip.
+// The atmospheric field is no longer split. Born2FlapWindField bakes the FULL
+// field — prevailing base wind + wander, curl-noise gusts, thermal columns,
+// ocean-wave drafts and volcanic-obstacle drafts — into a 3D volume each frame.
+//   • Materials, foliage, leaves, insects and particles sample the volume
+//     per-instance/per-pixel with no CPU round-trip.
+//   • Flight physics reads the volume back (one-frame lag, non-deterministic)
+//     via SampleWorld() / PhaseNoise() — the GPU field is now the ONLY wind.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -36,7 +35,17 @@ class FBorn2FlapWindFieldCS : public FGlobalShader
         SHADER_PARAMETER(float, WindWaveDecay)
         SHADER_PARAMETER(float, WindShearLayer)
         SHADER_PARAMETER(float, WindShearStrength)
+        SHADER_PARAMETER(float, WindObstacleEnabled)
+        SHADER_PARAMETER(float, WindObstacleDecay)
+        SHADER_PARAMETER(float, WindObstacleShearLayer)
+        SHADER_PARAMETER(float, WindObstacleShearStrength)
+        SHADER_PARAMETER(float, WindHeading)
+        SHADER_PARAMETER(float, WindWander)
+        SHADER_PARAMETER(float, WindThermalScale)
+        SHADER_PARAMETER(float, WindGustLevel)
+        SHADER_PARAMETER(FUintVector3, WindFieldSize)
         SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float4>, WindFieldOutput)
+        SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, WindFieldOutput2D)
     END_SHADER_PARAMETER_STRUCT()
 
     static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
@@ -53,6 +62,7 @@ class FBorn2FlapWindFieldCS : public FGlobalShader
 };
 
 class UTextureRenderTargetVolume;
+class UTextureRenderTarget2D;
 
 namespace Born2FlapWindField
 {
@@ -65,6 +75,12 @@ namespace Born2FlapWindField
         float Speed = 2.5;                      // base wind m/s
         float Gust = 2.0;                       // turbulence m/s
         FVector BaseDir = FVector(1.0, 0.0, 0.0); // prevailing direction (unit)
+        // Self-contained base wind — the field derives its own base wind from
+        // these, no longer fed from the CPU sampler.
+        float Heading = 0.0;                    // prevailing heading (radians)
+        float Wander = 0.0;                     // directional wander amplitude
+        float ThermalScale = 1.0;               // thermal updraft multiplier
+        float GustLevel = 0.0;                  // 0..1 gust magnitude (reserved)
 
         // Ocean-wave coupling: the Gerstner spectrum (mirrors FOceanParameters)
         // that the GPU re-samples to turn wave slopes into up/down drafts and a
@@ -80,12 +96,47 @@ namespace Born2FlapWindField
         float WaveDecay = 800.0f;               // cm — draft decay above surface
         float ShearLayer = 400.0f;              // cm — surface shear thickness
         float ShearStrength = 0.6f;             // 0..1 — wind reduction at surface
+
+        // Volcanic obstacle coupling (Shiomori islet + rock clusters): the wind
+        // drafts + shears off land exactly like the ocean waves. Leave false on
+        // levels without the volcanic landmasses (gated with the water director).
+        bool bObstacleCoupling = false;
+        float ObstacleDecay = 900.0f;           // cm — draft decay above rock
+        float ObstacleShearLayer = 600.0f;      // cm — surface shear thickness
+        float ObstacleShearStrength = 0.55f;    // 0..1 — wind reduction at rock
     };
 
     // Game-thread entry: recreate the volume target if its resolution changed
     // and enqueue the compute dispatch. Safe to call every tick.
     UTextureRenderTargetVolume* EnsureTarget(UTextureRenderTargetVolume* Existing, const FIntVector& Size);
 
-    // Enqueues the curl-noise compute pass writing into Target this frame.
-    void Update(UTextureRenderTargetVolume* Target, const FParams& Params);
+    // The flattened 2D texture the field is read back from: a plain 2D texture
+    // (width = Size.X*Size.Y, height = Size.Z) so the volume can be read back
+    // without the 3D-volume staging path.
+    UTextureRenderTarget2D* EnsureReadbackTarget(UTextureRenderTarget2D* Existing, const FIntVector& Size);
+
+    // Enqueues the curl-noise compute pass writing into Target (3D volume) and
+    // ReadbackTarget (2D flatten) this frame, then reads the flatten back
+    // synchronously ON THE RENDER THREAD (ReadSurfaceData) and publishes it to
+    // the game thread. ReadSurfaceData avoids FRHIGPUTextureReadback's
+    // MapStagingSurface, which has a known D3D12 readback-heap footprint race in
+    // UE 5.8 that crashed at level load.
+    void Update(UTextureRenderTargetVolume* Target, UTextureRenderTarget2D* ReadbackTarget, const FParams& Params);
+
+    // Consume the render thread's published volume into the CPU cache that
+    // SampleWorld() / PhaseNoise() trilinearly sample. Returns true when new
+    // data was published this call.
+    bool PollReadback();
+
+    // The wind at a world position (centimetres) in metres/second, sampled from
+    // the last published GPU volume. Returns FVector::ZeroVector before the
+    // first readback lands or outside the cached volume.
+    FVector SampleWorld(const FVector& WorldPos);
+
+    // Turbulent phase-noise [rad/s] for the MathCore resonance layer, derived
+    // from the sampled field magnitude (replaces Born2FlapWind::PhaseNoise).
+    double PhaseNoise(const FVector& WorldPos);
+
+    // Drop the cached volume (level teardown / no-field fallback).
+    void Reset();
 }

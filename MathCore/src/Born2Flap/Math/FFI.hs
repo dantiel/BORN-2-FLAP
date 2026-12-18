@@ -6,7 +6,7 @@ import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Airframe
 import Born2Flap.Math.Vehicle
 import Born2Flap.Math.LiftField (PressureField(..))
-import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel, duneModel, duneBackModel, mkWingModelN)
+import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel, duneModel, duneBackModel, arthurModel, mkWingModelN)
 import Born2Flap.Math.Planform (shapeChord, shapeTwistRad)
 import Born2Flap.Math.PhaseEnvelope (phaseEnvelope, phaseCoverage)
 import Born2Flap.Math.ResponsePhase (rpPhaseError)
@@ -161,11 +161,14 @@ b2f_math_set_strip_resolution pointer nRaw
         let n = fromIntegral nRaw
             model = fwcModel context
             model' = mkWingModelN n (wmName model) (wmWing model) (wmSpars model) (wmMassKg model)
+            modelBack' = fmap (\m -> mkWingModelN n (wmName m) (wmWing m) (wmSpars m) (wmMassKg m)) (fwcModelBack context)
             state = fwcState context
-        in context { fwcModel = model', fwcMass = wmMassKg model'
+        in context { fwcModel = model', fwcModelBack = modelBack', fwcMass = wmMassKg model'
                    , fwcState = state { fvStripCount = n
                                       , fvLeftStrips = initialStripsN n
                                       , fvRightStrips = initialStripsN n
+                                      , fvBackStripsL = initialStripsN n
+                                      , fvBackStripsR = initialStripsN n
                                       , fvTangent = Nothing } })
       pure 1
     failure :: SomeException -> IO Int32
@@ -925,6 +928,7 @@ modelByIdTable =
   , (4, kestrelLightModel) -- Kestrel light (25 g, thinner rods, D43S servo)
   , (6, aetherMantaModel)  -- AetherManta (29 g, 13° horizontal mount, D43S servo)
   , (7, duneModel)         -- Dune ornithopter (four wings, two pairs, no tail)
+  , (8, arthurModel)       -- Arthurdactylus (giant 4.5 m gearbox ornithopter, forward-swept)
   ]
 
 -- | A model's dry mass by id — the C++ host reads this to set the Chaos body
@@ -945,7 +949,7 @@ b2f_math_prime_models = do
   where
     allBuiltins =
       [ ravenModel, prototypeModel, kestrelModel, turtleModel
-      , kestrelLightModel, aetherMantaModel, duneModel, duneBackModel
+      , kestrelLightModel, aetherMantaModel, duneModel, duneBackModel, arthurModel
       ]
 
 -- | Load a @.b2f-model@ manifest (JSON text) into the runtime catalog, keyed by
@@ -1034,7 +1038,7 @@ peekMotor pointer
       case map (\(CDouble value) -> value) values of
         [speed, stallTorque, stallCurrent, rotorInertia, refVoltage, gearRatio] ->
           pure (defaultMotorSpec
-            { motorNoLoadRotorDegPerSec = if speed > 0 then speed else motorNoLoadRotorDegPerSec defaultMotorSpec
+            { motorKv = if speed > 0 then speed else motorKv defaultMotorSpec
             , motorStallTorqueNm = if stallTorque > 0 then stallTorque else motorStallTorqueNm defaultMotorSpec
             , motorStallCurrentA = if stallCurrent > 0 then stallCurrent else motorStallCurrentA defaultMotorSpec
             , motorRotorInertia = if rotorInertia > 0 then rotorInertia else motorRotorInertia defaultMotorSpec
@@ -1170,6 +1174,14 @@ applyTuning t ctx =
 clampRange :: Double -> Double -> Double -> Double
 clampRange lo hi = max lo . min hi
 
+-- | Clamp a 3-vector's magnitude to a ceiling, preserving direction. A divergent
+-- strip (or an unreachable airspeed) can produce a *finite* force/moment far in
+-- excess of anything physical; this bounds the impulse before it reaches the host.
+clampVecMag :: Double -> Vec3 -> Vec3
+clampVecMag cap v@(Vec3 a b c) =
+  let m = sqrt (a*a + b*b + c*c)
+  in if m <= cap then v else scaleVec (cap / m) v
+
 b2f_math_step_firmware_vehicle :: Ptr () -> Ptr () -> Ptr () -> Ptr () -> IO Int32
 b2f_math_step_firmware_vehicle contextPointer pilotPointer bodyPointer outputPointer
   | contextPointer == nullPtr || pilotPointer == nullPtr
@@ -1197,14 +1209,39 @@ b2f_math_step_firmware_vehicle contextPointer pilotPointer bodyPointer outputPoi
       let Vec3 fx fy fz = totalForceN output
           Vec3 mx my mz = totalMomentNm output
           finiteOut = all (\v -> not (isNaN v || isInfinite v)) [fx, fy, fz, mx, my, mz]
+          mass = max 0.001 (fwcMass context)
+          -- Mass-scaled physical ceilings. A real ornithopter holds ~1 g in
+          -- hover and 2-3 g in a hard pull-up, so 6 g of force / 3 g·m of
+          -- moment leaves every reachable manoeuvre unclamped while stopping a
+          -- divergent strip at unreachable airspeed from spinning the host body
+          -- up (the positive feedback moment -> rate -> wingtip airspeed ->
+          -- force). The raw surface force is clamped too, so the host's CG-shift
+          -- correction never sees the pre-clamp multi-hundred-N spike.
+          forceCap  = 6 * mass * 9.81
+          momentCap = 3 * mass * 9.81
+          output' = output
+            { totalForceN  = clampVecMag forceCap (Vec3 fx fy fz)
+            , totalMomentNm = clampVecMag momentCap (Vec3 mx my mz) }
+          nextState' = nextState { fvExternalForce = clampVecMag forceCap (fvExternalForce nextState) }
       if outputFlags output /= 0 || not finiteOut
-        then pure 0
+        then do
+          -- Divergence guard: a transient strip blow-up (flag 2) or a non-finite
+          -- force/moment must NOT disarm the host. Emit a zero impulse and keep the
+          -- last good state (the abort already discarded the bad step), so the C++
+          -- host stays armed and the next step re-integrates from the last valid
+          -- state instead of treating the solver as crashed and recreating it.
+          let zeroOut = output' { totalForceN = zeroVec, totalMomentNm = zeroVec
+                                , totalMechanicalPowerW = 0, maxSeparation = 0, outputFlags = 0 }
+          pokeFwOutput outputPointer zeroOut (fwcState context)
+          pure 1
         else do
           -- Force/marshal before committing: an exception must not poison the context.
           -- A non-finite force/moment (a divergent strip or degenerate hinge) must
-          -- never reach the host — return 0 (no impulse) and keep the last good state.
-          pokeFwOutput outputPointer output nextState
-          writeIORef contextRef context { fwcState = nextState }
+          -- never reach the host — emit no impulse and keep the last good state.
+          -- A finite-but-absurd impulse (divergent strip at unreachable airspeed) is
+          -- clamped to a mass-scaled ceiling so it cannot blow the host body up.
+          pokeFwOutput outputPointer output' nextState'
+          writeIORef contextRef context { fwcState = nextState' }
           pure 1
     failure :: SomeException -> IO Int32
     failure _ = pure 0
@@ -1276,8 +1313,12 @@ b2f_math_get_mass_properties ctx cgX out
    ref <- deRefStablePtr (castPtrToStablePtr ctx :: StablePtr (IORef FwContext))
    state <- readIORef ref
    let total=fwcMass state
-       (body,wing,tailMass)=airframeMasses total
-       (ix,iy,iz)=airframeInertia (fwcModel state) total cgX
+       mBack=fwcModelBack state
+       wingCount=2*(1+case mBack of Just _ -> 1; Nothing -> 0)
+       (body,wing,tailMass)=airframeMasses wingCount total
+       (ix,iy,iz)=case mBack of
+                     Just back -> airframeInertiaQuad (fwcModel state) back total cgX
+                     Nothing   -> airframeInertia (fwcModel state) total cgX
        values=[total,body,wing,tailMass,ix,iy,iz]
    sequence_ [pokeElemOff (castPtr out :: Ptr CDouble) i (CDouble v) | (i,v) <- zip [0..] values]
    pure 1

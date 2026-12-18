@@ -77,6 +77,22 @@ namespace Born2FlapWind
     // each half period. Zero over land, calm, or far from any crest.
     FVector WaveVortices(const FVector& P, const FVector& Wind, FWaveSampler Waves, double Time);
 
+    // Forest canopy wind. Trees are NOT a solid wall: the canopy is porous
+    // ("slightly transient to wind"), so it damps the horizontal wind only
+    // partially, vents a weak always-on thermal updraft, and deflects the
+    // impinging flow up its windward (leading) edge — strongest at the forest's
+    // upwind margin where the density rises in the wind direction. Denser stands
+    // read more solid (harder damping + stronger thermal) than thin woodland.
+    struct FForestWind
+    {
+        double Damp = 1.0;    // horizontal-wind shelter 0..1 (1 = open air)
+        double Lift = 0.0;    // additive vertical updraft [m/s, +Z]
+    };
+    // TopHeight = obstacle/canopy-top sampler; GroundHeight = bare-ground
+    // sampler. Canopy depth (Top - Ground) is the forest density, so both
+    // samplers are required. Zero everywhere when the two agree (open ground).
+    FForestWind ForestWind(const FVector& P, const FVector& Wind, FHeightSampler TopHeight, FHeightSampler GroundHeight, double Time);
+
     // Enclosed-building wind occlusion. A building blocks the ambient field
     // except through its openings: a main entrance (strong) and windows (weak).
     // Sampled points inside get a portal-driven indoor flow instead of the raw

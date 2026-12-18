@@ -93,7 +93,10 @@ typedef struct B2F_FirmwareConfig {
 } B2F_FirmwareConfig;
 
 typedef struct B2F_FirmwareOutput {
-    /* Host-equivalent loads for the configured dry mass/tensor. With a mass
+    /* Body axes are X forward, Y right, Z up. Angular rates and moments
+     * use the component cross product r x F, as in the host integrator.
+     * From level, +Mx raises the right wing, +My lowers the nose, and +Mz
+     * turns the nose right. Host-equivalent loads use the configured dry mass/tensor. With a mass
      * frame, subtract cg cross get_external_force() from moment_n_m to obtain
      * the torque at the host CG. Surface diagnostics remain raw aero loads. */
     double force_n[3];

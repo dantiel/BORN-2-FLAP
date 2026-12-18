@@ -139,7 +139,7 @@
   "race.best": "최고",
   "race.complete": "레이스 완료",
   "radio.default": "필드 라디오",
-  "radio.play_tooltip": "라디오를 재생하거나 일시정지합니다.",
+  "radio.mute_tooltip": "라디오를 음소거하거나 음소거를 해제합니다.",
   "radio.vol": "음량",
   "radio.volume_tooltip": "라디오 볼륨.",
   "rc.axis": "축",

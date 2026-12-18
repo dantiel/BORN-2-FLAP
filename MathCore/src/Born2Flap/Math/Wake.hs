@@ -172,6 +172,14 @@ boundsRadius cx cy cz =
             in max r (sqrt (dx*dx+dy*dy+dz*dz))) 0
 {-# INLINE boundsRadius #-}
 
+-- Only a closed loop has dipole cancellation. Short open segments make up
+-- a longer trailing tip vortex whose field extends inboard to the tail.
+cutoffSquared :: Vortex -> Double -> Double -> Double -> Double
+cutoffSquared v cx cy cz
+  | vortexClosed v = let cut = farFieldCutoff * boundsRadius cx cy cz (vortexCorners v)
+                     in cut * cut
+  | otherwise = 1 / 0
+
 -- | Wake-induced air velocity at a point. The per-loop far-field bounds
 -- (centre + SQUARED cutoff) are precomputed ONCE per step into four parallel
 -- unboxed arrays (structure-of-arrays: cx, cy, cz, cut^2) plus one boxed
@@ -187,8 +195,7 @@ wakeVelocity wake =
       n = length vs
       metas = [ let cs = vortexCorners v
                     (cx,cy,cz) = boundsCentre cs
-                    cut = farFieldCutoff * boundsRadius cx cy cz cs
-                in (cx, cy, cz, cut*cut)
+                in (cx, cy, cz, cutoffSquared v cx cy cz)
               | v <- vs ]
       cxA = listArray (0, n-1) [c | (c,_,_,_) <- metas] :: UArray Int Double
       cyA = listArray (0, n-1) [c | (_,c,_,_) <- metas] :: UArray Int Double
@@ -239,8 +246,7 @@ wakeVelocityBatch wake points
             | v <- vs
             , let cs = vortexCorners v
                   (cx, cy, cz) = boundsCentre cs
-                  r = boundsRadius cx cy cz cs
-                  cut2 = (farFieldCutoff * r) * (farFieldCutoff * r)
+                  cut2 = cutoffSquared v cx cy cz
             ]
           nv = length metas
           np = length points
@@ -320,16 +326,35 @@ advanceWake dt originVelocity bodyRates halfSpan leftWind rightWind leftSpanDrif
       -- wing, carrying the tip's BOUND circulation (not dGamma). This is the
       -- concentrated trailing vortex that rolls up at the wingtip and is the
       -- asymmetric, "always there" complement to the unsteady TE ring sheet.
-      tipFilament side section =
+      -- Join each tip to its last shed position in the convected wake. A
+      -- fixed chord-length segment overlaps its neighbours at low airspeed
+      -- and leaves gaps at high airspeed. It also loses the tip's motion
+      -- through the stroke and through a turn.
+      previousTips = foldl' rememberTip (Nothing,Nothing) (wakeVortices old)
+      rememberTip pair@(l,r) v
+        | vortexClosed v || vortexAge v > elapsed + dt = pair
+        | point:_ <- vortexCorners v =
+            if vortexSide v < 0 then (Just point,r) else (l,Just point)
+        | otherwise = pair
+      -- Represent the trailing sheet on each half-wing by one filament.
+      -- At the physical tip its circulation times span must equal the first
+      -- spanwise moment of the sheet, i.e. the integral of bound circulation.
+      -- A washed-out tip can carry the opposite sign from the loaded wing.
+      tipFilament side panels previousTip =
+        let section = last panels
+            width = sum (map wakeWidth panels)
+            gamma = sum [wakeWidth p * wakeGamma p | p <- panels] / max 1e-12 width
+        in filament side section gamma previousTip
+      filament side section gamma previousTip =
         let c=wakeChordLength section
             tip=G.add (wakeTE section)(G.scale(0.5*wakeWidth section)(wakeSpan section))
-            aft=G.scale (-2*c)(wakeChord section)
-        in Vortex [tip, G.add tip aft] (tipVortexStrength * wakeGamma section) (0.15*c) 0 side False
+            previousPoint = maybe (G.sub tip (G.scale elapsed (drift side))) id previousTip
+        in Vortex [tip, previousPoint] (tipVortexStrength * gamma) (0.15*c) 0 side False
       tipFresh =
         if emit && nLeft>0 && nRight>0
         then filter ((>1e-7).abs.vortexGamma)
-               [ tipFilament (-1) (last leftSections)
-               , tipFilament 1   (last rightSections) ]
+               [ tipFilament (-1) leftSections (fst previousTips)
+               , tipFilament 1   rightSections (snd previousTips) ]
         else []
       sideWind side=if side<0 then leftWind else if side>0 then rightWind else Vec3 0 0 0
       fresh=if emit then filter ((>1e-7).abs.vortexGamma)(zipWith3 shed [0..] sections previous) else []

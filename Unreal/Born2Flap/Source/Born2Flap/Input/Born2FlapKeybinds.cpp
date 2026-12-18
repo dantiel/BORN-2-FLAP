@@ -44,6 +44,8 @@ const born2flap::keybinds::FAction DefaultCatalog[] = {
     { TEXT("CameraRotRight"),TEXT("CAMERA ROTATE RIGHT"),TEXT("CAMERA"), EKeys::X, 0 },
     { TEXT("CameraPitchUp"),TEXT("CAMERA TILT UP"),    TEXT("CAMERA"), EKeys::T, 0 },
     { TEXT("CameraPitchDown"),TEXT("CAMERA TILT DOWN"),TEXT("CAMERA"), EKeys::G, 0 },
+    { TEXT("CameraRaise"),   TEXT("CAMERA RAISE"),      TEXT("CAMERA"), EKeys::PageUp, 0 },
+    { TEXT("CameraLower"),   TEXT("CAMERA LOWER"),      TEXT("CAMERA"), EKeys::PageDown, 0 },
     { TEXT("ResetView"),    TEXT("RESET VIEW"),        TEXT("CAMERA"), EKeys::J, 0 },
     { TEXT("FollowToggle"), TEXT("AUTO-FOLLOW BIRD"),  TEXT("CAMERA"), EKeys::C, 0 },
     { TEXT("FreeCamera"),   TEXT("FREE CAMERA"),       TEXT("CAMERA"), EKeys::MiddleMouseButton, 0 },

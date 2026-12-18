@@ -835,6 +835,10 @@ int32 UBorn2FlapNiagaraBuilderCommandlet::Main(const FString& Params)
         S.Drag = 1.2f;
         S.bCurlNoise = true;
         S.NoiseStrength = 120.0f;
+        // Ambient sand drifts with the live wind (User.Wind, fed per-tick by
+        // Born2FlapWindLeaves) so the haze blows downwind instead of curling
+        // in place; the foliage wind slider scales that drift.
+        S.bWind = true;
         BuildSystem(TEXT("/Game/Weather/NS_Sand"), S);
     }
 

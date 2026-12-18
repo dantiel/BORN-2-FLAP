@@ -113,6 +113,7 @@ class UStaticMesh;
 class UMaterialInterface;
 class UNiagaraComponent;
 class UTextureRenderTargetVolume;
+class UTextureRenderTarget2D;
 
 UCLASS()
 class BORN2FLAP_API ABorn2FlapWeather : public AActor
@@ -123,8 +124,13 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     void Configure(const FString& InLevel, const FBorn2FlapConditions& InConditions);
     bool IsApplied() const { return bApplied; }
+    // Bird's-eye map mode: hides volumetric clouds and drops fog density to near
+    // zero so the ground stays readable from the top-down map. Re-applies the
+    // weather profile on exit.
+    void SetMapMode(bool bMapMode);
 private:
     void Apply();
+    void RefreshCloudAndFog();
     void EnsureMobileSky();
     void Respawn(int32 Index, const FVector& Camera);
     float SurfaceHeight(const FVector& Position) const;
@@ -136,7 +142,7 @@ private:
     void CheckExperienceTest();
     FString Level;
     FBorn2FlapConditions Conditions;
-    bool bApplied=false, bCaptured=false, bTestDone=false, bMobileSkySpawned=false;
+    bool bApplied=false, bCaptured=false, bTestDone=false, bMobileSkySpawned=false, bMapMode=false;
     float Elapsed=0;
     FRandomStream Random{4202026};
     TArray<FVector> Positions;
@@ -181,4 +187,7 @@ private:
     // live atmospheric wind. This is the CONSUMER/visual layer only — sampled
     // by foliage/leaf/particle materials, never read back to flight physics.
     UPROPERTY(Transient) TObjectPtr<UTextureRenderTargetVolume> WindFieldTarget;
+    // Flattened 2D copy of the field (width = X*Y, height = Z) used for the GPU→
+    // CPU readback — Born2FlapWindField reads this back as a plain 2D texture.
+    UPROPERTY(Transient) TObjectPtr<UTextureRenderTarget2D> WindFieldReadbackTarget;
 };

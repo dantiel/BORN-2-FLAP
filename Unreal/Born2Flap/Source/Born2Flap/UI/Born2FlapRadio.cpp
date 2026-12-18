@@ -211,18 +211,6 @@ void UBorn2FlapRadioStation::Tick(float DeltaSeconds)
     }
 }
 
-void UBorn2FlapRadioStation::TogglePlayPause()
-{
-    if (!Active)
-        return;
-    bPlaying = !bPlaying;
-    Active->SetPaused(!bPlaying);
-    if (bCrossfading && !bPlaying && Fader)
-        Fader->SetPaused(true);
-    if (bCrossfading && bPlaying && Fader)
-        Fader->SetPaused(false);
-}
-
 void UBorn2FlapRadioStation::SetPaused(bool bPaused)
 {
     if (!Active)

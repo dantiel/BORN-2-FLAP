@@ -1,0 +1,13 @@
+%Overlay{ align: "left", valign: "center" }
+  %Panel{ bg: "solid", padding: 20 }
+    %VBox{ spacing: 6 }
+      %Banner{ text: "#{t('map.title')}", tone: "accent" }
+      %TextBlock{ text: "#{t('map.hint')}", tone: "dim", size: "xs", wrap: true }
+      %TextBlock{ text: "#{t('map.relocate_hint')}", tone: "dim", size: "xs", wrap: true }
+      %Button{ label: "#{t('map.resume')}", action: "map.close", tone: "good" }
+      - pois.each_with_index do |p, i|
+        %Button{ label: "#{p[:name]}", action: "map.poi.#{i}", tone: "#{p[:focused] ? 'good' : 'accent'}" }
+      - if has_selection
+        %Button{ label: "#{t('map.fly_here')}", action: "map.flyhere", tone: "good" }
+        %Button{ label: "#{t('map.set_reset')}", action: "map.setreset", tone: "accent" }
+      %Button{ label: "#{t('map.close')}", action: "map.close", tone: "dim" }

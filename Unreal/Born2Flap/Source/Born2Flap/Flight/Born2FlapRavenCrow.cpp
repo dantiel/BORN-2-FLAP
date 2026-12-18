@@ -608,7 +608,7 @@ USceneComponent* Born2FlapRaven::Build(AActor* Owner, USceneComponent* Parent,
     // visible in the rendered bird. The pivot sits exactly at the tail's base
     // (where the fan meets the body) so it hinges there instead of swinging the
     // whole fan around the body origin and floating above/below the bird.
-    const float TailRootX = (Design == 2 || Design == 7 || Design == 8) ? KestrelTailRootX : (Design == 3) ? TurtleTailRootX : (Design == 6) ? MantaTailRootX : RavenTailRootX;
+    const float TailRootX = (Design == 2 || Design == 7 || Design == 8 || Design == 9) ? KestrelTailRootX : (Design == 3) ? TurtleTailRootX : (Design == 6) ? MantaTailRootX : RavenTailRootX;
     auto* TailPivot = Node(TEXT("TailPivot"), RavenRoot, FVector(TailRootX, 0.f, 0.f));
     OutTailPivot = TailPivot;
     if(Design==5)
@@ -946,20 +946,25 @@ USceneComponent* Born2FlapRaven::BuildDune(AActor* Owner, USceneComponent* Paren
     };
     auto* DuneRoot = Node(TEXT("Dune"), Parent, FVector::ZeroVector);
 
-    // Long narrow tapered wing membrane. The authored outline sweeps aft from a
-    // 7 cm root chord to a 2 cm tip chord over the 48 cm half-span (duneWing's
-    // four stations); mirrored across the sagittal plane for the left wing.
+    // Long narrow tapered wing membrane, 7 cm root chord to 2 cm tip chord over
+    // the 48 cm half-span (duneWing's four stations); mirrored across the
+    // sagittal plane for the left wing. The leading edge is STRAIGHT (unswept) —
+    // the dragonfly's four perpendicular membranes — and only the +4° net mount
+    // sweep (shoulder yaw) back-sweeps the whole wing.
     auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name)
     {
         TArray<FVector> Outline;
-        Outline.Add(FVector(0.0f, 0.0f, 0.0f));      // LE root
-        Outline.Add(FVector(8.5f, 16.0f, 0.0f));
-        Outline.Add(FVector(17.0f, 32.0f, 0.0f));
-        Outline.Add(FVector(23.5f, 48.0f, 0.0f));    // LE tip
-        Outline.Add(FVector(25.5f, 48.0f, 0.0f));    // TE tip
-        Outline.Add(FVector(20.4f, 32.0f, 0.0f));
-        Outline.Add(FVector(13.7f, 16.0f, 0.0f));
-        Outline.Add(FVector(7.0f, 0.0f, 0.0f));      // TE root
+        // X is negated vs the body +X (nose): negative-X is AFT (the chord runs
+        // aft from the straight LE), matching duneWing's zero `le` offsets.
+        // A positive-X leading edge here rendered a FORWARD sweep (removed).
+        Outline.Add(FVector(0.0f, 0.0f, 0.0f));       // LE root (straight)
+        Outline.Add(FVector(0.0f, 16.0f, 0.0f));      // LE 33%
+        Outline.Add(FVector(0.0f, 32.0f, 0.0f));      // LE 66%
+        Outline.Add(FVector(0.0f, 48.0f, 0.0f));      // LE tip (straight, unswept)
+        Outline.Add(FVector(-2.0f, 48.0f, 0.0f));     // TE tip (2 cm chord)
+        Outline.Add(FVector(-3.4f, 32.0f, 0.0f));     // TE 66% (3.4 cm chord)
+        Outline.Add(FVector(-5.2f, 16.0f, 0.0f));     // TE 33% (5.2 cm chord)
+        Outline.Add(FVector(-7.0f, 0.0f, 0.0f));      // TE root (7 cm chord)
         for (FVector& P : Outline) P.Y = Side * P.Y;
         FShardMesh Wing;
         Wing.MaterialPath = TEXT("/Game/Birds/M_WingMembrane");
@@ -998,6 +1003,244 @@ USceneComponent* Born2FlapRaven::BuildDune(AActor* Owner, USceneComponent* Paren
     return DuneRoot;
 }
 
+USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Parent,
+                                             TObjectPtr<USceneComponent>& OutLeftShoulder,
+                                             TObjectPtr<USceneComponent>& OutRightShoulder,
+                                             TObjectPtr<USceneComponent>& OutNeckPivot,
+                                             TObjectPtr<USceneComponent>& OutLeftLeg,
+                                             TObjectPtr<USceneComponent>& OutRightLeg,
+                                             UProceduralMeshComponent** OutLeftWing,
+                                             UProceduralMeshComponent** OutRightWing,
+                                             FMantaTailMeshData* OutLeftWingData,
+                                             FMantaTailMeshData* OutRightWingData,
+                                             TArray<float>* OutLeftWingWeight,
+                                             TArray<float>* OutRightWingWeight)
+{
+    if (!Owner || !Parent)
+        return nullptr;
+    OutLeftShoulder = OutRightShoulder = OutNeckPivot = OutLeftLeg = OutRightLeg = nullptr;
+    if (OutLeftWing) *OutLeftWing = nullptr;
+    if (OutRightWing) *OutRightWing = nullptr;
+    if (OutLeftWingData) *OutLeftWingData = FMantaTailMeshData();
+    if (OutRightWingData) *OutRightWingData = FMantaTailMeshData();
+    if (OutLeftWingWeight) OutLeftWingWeight->Reset();
+    if (OutRightWingWeight) OutRightWingWeight->Reset();
+    auto Node = [&](FName Name, USceneComponent* P, FVector Position)
+    {
+        auto* C = NewObject<USceneComponent>(Owner, *FString::Printf(TEXT("%s_11"), *Name.ToString()));
+        Owner->AddInstanceComponent(C); C->SetupAttachment(P); C->SetRelativeLocation(Position); C->RegisterComponent();
+        return C;
+    };
+    auto* ArthurRoot = Node(TEXT("Arthurdactylus"), Parent, FVector::ZeroVector);
+
+    // Weathered leather hide + bone, dusky forward-swept membrane.
+    const FLinearColor Hide(.52f, .42f, .30f), HideLight(.66f, .55f, .42f);
+    const FLinearColor Bone(.78f, .70f, .55f), Membrane(.45f, .40f, .55f), Eye(.015f, .012f, .008f);
+
+    // ---- Forward-swept wing membrane (half-span 225 cm = 4.5 m full span). ----
+    // The wing membrane is taken VERBATIM from the SVG "WING MEMBRANE" layer
+    // (path3924) — a forward-swept planform with a rounded, recurved crescent
+    // tip. Each vertex is sampled off the SVG cubic curves, so the roundness
+    // and the exact sweep of the original are preserved (no hand-tapering).
+    // Coordinate map: mesh +X = SVG forward (-X), mesh +Y = span (SVG -Y),
+    // root chord 66 cm, half-span 225 cm (4.5 m full span). The leading edge
+    // sweeps FORWARD (+X) outboard, matching arthurWing's NEGATIVE ssLeadX
+    // (mesh X is negated vs the body +X nose, the same rule BuildDune documents).
+    static const FVector2D ArthurMembrane[] = {
+        FVector2D(  0.0f,   0.0f), FVector2D(  8.5f,  38.8f), FVector2D( 24.5f, 115.9f),
+        FVector2D( 25.0f, 159.8f), FVector2D( 20.8f, 195.3f), FVector2D(  9.9f, 225.0f),
+        FVector2D(  9.7f, 224.7f), FVector2D(  9.4f, 223.9f), FVector2D(  9.0f, 222.7f),
+        FVector2D(  8.4f, 221.2f), FVector2D(  7.8f, 219.5f), FVector2D(  7.3f, 217.8f),
+        FVector2D(  6.8f, 216.1f), FVector2D(  6.5f, 214.6f), FVector2D(  6.0f, 210.5f),
+        FVector2D(  5.7f, 206.3f), FVector2D(  5.6f, 202.0f), FVector2D(  5.6f, 197.8f),
+        FVector2D(  5.7f, 193.6f), FVector2D(  5.7f, 189.3f), FVector2D(  5.6f, 185.1f),
+        FVector2D(  5.4f, 180.9f), FVector2D(  4.5f, 169.9f), FVector2D(  3.4f, 159.0f),
+        FVector2D(  2.1f, 148.0f), FVector2D(  0.6f, 137.0f), FVector2D( -1.2f, 126.1f),
+        FVector2D( -3.1f, 115.2f), FVector2D( -5.2f, 104.4f), FVector2D( -7.5f,  93.7f),
+        FVector2D( -9.1f,  87.2f), FVector2D(-10.6f,  80.7f), FVector2D(-12.3f,  74.3f),
+        FVector2D(-14.2f,  67.9f), FVector2D(-16.2f,  61.7f), FVector2D(-18.6f,  55.5f),
+        FVector2D(-21.2f,  49.5f), FVector2D(-24.2f,  43.5f), FVector2D(-25.5f,  41.2f),
+        FVector2D(-26.8f,  39.0f), FVector2D(-28.1f,  36.8f), FVector2D(-29.5f,  34.6f),
+        FVector2D(-30.8f,  32.5f), FVector2D(-32.2f,  30.5f), FVector2D(-33.5f,  28.6f),
+        FVector2D(-34.9f,  26.7f), FVector2D(-36.5f,  24.7f), FVector2D(-38.1f,  22.8f),
+        FVector2D(-39.8f,  21.0f), FVector2D(-41.4f,  19.3f), FVector2D(-43.1f,  17.7f),
+        FVector2D(-44.8f,  16.2f), FVector2D(-46.6f,  14.9f), FVector2D(-48.4f,  13.6f),
+        FVector2D(-50.8f,  12.3f), FVector2D(-53.5f,  11.0f), FVector2D(-56.5f,   9.8f),
+        FVector2D(-59.4f,   8.7f), FVector2D(-62.0f,   7.8f), FVector2D(-64.1f,   7.1f),
+        FVector2D(-65.6f,   6.6f), FVector2D(-66.1f,   6.4f),
+    };
+    // Reflex region: the forward-swept inboard wing carries a strong reflexed
+    // trailing edge (the tailless pterosaur's "tail", driven by the legs). It is
+    // rendered as a chordwise+spanwise warp of the membrane so the reflex is
+    // VISIBLE on the model (and verifiable): the inboard trailing edge rises
+    // ~9 cm, fading to zero at the leading edge and past 72% span (matching
+    // arthurWing's reflexBlend = max 0 (1 - f/0.72)).
+    const float ReflexLift = 18.0f;   // cm of TE rise at the root (clearly visible reflex)
+    const float ReflexSpan = 162.0f;  // cm (72% of the 225 cm half-span)
+    auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name,
+                         UProceduralMeshComponent** OutMesh, FMantaTailMeshData* OutData, TArray<float>* OutWeight)
+    {
+        TArray<FVector> Outline;
+        Outline.Reserve(UE_ARRAY_COUNT(ArthurMembrane));
+        for (const FVector2D& P : ArthurMembrane)
+        {
+            float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ReflexSpan));
+            // Chord fraction: leading edge (X>0) -> 0, trailing edge (X<0) -> 1,
+            // normalised by the root chord (~66 cm membrane chord).
+            float chordFrac = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+            float z = ReflexLift * reflexSpan * chordFrac;
+            Outline.Add(FVector(P.X, Side * P.Y, z));
+        }
+        FShardMesh Wing;
+        Wing.MaterialPath = TEXT("/Game/Birds/M_WingMembrane");
+        // Triangulate in the XY plane, keeping the warped reflex Z on the vertices.
+        TArray<int32> Tris;
+        Born2FlapTri::Triangulate(Outline, Tris);
+        for (int32 I = 0; I + 2 < Tris.Num(); I += 3)
+            Wing.Tri(Outline[Tris[I]], Outline[Tris[I+1]], Outline[Tris[I+2]], Membrane);
+        UProceduralMeshComponent* PM = Wing.Install(Owner, Shoulder, Name);
+        if (OutMesh) *OutMesh = PM;
+        // Capture the undeformed geometry (the static reflex warp is the base
+        // state) so the pawn can re-raise/lower the trailing edge per frame as the
+        // legs deflect. Positions/Normals come straight from the double-sided build.
+        if (OutData)
+        {
+            OutData->Positions = Wing.V;
+            OutData->Triangles = Wing.T;
+            OutData->Normals = Wing.N;
+            OutData->UV = Wing.UV;
+            OutData->Colors = Wing.C;
+        }
+        // Per-vertex reflex weight = spanFade(|Y|) * chordFrac. Each emitted vertex
+        // (front + back, doubled by FShardMesh::Tri) maps back to an outline point
+        // by (X, |Y|), so the weight applies to both faces identically.
+        if (OutWeight)
+        {
+            OutWeight->Reset();
+            OutWeight->Reserve(Wing.V.Num());
+            for (const FVector& P : Wing.V)
+            {
+                const float reflexSpan = FMath::Max(0.0f, 1.0f - (FMath::Abs(P.Y) / ReflexSpan));
+                const float chordFrac = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+                OutWeight->Add(reflexSpan * chordFrac);
+            }
+        }
+    };
+
+    // ---- Body: gearbox thorax + tapering abdomen. ----
+    FShardMesh Body;
+    Body.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+    Body.Fold({15,0,0},{0,9,7},{-40,0,8},{0,-9,7},4,Hide);            // thorax (gearbox housing)
+    Body.Fold({-25,0,2},{-34,6,3},{-75,0,1},{-34,-6,3},2,HideLight);  // abdomen seg 1
+    Body.Fold({-55,0,1},{-62,4,0},{-105,0,-1},{-62,-4,0},1,Hide);     // abdomen seg 2
+    Body.Fold({-90,0,0},{-96,2,-2},{-125,0,-3},{-96,-2,-2},0,HideLight);// abdomen point
+    Body.Install(Owner, ArthurRoot, TEXT("ArthurBody"));
+
+    // ---- Head on a servo-yawed neck (the "turns left/right" servo). ----
+    // Sculptured 3D head rebuilt VERBATIM from the SVG: the side silhouette is
+    // sampled off "shell > shell side > head side" (path62551) and the width off
+    // "shell > top > head top" (path28040). The two profiles are lofted into a
+    // closed beak + skull (66 cm beak, deep keeled jaw, ~9 cm wide skull), with
+    // the SVG's tall crest and eyes. The neck servo yaws the whole head, so the
+    // deep crest fin doubles as the aerodynamic front rudder.
+    auto* NeckPivot = Node(TEXT("ArthurNeck"), ArthurRoot, FVector(20.f, 0.f, 4.f));
+    OutNeckPivot = NeckPivot;
+    // The SVG head side profile is sampled with the crest on the DOWN side (SVG
+    // Y-axis points down), so the loft comes out upside down. Mirror it VERTICALLY
+    // (crest UP, chin DOWN) with a 180-degree ROLL about the forward axis — not a
+    // pitch — so the beak keeps pointing forward (+X) instead of swinging inward.
+    // Yaw still drives the neck pivot above.
+    auto* HeadFlip = Node(TEXT("ArthurHeadFlip"), NeckPivot, FVector::ZeroVector);
+    HeadFlip->SetRelativeRotation(FRotator(0.f, 0.f, 180.f));
+    FShardMesh Head;
+    Head.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+
+    // { X(cm from neck, +nose), zTop, zBot, halfWidth } — sampled off the SVG.
+    static const FVector4 Stn[] = {
+        FVector4(  0.f,  2.20f,  2.20f, 4.60f),
+        FVector4(  2.f,  2.95f,  2.16f, 3.43f),
+        FVector4(  6.f, 13.73f,  0.95f, 1.61f),   // crest peak
+        FVector4( 10.f, 11.10f, -1.33f, 1.43f),
+        FVector4( 14.f, 11.06f, -5.51f, 1.26f),
+        FVector4( 18.f, 11.03f,-13.30f, 1.55f),   // keeled chin
+        FVector4( 24.f, 11.26f, -9.46f, 2.36f),
+        FVector4( 32.f, 11.24f, -5.25f, 2.04f),
+        FVector4( 40.f, 10.97f, -1.72f, 1.54f),
+        FVector4( 48.f,  8.52f,  1.63f, 1.03f),
+        FVector4( 56.f, 10.32f,  4.56f, 0.53f),
+        FVector4( 62.f, 11.25f,  6.50f, 0.69f),
+        FVector4( 66.f,  0.00f,  0.00f, 0.02f),   // beak tip
+    };
+    const int32 Rings = UE_ARRAY_COUNT(Stn);
+    const int32 PPR = 6;   // points per elliptical ring
+    TArray<TArray<FVector>> Ring; Ring.SetNum(Rings);
+    for (int32 r = 0; r < Rings; ++r)
+    {
+        const float zc = (Stn[r].Y + Stn[r].Z) * 0.5f;
+        const float rz = (Stn[r].Y - Stn[r].Z) * 0.5f;
+        const float ry = Stn[r].W;
+        Ring[r].SetNum(PPR);
+        for (int32 k = 0; k < PPR; ++k)
+        {
+            const float ang = FMath::DegreesToRadians(60.f * k);
+            Ring[r][k] = FVector(Stn[r].X, ry * FMath::Sin(ang), zc + rz * FMath::Cos(ang));
+        }
+    }
+    for (int32 r = 0; r + 1 < Rings; ++r)
+        for (int32 k = 0; k < PPR; ++k)
+        {
+            const int32 k2 = (k + 1) % PPR;
+            const FVector a0 = Ring[r][k],  a1 = Ring[r][k2];
+            const FVector b0 = Ring[r+1][k], b1 = Ring[r+1][k2];
+            Head.Tri(a0, a1, b0, Bone);
+            Head.Tri(a1, b1, b0, Bone);
+        }
+    // Crest fin — the SVG's tall bony crest as a thin vertical sail (this is the
+    // aerodynamic front rudder: it yaws with the neck servo). Kept thin + tall so
+    // it reads clearly as a control surface, not a solid skull.
+    Head.Tri(FVector(0,0,3), FVector(6,0,16), FVector(12,0,3), HideLight);
+    Head.Tri(FVector(12,0,3), FVector(6,0,16), FVector(14,0,1), Hide);
+    // Eyes (eye outer socket + pupil), painted on both sides of the skull.
+    for (int EyeSide : {-1, 1})
+    {
+        const float y = EyeSide * 2.2f;
+        Head.Tri(FVector(23,y,-1), FVector(23,y,-7), FVector(30,y,-1), Eye);
+        Head.Tri(FVector(23,y,-7), FVector(30,y,-7), FVector(30,y,-1), Eye);
+    }
+    Head.Install(Owner, HeadFlip, TEXT("ArthurHead"));
+
+    // ---- Two servo legs (weight-shift pitch + aileron). ----
+    for (int Side : {-1, 1})
+    {
+        auto* Leg = Node(*FString::Printf(TEXT("ArthurLeg%d"), Side), ArthurRoot, FVector(-30.f, Side * 8.f, -6.f));
+        if (Side < 0) OutLeftLeg = Leg; else OutRightLeg = Leg;
+        FShardMesh LegMesh;
+        LegMesh.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+        // Long servo leg: thigh + shin + a webbed foot. The foot is a flat
+        // membrane fin that catches air when the leg swings sideways/up — the
+        // giant ornithopter's weight-shift pitch + aileron control surface.
+        LegMesh.Fold({0,0,0},{-8,3,-3},{-26,0,-6},{-8,-3,-3},1,HideLight);   // thigh
+        LegMesh.Fold({-20,0,-5},{-32,2,-8},{-52,0,-9},{-32,-2,-8},1,Hide);   // shin
+        LegMesh.Tri({-40,0,-8},{-58,Side*6.f,-10},{-52,0,-14},HideLight);    // webbed foot fin
+        // NOTE: the reflex is NOT a separate flap — it is the wing membrane's own
+        // inboard trailing edge, deformed each frame by the leg servos (see
+        // ABorn2FlapFlightPawn::UpdateArthurWingReflex). No extra surface here.
+        LegMesh.Install(Owner, Leg, *FString::Printf(TEXT("ArthurLegMesh%d"), Side));
+    }
+
+    // ---- Wings on flapping shoulders (root at the body origin, +16 cm up). ----
+    for (int Side : {-1, 1})
+    {
+        auto* Shoulder = Node(*FString::Printf(TEXT("ArthurShoulder%d"), Side), ArthurRoot, FVector(0.f, Side * 5.f, 16.f));
+        if (Side < 0) OutLeftShoulder = Shoulder; else OutRightShoulder = Shoulder;
+        UProceduralMeshComponent** Mesh = (Side < 0) ? OutLeftWing : OutRightWing;
+        FMantaTailMeshData* Data = (Side < 0) ? OutLeftWingData : OutRightWingData;
+        TArray<float>* Weight = (Side < 0) ? OutLeftWingWeight : OutRightWingWeight;
+        BuildWing(Shoulder, Side, *FString::Printf(TEXT("ArthurWing%d"), Side), Mesh, Data, Weight);
+    }
+    return ArthurRoot;
+}
+
 void ABorn2FlapFlightPawn::BuildRavenCrow()
 {
     RavenRoot = Born2FlapRaven::Build(this, VisualRoot, RavenLeftShoulder, RavenRightShoulder, RavenTailPivot);
@@ -1012,11 +1255,14 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
     GearboxArticulatedRoot = Born2FlapRaven::Build(this, VisualRoot, GearboxArticulatedLeftShoulder, GearboxArticulatedRightShoulder, GearboxArticulatedTailPivot, 9,
                                                     nullptr, nullptr, nullptr, &GearboxArticulatedLeftWrist, &GearboxArticulatedRightWrist, &GearboxArticulatedLeftTailV, &GearboxArticulatedRightTailV, &GearboxArticulatedLeftElevon, &GearboxArticulatedRightElevon);
     DuneRoot = Born2FlapRaven::BuildDune(this, VisualRoot, DuneFrontLeftShoulder, DuneFrontRightShoulder, DuneBackLeftShoulder, DuneBackRightShoulder);
+    ArthurRoot = Born2FlapRaven::BuildArthur(this, VisualRoot, ArthurLeftShoulder, ArthurRightShoulder, ArthurNeckPivot, ArthurLeftLeg, ArthurRightLeg,
+                                             &ArthurLeftWing, &ArthurRightWing, &ArthurLeftWingData, &ArthurRightWingData,
+                                             &ArthurLeftWingWeight, &ArthurRightWingWeight);
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
-    BirdModel = FMath::Clamp(Index, 0, 10);
+    BirdModel = FMath::Clamp(Index, 0, 11);
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
@@ -1037,7 +1283,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
     ApplyRoot(GearboxKestrelRoot, BirdModel == 8);
     ApplyRoot(GearboxArticulatedRoot, BirdModel == 9);
     ApplyRoot(DuneRoot, BirdModel == 10);
-    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s gbxartic=%s dune=%s"),
+    ApplyRoot(ArthurRoot, BirdModel == 11);
+    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s gbxartic=%s dune=%s arthur=%s"),
         BirdModel,
         PrototypeRoot ? TEXT("ok") : TEXT("NULL"),
         RavenRoot ? TEXT("ok") : TEXT("NULL"),
@@ -1048,7 +1295,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
         ArticulatedKestrelRoot ? TEXT("ok") : TEXT("NULL"),
         GearboxKestrelRoot ? TEXT("ok") : TEXT("NULL"),
         GearboxArticulatedRoot ? TEXT("ok") : TEXT("NULL"),
-        DuneRoot ? TEXT("ok") : TEXT("NULL"));
+        DuneRoot ? TEXT("ok") : TEXT("NULL"),
+        ArthurRoot ? TEXT("ok") : TEXT("NULL"));
     // Reset the wrist-spring state so a freshly selected articulated kestrel
     // starts with its hand wings straight (no residual droop from another bird).
     LeftWristArticulationDeg = RightWristArticulationDeg = 0.f;

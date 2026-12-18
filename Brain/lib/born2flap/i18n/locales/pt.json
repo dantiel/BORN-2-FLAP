@@ -139,7 +139,7 @@
   "race.best": "MELHOR",
   "race.complete": "CORRIDA CONCLUÍDA",
   "radio.default": "RÁDIO DE CAMPO",
-  "radio.play_tooltip": "Reproduzir ou pausar o rádio.",
+  "radio.mute_tooltip": "Silenciar ou reativar o rádio.",
   "radio.vol": "VOL",
   "radio.volume_tooltip": "Volume do rádio.",
   "rc.axis": "EIXO",

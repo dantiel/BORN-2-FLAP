@@ -139,7 +139,7 @@
   "race.best": "MEILLEUR",
   "race.complete": "COURSE TERMINÉE",
   "radio.default": "RADIO DE TERRAIN",
-  "radio.play_tooltip": "Lire ou mettre en pause la radio.",
+  "radio.mute_tooltip": "Couper ou rétablir le son de la radio.",
   "radio.vol": "VOL",
   "radio.volume_tooltip": "Volume de la radio.",
   "rc.axis": "AXE",

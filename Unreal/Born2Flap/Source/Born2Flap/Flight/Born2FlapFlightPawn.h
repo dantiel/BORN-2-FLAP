@@ -26,6 +26,7 @@ class UBorn2FlapAudioSynth;
 class ABorn2FlapAvatar;
 class ABorn2FlapWindLeaves;
 class IInputProcessor;
+class ABorn2FlapPoiBeacon;
 // Live-tuning surface the hangar edits: servo, battery and the exposed
 // controller knobs. Legacy entries mirror B2F_TuningConfig; airfoil biases
 // use the additive math API so older DLL layouts remain readable.
@@ -98,7 +99,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // wrist spring is a passive visual/kinematic joint on top of the same model.
     // The Dune ornithopter (10) flies the four-wing dragonfly model (physics id 7),
     // two wing pairs (front + back) on four distinct mount points, no tail.
-    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9) ? 2 : (BirdModel==10) ? 7 : BirdModel; }
+    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9) ? 2 : (BirdModel==10) ? 7 : (BirdModel==11) ? 8 : BirdModel; }
     bool IsPterosaur() const { return BirdModel==5; }
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetWingPaint(UTexture2D* Texture);
@@ -129,6 +130,10 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // Free-wake fidelity tier (0 off · 1 coarse · 2 full).
     int32 GetWakeModel() const { return WakeModel; }
     void SetWakeModel(int32 Value) { WakeModel = FMath::Clamp(Value, 0, 2); ApplyTuning(); }
+    // Spanwise aero strip resolution (4..16). Fewer strips cut the dominant
+    // per-strip aero cost roughly linearly; inboard strips are kept root→tip.
+    int32 GetStripResolution() const { return StripResolution; }
+    void SetStripResolution(int32 Value) { StripResolution = FMath::Clamp(Value, 4, 16); ApplyTuning(); }
     // Flight-safety reset amount: 0 = off, 1 = very low (acro-friendly), 2 = normal.
     float GetFlightSafety() const { return FlightSafety; }
     void SetFlightSafety(float Value) { if(FMath::IsFinite(Value)) FlightSafety=FMath::Clamp(Value,0.f,2.f); }
@@ -205,7 +210,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float GetHeadingDeg() const { return GetActorRotation().Yaw; }
     FVector GetRcSticks() const { return FVector(RollInput, PitchInput, YawInput); }
     // Mouse-only control command (virtual stick), for the F9 stream overlay.
-    FVector2D GetMouseControl() const { return FVector2D(float(Desktop.mouseRoll), float(Desktop.mousePitch)); }
+    FVector2D GetMouseControl() const { return FVector2D(float(Desktop.rawMouseX), float(Desktop.rawMouseY)); }
     FVector2D GetWingAngles() const { return FVector2D(LeftFlap, RightFlap); }
     float GetSpeedModifier() const { return float(Desktop.speedModifier); }
     float GetPhaseModifier() const { return float(Desktop.phaseModifier); }
@@ -255,11 +260,18 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         case 5:  return 150.f;  // pterosaur: extended crest and counterweighted bill
         case 3:  return 90.f;    // neon turtle: nose +43 -> hind-fin tip -46
         case 6:  return 95.f;    // aether manta: nose +17 -> tail tip -78 (SVG fuselage+tail membrane)
+        case 11: return 210.f;   // arthurdactylus: giant 4.5 m gearbox ornithopter
         default: return 182.f;   // ravencrow: beak +70 -> tail tip -112
         }
     }
     // Half-range of the CG slider in cm — ±10% of the craft length, whole cm.
-    float GetCgRangeCm() const { return FMath::Max(1.f, FMath::RoundToFloat(GetCraftLengthCm() * 0.10f)); }
+    // The forward-swept pterosaur (model 11) needs longer travel to reach its
+    // neck base (far forward of the wing root) for pitch stability.
+    float GetCgRangeCm() const
+    {
+        const float Frac = (BirdModel == 11) ? 0.22f : 0.10f;
+        return FMath::Max(1.f, FMath::RoundToFloat(GetCraftLengthCm() * Frac));
+    }
     float GetCgRangeMm() const { return GetCgRangeCm() * 10.f; }
     float GetCgOffsetMm() const { return CgOffsetMm; }
     void SetCgOffsetMm(float Mm) { if (FMath::IsFinite(Mm)) { CgOffsetMm = FMath::Clamp(Mm, -GetCgRangeMm(), GetCgRangeMm()); ApplyBodyMass(); } }
@@ -287,6 +299,21 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void OpenPoiOverlay();
     void ClosePoiOverlay();
     bool IsPoiOverlayOpen() const { return bBrainPoiOpen; }
+    // Bird's-eye map overview (opened from the in-game menu). A top-down camera
+    // frames the loaded world with each POI marked; clicking the terrain selects
+    // a spot (then fly there / set as reset via the Ruby panel), which lists POIs
+    // to jump between.
+    void OpenMapView();
+    void CloseMapView();
+    bool IsMapViewOpen() const { return bMapViewOpen; }
+    void MapSelectPoi(int32 Index);
+    void MapRelocateTo(const FVector& WorldPos);
+    // Fly the bird to the map's selected position (and re-enter flight).
+    void MapFlyToSelection();
+    // Mark the map's selected position as the new reset/respawn entry point.
+    void MapSetResetAtSelection();
+    bool HasMapSelection() const { return bMapSelectionValid; }
+    int32 GetMapFocusPoi() const { return MapFocusPoi; }
 
   private:
     UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Body;
@@ -359,6 +386,26 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     UPROPERTY() TObjectPtr<USceneComponent> DuneFrontRightShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> DuneBackLeftShoulder;
     UPROPERTY() TObjectPtr<USceneComponent> DuneBackRightShoulder;
+    // Arthurdactylus (model 11): a giant 4.5 m forward-swept gearbox ornithopter.
+    // Two flapping shoulders drive the broad forward-swept wings; a servo-yawed
+    // neck turns the head; two servo legs provide weight-shift pitch/roll.
+    UPROPERTY() TObjectPtr<USceneComponent> ArthurRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> ArthurLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> ArthurRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> ArthurNeckPivot;
+    UPROPERTY() TObjectPtr<USceneComponent> ArthurLeftLeg;
+    UPROPERTY() TObjectPtr<USceneComponent> ArthurRightLeg;
+    // The Arthur wing membrane's procedural mesh + its undeformed geometry, bent
+    // every frame by the leg-driven reflex (inboard trailing edge). This is the
+    // reflex "tail" — not a separate flap surface. (Raw pointers, like MantaTailMesh,
+    // so BuildArthur can receive UProceduralMeshComponent** out-params.)
+    UPROPERTY() UProceduralMeshComponent* ArthurLeftWing = nullptr;
+    UPROPERTY() UProceduralMeshComponent* ArthurRightWing = nullptr;
+    FMantaTailMeshData ArthurLeftWingData;
+    FMantaTailMeshData ArthurRightWingData;
+    TArray<float> ArthurLeftWingWeight;   // per-vertex reflex weight (matches Data.Positions)
+    TArray<float> ArthurRightWingWeight;
+    float ArthurReflexLiftCm = 18.f;      // static inboard TE rise baked into the base geometry
     // Chained whip segments of the manta tail (root -> tip), driven per-frame.
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
     // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
@@ -418,6 +465,43 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // Canonical camera axes: focus (bird vs pilot) and distance (1st vs 3rd).
     // bGroundView / bFpvAirView / bThirdPersonActor are derived in SyncCameraState().
     bool bFocusActor = false, bFirstPerson = false, bThirdPersonActor = false;
+    // Bird's-eye map overview: a dedicated top-down view blended over the normal
+    // camera. MapBlend animates the transition (0 = normal, 1 = top-down).
+    bool bMapViewOpen = false;
+    float MapBlend = 0.f;
+    float MapBlendTarget = 0.f;
+    FVector MapCenter = FVector::ZeroVector;   // world XY the map camera orbits around
+    float MapHeight = 60000.f;                 // orbit distance (cm) from pivot to camera
+    float MapYaw = 0.f;                        // yaw around the orbit pivot
+    float MapPitch = -90.f;                    // elevation: -90 = top-down, -12 = shallow
+    int32 MapFocusPoi = -1;                    // POI the map centres on, -1 = bird/free
+    FVector MapTeleportPos = FVector::ZeroVector;
+    FRotator MapTeleportRot = FRotator::ZeroRotator;
+    bool bMapTeleportPending = false;
+    TArray<TWeakObjectPtr<ABorn2FlapPoiBeacon>> MapBeacons;
+    // Click-to-select state: the map places a highlight marker (the "pilot" is
+    // the live bird below, marked by MapBirdMarker) and waits for an action.
+    FVector MapSelectedPos = FVector::ZeroVector;
+    bool bMapSelectionValid = false;
+    TWeakObjectPtr<ABorn2FlapPoiBeacon> MapBirdMarker;
+    TWeakObjectPtr<ABorn2FlapPoiBeacon> MapSelectionMarker;
+    // Desktop mouse navigation: left-drag pans, wheel zooms, right-drag
+    // spins (yaw), middle-drag orbits like first-person mouse-look.
+    bool bMapMouseDown = false;
+    bool bMapMouseDragged = false;
+    FVector2D MapMousePrev = FVector2D::ZeroVector;
+    bool bMapRightMouseDown = false;
+    FVector2D MapRightMousePrev = FVector2D::ZeroVector;
+    bool bMapMiddleMouseDown = false;
+    FVector2D MapMiddleMousePrev = FVector2D::ZeroVector;
+    void ComputeMapView(float Dt, FMinimalViewInfo& Out);
+    void TickMapView(float Dt);
+    void SpawnMapBeacons();
+    void ClearMapBeacons();
+    void SpawnMapMarkers();
+    void ClearMapMarkers();
+    void MapSelectPosition(const FVector& WorldPos);
+    void UpdateMapMouseNavigation(float Dt, APlayerController* PC);
     // AutoFramePilot() remembers the pre-throw focus so RestoreAutoFrame() can
     // return the camera to the player's chosen view once the bird launches.
     bool bAutoFramed = false;
@@ -491,6 +575,10 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // spring arm around the bird; ground free-look offsets detach the ground
     // camera from its auto-aim so the pilot can look away from the bird.
     float ChaseOrbitYaw = 0.f, ChaseOrbitPitch = -12.f;
+    // Vertical offset of the chase spring arm above the bird (Page Up/Down),
+    // in cm, applied on top of the base boom height. Raises/lowers the lens
+    // without changing its pitch/angle.
+    float CameraHeightOffset = 0.f;
     float GroundLookYaw = 0.f, GroundLookPitch = 0.f;
     // In the actor-follow (3rd person pilot) view MMB-drag ORBITS the camera
     // around the pilot (the pilot no longer rotates with it — A/D turns the
@@ -523,6 +611,9 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     FRotator MarkedRespawnRot = FRotator::ZeroRotator;
     bool bMarkedRespawnValid = false;
     void MarkResetEntryPoint();
+    // Prepend/refresh the selectable "last reset location" POI (the Alt+R mark)
+    // at the top of the POI list so the F8/map lists surface the marked spot.
+    void UpsertRespawnPoi();
     // The on-foot pilot's own facing, turned by A/D while walking. Kept
     // separate from the camera so MMB orbits the camera around the pilot
     // instead of reorienting the pilot. Invalidated on every landing so the
@@ -643,6 +734,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     double WakeLifespanSeconds = 1.0; // seconds a loop survives before age truncation
     int32 AeroDetail = 2;   // unsteady aero fidelity tier (0 steady · 1 unsteady · 2 full)
     int32 WakeModel = 2;    // free-wake fidelity tier (0 off · 1 coarse · 2 full)
+    int32 StripResolution = 16; // spanwise aero strips (4..16), full resolution
     float WingbeatVolume=1.0f;   // wingbeat-only voice volume (0..4)
     float FootstepVolume=1.0f;   // on-foot pilot footsteps volume (0..1)
     float FlightSafety=1.0f;  // 0 off · 1 very low (acro) · 2 normal
@@ -696,6 +788,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     void SaveTuningPreference(ETuningField Field);
     void LoadFlightPreferences();
     float Throttle = 0, RollInput = 0, YawInput = 0, PitchInput = 0, LeftFlap = 0, RightFlap = 0, BatterySoc = 1;
+    float ArthurHeadYawDeg = 0.f;   // smoothed head-yaw (neck servo) target/state
     float BackLeftFlap = 0, BackRightFlap = 0;   // Dune back-pair flap (phase-shifted by the quad-wing firmware)
     // Articulated common kestrel wrist-spring state (model 7 only). The hinge
     // axis is parallel to the centreline (roll about the forward X axis); the
@@ -728,6 +821,13 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float GearboxGearRatioValue = 8.0f;      // reduction ratio (crank = rotor / ratio), 2..20
     double GearboxFlapPhase = 0.0;           // local gearbox oscillator phase [rad]
     void UpdateGearboxKestrel(float Dt);     // fixed-amplitude/dihedral flap + elevon drive (models 8, 9)
+    void UpdateArthur(float Dt);             // head-yaw neck servo + leg weight-shift (model 11)
+    // Deform the Arthur wing membrane's reflex (inboard trailing edge) by a total
+    // reflex Z [cm] — the leg servos drive this each frame so the hind edge
+    // follows leg pitch (common) and roll (differential). Rebuilds the section
+    // positions/normals in place via UpdateMeshSection_LinearColor.
+    void UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
+                                const TArray<float>& Weight, float TotalReflexCm);
     void ApplyPropulsion();                  // swap servo pair <-> gearbox crank on the math context
     void ApplyArticulation();                // enable the wrist fold + set its spring on the math context
     // Last flight-channel values, held while walking (MMB/ALT) so the bird
@@ -740,6 +840,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     FVector SmoothedStripStats[2]{}; // world vertical lift, forward airflow, body roll moment
     bool bStripStatsValid = false;
     double YawTestBankIntegral = 0, YawTestDuration = 0, YawTestStartHeading = 0;
+    double TurnTestPreviousYaw = 0, TurnTestHeading = 0, TurnTestEarlyTravelM = 0;
     double YawTestStartBank = 0, YawTestEarlyBank = 0;
     int32 VectorView = 0; // F5: off, forces, airflow/torque, free wake (loops + induced velocity)
     bool bFlying = false, bHealthy = false, bVectors = false, bReturning = false;
@@ -778,11 +879,18 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     FVector2D GesturePrev[2];
     float GestureViewYaw = 0.f, GestureViewPitch = 0.f;
     float GestureWalkForward = 0.f, GestureWalkStrafe = 0.f;
+    float GesturePinchZoom = 0.f;   // two-finger pinch → camera zoom (normalized)
     // Latched walk: after a pan/zoom/pinch/pivot walk gesture the pilot keeps
     // walking in the commanded direction; the drag length sets walk-vs-run speed.
     FVector GestureWalkLatchedDir = FVector::ZeroVector;   // horizontal unit dir
     float   GestureWalkLatchedSpeed = 0.f;                 // cm/s
     void UpdateTouchGestures(float Dt, class APlayerController* PC);
+    // Map-mode touch: pan (one-finger or two-finger drag), pinch zoom, and tap
+    // to relocate. Reuses GestureTracked/GesturePrev while the map view is open
+    // (the flight gesture handler is gated off there).
+    FVector2D MapTouchStart[2];
+    bool MapTouchDragged[2] = { false, false };
+    void UpdateMapTouch(float Dt, class APlayerController* PC);
     // Raw F8/Esc capture. An input pre-processor (registered in BeginPlay) sees
     // every key-down before FInputModeGameAndUI routes keyboard away from
     // PlayerInput while the flight-desk panel is open; Tick consumes its flags.

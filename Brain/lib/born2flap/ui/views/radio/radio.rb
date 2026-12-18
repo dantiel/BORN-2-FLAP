@@ -9,7 +9,6 @@ module Born2Flap
         view :panel, template: "radio.umghaml"
 
         def panel_locals(locals = {})
-          playing = locals[:radio_playing] != false
           muted = locals[:radio_muted] == true
           cover = (locals[:radio_cover] || "").to_s
           cover = "/Game/UI/Elements/RadioOn.RadioOn" if cover.empty?
@@ -18,8 +17,11 @@ module Born2Flap
             radio_track: (locals[:radio_track] || "").to_s,
             radio_cover: cover,
             radio_volume: (locals[:radio_volume] || 0.5).to_f,
-            play_icon: muted ? "MUTED" : (playing ? "PLAYING" : "PAUSED"),
-            play_action: muted ? "radio.mute" : "radio.play"
+            # The radio is always on air — it can never be paused/stopped/seeks.
+            # The single button is a mute toggle; mute only ducks volume, so
+            # unmuting resumes the track exactly where it kept playing.
+            mute_label: muted ? "MUTED" : "ON AIR",
+            mute_action: "radio.mute"
           }
         end
       end

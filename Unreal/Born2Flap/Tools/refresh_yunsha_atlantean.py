@@ -10,6 +10,11 @@ require_project()
 project=HERE.parent
 backup=project/'Saved/AtlanteanBackups'/datetime.now().strftime('%Y%m%d-%H%M%S')
 backup.mkdir(parents=True,exist_ok=True)
+# Keep source and generated assets together so a source revert cannot silently
+# invalidate the next map regeneration.
+(backup/'Tools').mkdir(exist_ok=True)
+for filename in ('yunsha_escarpment.py','yunsha_atlantean.py','capture_yunsha_atlantean.py'):
+    shutil.copy2(HERE/filename,backup/'Tools'/filename)
 shutil.copy2(project/'Content/Yunsha/Maps/YUNSHA.umap',backup/'YUNSHA.umap')
 for folder in ('Meshes','Materials'):
     shutil.copytree(project/'Content/Yunsha'/folder,backup/folder)

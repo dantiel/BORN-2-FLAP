@@ -8,6 +8,10 @@ public class Born2FlapEditorTarget : TargetRules
         Type = TargetType.Editor;
         DefaultBuildSettings = BuildSettingsVersion.V7;
         IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
+        // UE 5.9 defaults to unity builds (IntermediateEnvironment.IsUnity());
+        // 5.8 had them off. Restore 5.8 behaviour: compile each .cpp as its
+        // own TU (the UI DSL helpers use short anonymous-namespace names).
+        bUseUnityBuild = false;
         // Allow the per-project linker flag (disable-linkonceodr-outlining) even
         // though this target shares build products with UnrealEditor.
         bOverrideBuildEnvironment = true;

@@ -41,6 +41,25 @@ main = do
   if wsRootHeightM (wmWing low)==0.02 &&
      and [and (zipWith mountPair (mountLoads low side) (mountLoads high side)) | side<-[-1,1]]
     then pure () else fail "wing mount must match the renderer and preserve the force translation identity"
+  -- Turn about the body origin at a prescribed yaw rate with equal stroke
+  -- commands. The outside wing travels farther per second at every station.
+  let turnSpeedDifference yawRate =
+        let turning = mountFlow {bodyRatesRadS = Vec3 0 0 yawRate}
+            loads side = wingLoadsWithStroke True side 0.3 (-2) (-2)
+                           turning kestrelModel 0 initialStrips
+            stationPair left right =
+              let (pl,_,_,_,vl,_) = resultFrame left
+                  (pr,_,_,_,vr,_) = resultFrame right
+                  expected = yawRate * (vy pr - vy pl)
+                  measured = vx vl - vx vr
+              in abs (measured-expected) < 1e-10
+            leftWing = loads (-1)
+            rightWing = loads 1
+            totalU = sum . map (vx . stripAirVelocity . resultState)
+        in and (zipWith stationPair leftWing rightWing)
+           && (yawRate == 0 || yawRate * (totalU leftWing - totalU rightWing) > 0)
+  if all turnSpeedDifference [-1,0,1] then pure ()
+    else fail "equal strokes must see the geometric outside-wing speed increment"
   -- Independent AVL 3.52 fan reference (12 chord / 96 span panels), alpha=3
   -- degrees. A low-AR approximation is not exact for this polygon: allow 12%
   -- error, including sideways flow. The former high-AR slope missed by 16-20%.
@@ -268,7 +287,7 @@ main = do
         in fst(computeServoMixer True (pilotToRc (defaultPilotInput {piThrottle=throttle})) params defaultFirmwareState (1/240))
   if and [mixTail (-10) throttle==mixTail 10 throttle | throttle<-[0,0.72]]
     then pure () else fail "tail incidence setting must not move wing stroke targets"
-  let (bodyMass,wingMass,tailMass)=airframeMasses 0.05
+  let (bodyMass,wingMass,tailMass)=airframeMasses 2 0.05
       (ix,iy,iz)=airframeInertia kestrelModel 0.05 0
       wingDry=shapeFlapInertia wingMass 0 (wmWing kestrelModel)
   if abs (bodyMass-0.038)<1e-12 && wingMass==0.005 && tailMass==0.002 &&

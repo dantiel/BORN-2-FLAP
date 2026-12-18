@@ -72,6 +72,8 @@ bool FBorn2FlapMathBridge::Load()
         SetWakeResolutionHook = &::b2f_math_set_wake_resolution;
         SetAeroDetailHook = &::b2f_math_set_aero_detail;
         SetWakeModelHook = &::b2f_math_set_wake_model;
+        SetStripResolutionHook = &::b2f_math_set_strip_resolution;
+        GetStripCountHook = &::b2f_math_get_strip_count;
         GetTailFields = &::b2f_math_get_tail_fields;
         GetBodyFields = &::b2f_math_get_body_fields;
         GetTailBend = &::b2f_math_get_tail_bend;
@@ -154,6 +156,7 @@ bool FBorn2FlapMathBridge::Load()
     GetWingShape = LoadExport<GetWingShapeFn>(LibraryHandle, TEXT("b2f_math_get_wing_shape"));
     GetWingForces = LoadExport<GetWingForcesFn>(LibraryHandle, TEXT("b2f_math_get_wing_forces"));
     GetWingFields = LoadExport<GetWingFieldsFn>(LibraryHandle, TEXT("b2f_math_get_wing_fields"));
+    GetBackWingFields = LoadExport<GetBackWingFieldsFn>(LibraryHandle, TEXT("b2f_math_get_back_wing_fields"));
     GetWingLoads = LoadExport<GetWingLoadsFn>(LibraryHandle, TEXT("b2f_math_get_wing_loads"));
     GetTailIncidence = LoadExport<GetTailIncidenceFn>(LibraryHandle, TEXT("b2f_math_get_tail_incidence"));
     GetExternalForce = LoadExport<GetTailIncidenceFn>(LibraryHandle, TEXT("b2f_math_get_external_force"));
@@ -163,6 +166,8 @@ bool FBorn2FlapMathBridge::Load()
     SetWakeResolutionHook = LoadExport<SetWakeResolutionFn>(LibraryHandle, TEXT("b2f_math_set_wake_resolution"));
     SetAeroDetailHook = LoadExport<SetAeroDetailFn>(LibraryHandle, TEXT("b2f_math_set_aero_detail"));
     SetWakeModelHook = LoadExport<SetWakeModelFn>(LibraryHandle, TEXT("b2f_math_set_wake_model"));
+    SetStripResolutionHook = LoadExport<SetStripResolutionFn>(LibraryHandle, TEXT("b2f_math_set_strip_resolution"));
+    GetStripCountHook = LoadExport<GetStripCountFn>(LibraryHandle, TEXT("b2f_math_get_strip_count"));
     if (!SetWingCamberBiasHook)
         UE_LOG(LogTemp, Warning, TEXT("Airfoil bias unavailable in this physics library; rebuild the Haskell backend."));
     GetTailFields = LoadExport<GetTailFieldsFn>(LibraryHandle, TEXT("b2f_math_get_tail_fields"));
@@ -346,7 +351,11 @@ bool FBorn2FlapMathBridge::GetArticulation(double& LeftDeg, double& RightDeg) co
 }
 bool FBorn2FlapMathBridge::ReadWingShape(B2F_WingSection* Left, B2F_WingSection* Right) const
 {
-    return Context && GetWingShape && GetWingShape(Context, B2F_WING_STATIONS, Left, Right) == B2F_WING_STATIONS;
+    // The backend writes one station per configured strip (4..16) and returns that
+    // count. Requiring exactly B2F_WING_STATIONS here silently disabled the whole
+    // shape upload below full resolution, leaving the GPU wing on its stale/garbage
+    // coefficients — the "camber twice the chord" freeze when strips < 16.
+    return Context && GetWingShape && GetWingShape(Context, B2F_WING_STATIONS, Left, Right) > 0;
 }
 bool FBorn2FlapMathBridge::ReadWingForces(double* Left, double* Right) const
 {
@@ -376,6 +385,14 @@ bool FBorn2FlapMathBridge::ReadTailIncidence(double& Degrees) const
 int32 FBorn2FlapMathBridge::ReadTailFields(B2F_TailField* Fields) const
 {
     return Context && GetTailFields ? GetTailFields(Context, B2F_TAIL_PATCHES, Fields) : 0;
+}
+
+bool FBorn2FlapMathBridge::ReadFanNormal(FVector& Normal) const
+{
+    B2F_TailField Fields[B2F_TAIL_PATCHES];
+    if (ReadTailFields(Fields) <= 0) return false;
+    Normal = FVector(Fields[0].normal[0], Fields[0].normal[1], Fields[0].normal[2]);
+    return true;
 }
 
 int32 FBorn2FlapMathBridge::ReadBodyFields(B2F_TailField* Fields) const
@@ -445,6 +462,16 @@ bool FBorn2FlapMathBridge::SetAeroDetail(int32 Detail) const
 bool FBorn2FlapMathBridge::SetWakeModel(int32 Model) const
 {
     return Context && SetWakeModelHook && SetWakeModelHook(Context, Model) == 1;
+}
+
+bool FBorn2FlapMathBridge::SetStripResolution(int32 StripCount) const
+{
+    return Context && SetStripResolutionHook && SetStripResolutionHook(Context, StripCount) == 1;
+}
+
+int32 FBorn2FlapMathBridge::GetStripCount() const
+{
+    return (Context && GetStripCountHook) ? GetStripCountHook(Context) : 0;
 }
 
 bool FBorn2FlapMathBridge::SetStripWind(const double* Left, const double* Right) const

@@ -94,6 +94,24 @@ ABorn2FlapWindLeaves::ABorn2FlapWindLeaves()
     Leaves2->SetMobility(EComponentMobility::Movable);
     Leaves2->SetCastShadow(false);
 
+    Samaras = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Samaras"));
+    Samaras->SetupAttachment(RootComponent);
+    Samaras->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Samaras->SetMobility(EComponentMobility::Movable);
+    Samaras->SetCastShadow(false);
+
+    Seeds = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Seeds"));
+    Seeds->SetupAttachment(RootComponent);
+    Seeds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Seeds->SetMobility(EComponentMobility::Movable);
+    Seeds->SetCastShadow(false);
+
+    Petals = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Petals"));
+    Petals->SetupAttachment(RootComponent);
+    Petals->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Petals->SetMobility(EComponentMobility::Movable);
+    Petals->SetCastShadow(false);
+
     Blades = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Blades"));
     Blades->SetupAttachment(RootComponent);
     Blades->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -135,18 +153,28 @@ void ABorn2FlapWindLeaves::BeginPlay()
         LevelId = GM->GetLevelId();
     bDesert = (LevelId == TEXT("Yunsha"));
 
-    const TCHAR* LeafMeshA = TEXT("/Game/Nature/SM_Leaf0");   // broad round leaf
-    const TCHAR* LeafMeshB = TEXT("/Game/Nature/SM_Leaf1");   // heart leaf
-    if (LevelId == TEXT("Shiomori"))      { LeafMeshA = TEXT("/Game/Nature/SM_Leaf1"); LeafMeshB = TEXT("/Game/Nature/SM_Grass0"); }
-    else if (LevelId == TEXT("Yunsha"))   { LeafMeshA = TEXT("/Game/Nature/SM_Grass0"); LeafMeshB = TEXT("/Game/Nature/SM_Grass1"); }
-
-    UStaticMesh* LeafMesh  = LoadObject<UStaticMesh>(nullptr, LeafMeshA);
-    UStaticMesh* LeafMesh2 = LoadObject<UStaticMesh>(nullptr, LeafMeshB);
+    // Individual wind-borne particles (built by create_wind_particles.py).
+    // Each is a single element — leaf, maple samara, linden bract, cherry petal
+    // — not a clump, so the wind reads as a flurry of separate objects. Falls
+    // back to the older /Game/Nature meshes so older worlds still shed.
+    UStaticMesh* LeafMesh   = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/Wind/SM_WindLeaf0"));
+    UStaticMesh* LeafMesh2  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/Wind/SM_WindLeaf1"));
+    UStaticMesh* SamaraMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/Wind/SM_WindSamara"));
+    UStaticMesh* SeedMesh   = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/Wind/SM_WindLinden"));
+    UStaticMesh* PetalMesh  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/Wind/SM_WindPetal"));
+    if (!LeafMesh)   LeafMesh   = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/SM_Leaf0"));
+    if (!LeafMesh2)  LeafMesh2  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/SM_Leaf1"));
+    if (!LeafMesh2)  LeafMesh2  = LeafMesh;
+    if (!SamaraMesh) SamaraMesh = LeafMesh;
+    if (!SeedMesh)   SeedMesh   = LeafMesh2;
+    if (!PetalMesh)  PetalMesh  = LeafMesh2;
     UStaticMesh* BladeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Nature/SM_Grass1"));
     UStaticMesh* SpeckMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane"));
-    if (!LeafMesh2) LeafMesh2 = LeafMesh;   // keep a valid second type even on fallback
     Leaves->SetStaticMesh(LeafMesh);
     Leaves2->SetStaticMesh(LeafMesh2);
+    Samaras->SetStaticMesh(SamaraMesh);
+    Seeds->SetStaticMesh(SeedMesh);
+    Petals->SetStaticMesh(PetalMesh);
     Blades->SetStaticMesh(BladeMesh);
     // Sand/dust motes are soft billboard sprites, not spheres: a camera-facing
     // plane with a radial-alpha material reads as a Niagara-style particle. The
@@ -222,14 +250,35 @@ void ABorn2FlapWindLeaves::BeginPlay()
 
     if (LeafMesh && LeafMesh2)
     {
+        // A shuffled mix of debris kinds so the sky is a loose flurry of leaves,
+        // samaras, linden bracts and petals — never one uniform sheet. The mix is
+        // fixed and deterministic; the wind only reveals how much of it is aloft.
+        TArray<uint8> Kinds;
+        Kinds.SetNumUninitialized(MaxLeaves);
+        int32 K = 0;
+        const int32 NLeaf = 170, NLeaf2 = 130, NSamara = 90, NLinden = 70, NPetal = 60;
+        for (int32 i = 0; i < NLeaf;   ++i) Kinds[K++] = (uint8)EWindDebris::Leaf;
+        for (int32 i = 0; i < NLeaf2;  ++i) Kinds[K++] = (uint8)EWindDebris::Leaf2;
+        for (int32 i = 0; i < NSamara; ++i) Kinds[K++] = (uint8)EWindDebris::Samara;
+        for (int32 i = 0; i < NLinden; ++i) Kinds[K++] = (uint8)EWindDebris::Linden;
+        for (int32 i = 0; i < NPetal;  ++i) Kinds[K++] = (uint8)EWindDebris::Petal;
+        FRandomStream Shuffle(0xD157B0B);
+        for (int32 i = MaxLeaves - 1; i > 0; --i)
+        {
+            const int32 j = Shuffle.RandRange(0, i);
+            Swap(Kinds[i], Kinds[j]);
+        }
+        int32 CountPerComp[5] = {0, 0, 0, 0, 0};
         LeafPool.SetNum(MaxLeaves);
         for (int32 I = 0; I < MaxLeaves; ++I)
         {
-            LeafPool[I] = SpawnLeaf(R, Cam);
-            LeafPool[I].MeshIdx = (I & 1);   // alternate the two leaf types for mixed foliage
+            const uint8 Kind = Kinds[I];
+            LeafPool[I] = SpawnAirborne(R, Cam, Kind);
+            LeafPool[I].Kind = Kind;
+            LeafPool[I].MeshIdx = Kind;
+            LeafPool[I].InstanceIdx = CountPerComp[Kind]++;
             const FTransform T(LeafPool[I].Rot, LeafPool[I].Pos, FVector(LeafPool[I].Scale));
-            LeafPool[I].InstanceIdx = (LeafPool[I].MeshIdx == 0)
-                ? Leaves->AddInstance(T) : Leaves2->AddInstance(T);
+            ComponentFor(Kind)->AddInstance(T);
         }
     }
     if (BladeMesh)
@@ -319,6 +368,10 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
         // camera altitude: sand lives on the beach, the bird soars above it.
         const double G = WeatherGround(this, Cam.X, Cam.Y);
         DustFX->SetWorldLocation(FVector(Cam.X, Cam.Y, G));
+        // Ambient sand drifts downwind; the foliage wind slider scales the
+        // drift so "0" parks the haze and "1" blows it at full wind strength.
+        const FVector WindAtCam = WeatherWind(this, Cam, Time);
+        DustFX->SetVectorParameter(TEXT("Wind"), WindAtCam * 100.0 * Born2FlapGraphics::GetWindSwayIntensity());
     }
 
     if (LeafPool.Num() == MaxLeaves)
@@ -337,7 +390,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
         for (int32 I = 0; I < LeafPool.Num(); ++I)
         {
             FLeaf& L = LeafPool[I];
-            UInstancedStaticMeshComponent* Cmp = (L.MeshIdx == 0) ? Leaves.Get() : Leaves2.Get();
+            UInstancedStaticMeshComponent* Cmp = ComponentFor(L.MeshIdx);
             if (I >= Active)
             {
                 // Parked while the air is calm; respawns near a tree the moment
@@ -376,30 +429,47 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
             const double W = 2.0 * PI;
             const double Sway  = FMath::Sin(Time * L.SwayFreq * W + L.Phase) * L.SwayAmp;
             const double Glide = FMath::Sin(Time * L.GlideFreq * W + L.Phase) * L.GlideAmp;
-            L.Pos += (L.Vel + L.Steer + FVector(Sway, Sway * 0.6, -80.0 + Glide)) * DeltaSeconds;
+            L.Pos += (L.Vel + L.Steer + FVector(Sway, Sway * 0.6, L.SinkRate + Glide)) * DeltaSeconds;
             L.Rot += L.Spin * DeltaSeconds;
-            L.Rot.Pitch += FMath::Sin(Time * L.TumbleFreq * W + L.Phase) * 120.0f * DeltaSeconds;
-            L.Rot.Roll  += FMath::Cos(Time * L.TumbleFreq * W * 0.8 + L.Phase) * 90.0f * DeltaSeconds;
-            L.Rot.Yaw   += FMath::Sin(Time * L.SwayFreq * W * 0.6 + L.Phase) * 60.0f * DeltaSeconds;
+            if (L.Kind == (uint8)EWindDebris::Samara)
+            {
+                // Maple samara: helicopter spin around the vertical axis while
+                // the wing stays near-horizontal — the classic autorotating fall.
+                L.Rot.Pitch = FMath::Sin(Time * L.TumbleFreq * W + L.Phase) * 16.0f;
+                L.Rot.Roll  = FMath::Cos(Time * L.TumbleFreq * W * 0.7 + L.Phase) * 16.0f;
+            }
+            else
+            {
+                // Leaves, linden bracts and petals tumble and flutter. The
+                // per-kind TumbleStrength makes leaves/bracts flip hard while
+                // petals drift gently.
+                const float T = L.TumbleStrength;
+                L.Rot.Pitch += FMath::Sin(Time * L.TumbleFreq * W + L.Phase) * 120.0f * T * DeltaSeconds;
+                L.Rot.Roll  += FMath::Cos(Time * L.TumbleFreq * W * 0.8 + L.Phase) * 90.0f * T * DeltaSeconds;
+                L.Rot.Yaw   += FMath::Sin(Time * L.SwayFreq * W * 0.6 + L.Phase) * 60.0f * T * DeltaSeconds;
+            }
             L.Life -= DeltaSeconds;
 
             const double Ground = WeatherGround(this, L.Pos.X, L.Pos.Y);
             if (L.Life <= 0.0 || L.Pos.Z < Ground - 200.0 || FVector::Dist(L.Pos, Cam) > 12000.0)
             {
-                // Respawn into the same component slot — MeshIdx/InstanceIdx are
-                // tied to the instance already allocated in Leaves/Leaves2.
-                const int32 MeshIdx = L.MeshIdx;
+                // Respawn into the same component slot — Kind (== MeshIdx) and
+                // InstanceIdx are tied to the instance already allocated.
+                const uint8 Kind = L.Kind;
                 const int32 InstanceIdx = L.InstanceIdx;
-                L = SpawnLeaf(R, Cam);
-                L.MeshIdx = MeshIdx;
+                L = SpawnAirborne(R, Cam, Kind);
+                L.Kind = Kind;
+                L.MeshIdx = Kind;
                 L.InstanceIdx = InstanceIdx;
-                Cmp = (L.MeshIdx == 0) ? Leaves.Get() : Leaves2.Get();
             }
 
             Cmp->UpdateInstanceTransform(L.InstanceIdx, FTransform(L.Rot, L.Pos, FVector(L.Scale)), true, false, false);
         }
         Leaves->MarkRenderStateDirty();
         Leaves2->MarkRenderStateDirty();
+        Samaras->MarkRenderStateDirty();
+        Seeds->MarkRenderStateDirty();
+        Petals->MarkRenderStateDirty();
     }
 
     if (CamMoved || BladePool.Num() != MaxBlades)
@@ -488,7 +558,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
 
             if (D.Life <= 0.0f)
                 D = SpawnDust(R, Cam, Bird, BirdLow > 0.05f);
-            const FVector Wind = WindLOD(this, D.Pos, Cam, Time, D.CachedWind, D.NextWindSample) * 100.0;  // m/s → cm/s
+            const FVector Wind = WindLOD(this, D.Pos, Cam, Time, D.CachedWind, D.NextWindSample) * 100.0 * Born2FlapGraphics::GetWindSwayIntensity();  // m/s → cm/s
             D.Vel = FMath::VInterpTo(D.Vel, Wind, DeltaSeconds, 2.0f);
             D.Vel.Z -= (D.bCloud ? 120.0f : 980.0f) * DeltaSeconds;   // puffs float, grains settle
             D.Pos += D.Vel * DeltaSeconds;
@@ -550,11 +620,24 @@ FVector ABorn2FlapWindLeaves::CameraLocation() const
     return GetActorLocation();
 }
 
-ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnLeaf(FRandomStream& R, const FVector& Cam)
+UInstancedStaticMeshComponent* ABorn2FlapWindLeaves::ComponentFor(uint8 Kind)
+{
+    switch (Kind)
+    {
+        case 1: return Leaves2.Get();
+        case 2: return Samaras.Get();
+        case 3: return Seeds.Get();
+        case 4: return Petals.Get();
+        default: return Leaves.Get();
+    }
+}
+
+ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnAirborne(FRandomStream& R, const FVector& Cam, uint8 Kind)
 {
     FLeaf L;
+    L.Kind = Kind;
     FVector At;
-    // Collect canopies within the visible radius so leaves visibly shed from
+    // Collect canopies within the visible radius so debris visibly sheds from
     // trees the player can actually see. When the player is over open water or
     // beach with no grove nearby, fall back to a camera-centred ring so the sky
     // never goes empty.
@@ -566,7 +649,7 @@ ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnLeaf(FRandomStream& R, co
     if (NearTrees.Num() > 0)
     {
         // Shed from a real canopy: spawn at the crown of a nearby tree and let
-        // the field carry it away, so leaves cluster where the groves stand.
+        // the field carry it away, so debris clusters where the groves stand.
         const int32 T = NearTrees[R.RandRange(0, NearTrees.Num() - 1)];
         const FVector& P = TreePositions[T];
         const float H = TreeHeights[T];
@@ -581,26 +664,63 @@ ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnLeaf(FRandomStream& R, co
         At = Cam + FVector(FMath::Cos(A) * Rad, FMath::Sin(A) * Rad, R.FRandRange(100.0, 2600.0));
     }
     L.Pos = At;
-    const FVector Wind = WeatherWind(this,L.Pos, GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) * 100.0;
+    const FVector Wind = WeatherWind(this, L.Pos, GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) * 100.0;
     L.Vel = Wind;
     L.Rot = FRotator(R.FRandRange(0.0, 360.0), R.FRandRange(0.0, 360.0), R.FRandRange(0.0, 360.0));
     L.Spin = FRotator(R.FRandRange(-160.0, 160.0), R.FRandRange(-240.0, 240.0), R.FRandRange(-160.0, 160.0));
-    L.Scale = R.FRandRange(0.22f, 0.55f);
+    L.Scale = R.FRandRange(0.8f, 1.4f);   // individual leaves, life-size cm
     L.Life = R.FRandRange(8.0, 22.0);
     // Per-leaf turbulence: a first nudge lands almost immediately so no leaf
     // sits in lock-step with the wind, then the cadence wanders from there.
     L.NudgeTimer = R.FRandRange(0.15, 0.8);
     L.Steer = FVector::ZeroVector;
     // Per-leaf flutter rhythm: a deterministic cadence drawn once at spawn so
-    // no two leaves sway, glide, or flip in lock-step. Frequencies are low
-    // (sub-2 Hz) and amplitudes gentle — the read is a leaf catching air, not a
-    // spasm.
+    // no two leaves sway, glide, or flip in lock-step.
     L.Phase      = R.FRandRange(0.0, 2.0 * PI);
     L.SwayFreq   = R.FRandRange(0.8f, 1.8f);
     L.SwayAmp    = R.FRandRange(15.0f, 45.0f);
     L.GlideFreq  = R.FRandRange(0.5f, 1.2f);
     L.GlideAmp   = R.FRandRange(15.0f, 50.0f);
     L.TumbleFreq = R.FRandRange(0.6f, 2.0f);
+    L.SinkRate = -80.0f;
+    L.TumbleStrength = 1.0f;
+
+    // Per-kind characteristic flight: each kind flies in its own way.
+    switch ((EWindDebris)Kind)
+    {
+        case EWindDebris::Leaf:
+        case EWindDebris::Leaf2:
+            // Broadleaf/heart leaf: tumble hard as they flutter down.
+            L.TumbleStrength = 1.3f;
+            break;
+        case EWindDebris::Samara:
+            // Maple helicopter seed: rapid spin around the vertical axis with a
+            // near-horizontal wing — the classic autorotating fall.
+            L.Spin = FRotator(0.0, 0.0, R.FRandRange(520.0, 760.0) * (R.FRand() < 0.5 ? -1.0 : 1.0));
+            L.Rot = FRotator(R.FRandRange(-6.0, 6.0), R.FRandRange(0.0, 360.0), R.FRandRange(-6.0, 6.0));
+            L.SinkRate = -26.0f;
+            L.SwayAmp = R.FRandRange(6.0f, 16.0f);
+            L.GlideAmp = R.FRandRange(4.0f, 12.0f);
+            L.TumbleFreq = R.FRandRange(0.3f, 0.8f);
+            L.Scale = R.FRandRange(0.9f, 1.3f);
+            break;
+        case EWindDebris::Linden:
+            // Linden bract: a narrow bract that flips end-over-end as it falls.
+            L.TumbleStrength = 1.6f;
+            L.SinkRate = -55.0f;
+            L.Spin = FRotator(R.FRandRange(-120.0, 120.0), R.FRandRange(-320.0, 320.0), R.FRandRange(-120.0, 120.0));
+            L.Scale = R.FRandRange(1.0f, 1.5f);
+            break;
+        case EWindDebris::Petal:
+            // Cherry petal: light, drifts and sways gently on the breeze.
+            L.TumbleStrength = 0.6f;
+            L.SinkRate = -32.0f;
+            L.Spin = FRotator(R.FRandRange(-70.0, 70.0), R.FRandRange(-110.0, 110.0), R.FRandRange(-70.0, 70.0));
+            L.SwayAmp = R.FRandRange(20.0f, 55.0f);
+            L.GlideAmp = R.FRandRange(10.0f, 30.0f);
+            L.Scale = R.FRandRange(0.5f, 1.0f);
+            break;
+    }
     return L;
 }
 

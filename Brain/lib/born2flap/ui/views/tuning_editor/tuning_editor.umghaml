@@ -2,6 +2,7 @@
   %ScrollPage{}
     %VBox{ spacing: 12 }
       %Caption{ title: "#{t('menu.flight_desk')}" }
+      %TextBlock{ text: #{desk_header.inspect}, tone: "accent", size: "s", wrap: true }
       %Segment{ options: #{tabs}, value: #{page}, action: "settings.page" }
     %VBox{ spacing: 16 }
       - if page == 0
@@ -10,13 +11,16 @@
           %TextBlock{ text: #{craft_info.inspect}, tone: "dim", size: "s", wrap: true }
           %TextBlock{ text: "#{t('hangar.flight_profile')}", tone: "accent", size: "m" }
           %Segment{ options: #{profiles}, value: #{profile_index}, action: "profile.select", tooltip: "#{t('profile.help')}" }
+          %HBox{ spacing: 8 }
+            %Button{ label: "#{t('profile.add')}", action: "profile.add", tone: "good", tooltip: "#{t('profile.add_help')}" }
+            %Button{ label: "#{t('profile.copy')}", action: "profile.copy", tooltip: "#{t('profile.copy_help')}" }
+            %Button{ label: "#{t('profile.rename')}", action: "profile.rename", tooltip: "#{t('profile.rename_help')}" }
           %Toggle{ label: "#{t('settings.airborne_camera')}", value: #{camera_fpv}, on: "FPV", off: "CHASE", action: "camera.fpv" }
       - if page == 1
         %Section{ title: "#{t('tuning.bird')}", open: true }
           %Slider{ label: "#{t('settings.fpv_camera_angle')}", value: #{fpv_angle}, min: -45, max: 45, step: 1, unit: "°", action: "camera.angle" }
           %Slider{ label: "#{t('tuning.body_mass')}", value: #{body_mass_kg}, min: 0.01, max: 2, step: 0.001, unit: "g", scaling: 1000, action: "bird.weight" }
           %Slider{ label: "#{t('tuning.cg')}", value: #{cg_offset_mm}, min: -100, max: 100, step: 1, unit: "mm", action: "bird.cg" }
-          %Toggle{ label: "#{t('tuning.coupled_throttle')}", value: #{coupled_throttle}, action: "bird.coupled" }
           %Toggle{ label: "#{t('settings.invert_free_look')}", value: #{freelook_invert}, action: "camera.freelook.invert" }
           - bird_groups.each do |name, rows|
             %TextBlock{ text: #{name.inspect}, tone: "accent", size: "m" }
@@ -29,6 +33,10 @@
       - if page == 2
         %Section{ title: "#{is_gearbox ? t('hangar.motor') : t('hangar.servo')}", open: true }
           - if is_gearbox
+            %Dropdown{ label: "#{t('tuning.motor_preset')}", options: #{motor_names}, value: #{motor_preset}, action: "GearboxMotor" }
+            %TextBlock{ text: #{motor_status.inspect}, tone: "#{has_motor ? 'good' : 'dim'}", size: "s" }
+            - if has_motor
+              %TextBlock{ text: #{motor_range.inspect}, tone: "dim", size: "xs", wrap: true }
             %TextBlock{ text: "#{t('motor.note')}", tone: "dim", size: "s", wrap: true }
             - gearbox_groups.each do |name, rows|
               %TextBlock{ text: #{name.inspect}, tone: "accent", size: "m" }
@@ -49,9 +57,12 @@
           - battery_rows.each do |r|
             %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
       - if page == 4
+        %Section{ title: "#{t('tuning.group_firmware')}", open: true }
+          %Toggle{ label: "#{t('tuning.coupled_throttle')}", value: #{coupled_throttle}, action: "firmware.coupled" }
         - groups.each do |name, rows|
           %Section{ title: #{name.inspect}, open: true }
             - rows.each do |r|
               %Slider{ label: #{r[:label].inspect}, value: #{r[:value]}, min: #{r[:min]}, max: #{r[:max]}, step: #{r[:step]}, decimals: #{r[:decimals] || 2}, unit: #{r[:unit].inspect}, action: #{r[:action].inspect}, tooltip: #{r[:help].to_s.inspect} }
-        %Button{ label: "#{t('tuning.reset_to_default')}", action: "tuning.reset", tone: "warn", tooltip: "#{t('tuning.reset_to_default_help')}" }
+        - if profile_dirty
+          %Button{ label: "#{t('tuning.reset_to_default')}", action: "tuning.reset", tone: "warn", tooltip: "#{t('tuning.reset_to_default_help')}" }
     %Button{ label: "#{t('tuning.save_return')}", action: "editor.close", tone: "good" }

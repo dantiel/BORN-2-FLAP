@@ -42,5 +42,6 @@ class BORN2FLAP_API ABorn2FlapYunshaBatch : public AActor
     GENERATED_BODY()
 public:
     ABorn2FlapYunshaBatch();
+    virtual void BeginPlay() override;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<class UInstancedStaticMeshComponent> Instances;
 };

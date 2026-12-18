@@ -8,6 +8,11 @@ public class Born2FlapTarget : TargetRules
         Type = TargetType.Game;
         DefaultBuildSettings = BuildSettingsVersion.V7;
         IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
+        // UE 5.9 defaults to unity builds (IntermediateEnvironment.IsUnity());
+        // 5.8 had them off. The UI DSL files define short anonymous-namespace
+        // helpers (S/N/P/Nd/A/Pth/UpdateProps) that collide across unity TUs.
+        // Restore 5.8 behaviour: compile each .cpp as its own TU.
+        bUseUnityBuild = false;
         // The macOS linker tweak below (disable-linkonceodr-outlining) changes
         // AdditionalLinkerArguments, which is forbidden when sharing build
         // products with UnrealGame. An installed engine forbids a unique build

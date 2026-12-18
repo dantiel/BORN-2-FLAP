@@ -38,6 +38,10 @@ module Born2Flap.Math.Motor
   , motorCrankInertia
   , motorTorqueAtSpeed
   , motorCurrentForTorque
+  , motorNoLoadCrankAtVoltage
+  , motorStallTorqueAtVoltage
+  , motorEquilibriumSpeed
+  , motorMechanicalTauS
   ) where
 
 -- | The first-class propulsion axis. Servo = two actuators, in-flight
@@ -50,7 +54,7 @@ data PropulsionType = ServoPropulsion | GearboxPropulsion
 -- endpoints plus the reduction ratio that reflects them into crank space.
 data MotorSpec = MotorSpec
   { motorName                  :: !String
-  , motorNoLoadRotorDegPerSec  :: !Double  -- ^ rotor no-load speed at reference voltage [deg/s]
+  , motorKv                    :: !Double  -- ^ no-load speed constant [RPM per volt]
   , motorStallTorqueNm         :: !Double  -- ^ rotor stall torque at reference voltage [N·m]
   , motorStallCurrentA         :: !Double  -- ^ rotor stall current at reference voltage [A]
   , motorRotorInertia          :: !Double  -- ^ outrunner rotor flywheel [kg·m²]
@@ -64,10 +68,10 @@ data MotorSpec = MotorSpec
 defaultMotorSpec :: MotorSpec
 defaultMotorSpec = MotorSpec
   { motorName = "2204 outrunner"
-  , motorNoLoadRotorDegPerSec = 84000.0   -- ~14 000 rpm at 7.4 V
-  , motorStallTorqueNm = 0.06
-  , motorStallCurrentA = 7.0
-  , motorRotorInertia = 1.2e-6
+  , motorKv = 2300.0                     -- ~2300 RPM/V (no-load)
+  , motorStallTorqueNm = 0.09
+  , motorStallCurrentA = 10.5
+  , motorRotorInertia = 6.0e-6
   , motorReferenceVoltage = 7.4
   , motorGearRatio = 8.0
   }
@@ -77,10 +81,14 @@ defaultMotorSpec = MotorSpec
 -- (Kept in sync with the C++ 'FMotorPreset' table the flight desk enumerates.)
 motorPresets :: [MotorSpec]
 motorPresets =
-  [ MotorSpec "1806 micro outrunner" 90000.0 0.04  6.0 0.8e-6 7.4 8.0
-  , MotorSpec "2204 outrunner"        84000.0 0.06  7.0 1.2e-6 7.4 8.0
-  , MotorSpec "2206 outrunner"        78000.0 0.09  9.0 1.8e-6 7.4 8.0
-  , MotorSpec "2306 heavy outrunner"  66000.0 0.14 12.0 2.8e-6 7.4 8.0
+  [ MotorSpec "1806 micro outrunner"  2700.0 0.06  9.0 4.0e-6  7.4   8.0
+  , MotorSpec "2204 outrunner"        2300.0 0.09 10.5 6.0e-6  7.4   8.0
+  , MotorSpec "2206 outrunner"        2100.0 0.13 13.5 9.0e-6  7.4   8.0
+  , MotorSpec "2306 heavy outrunner"  1800.0 0.20 18.0 14.0e-6 7.4   8.0
+  , MotorSpec "2814 outrunner"         900.0 0.35 22.0 40.0e-6 14.8 20.0
+  , MotorSpec "3508 outrunner"         700.0 0.60 30.0 90.0e-6 14.8 30.0
+  , MotorSpec "4215 outrunner"         450.0 1.00 40.0 200.0e-6 22.2 40.0
+  , MotorSpec "5010 giant outrunner"   320.0 1.60 55.0 400.0e-6 22.2 60.0
   ]
 
 -- | Fixed crank geometry: amplitude and dihedral are set once at the flight
@@ -101,8 +109,7 @@ defaultGearboxConfig = GearboxConfig
 motorNoLoadRotorRadS :: MotorSpec -> Double -> Double
 motorNoLoadRotorRadS motor voltage
   | voltage <= 4.0 = 0
-  | otherwise = motorNoLoadRotorDegPerSec motor * pi / 180
-              * voltage / motorReferenceVoltage motor
+  | otherwise = motorKv motor * voltage * (2 * pi / 60)
 
 -- | Crank no-load speed at a terminal voltage [rad/s] (rotor geared down).
 motorNoLoadCrankRadS :: MotorSpec -> Double -> Double
@@ -141,3 +148,38 @@ motorCurrentForTorque motor voltage torque
   | otherwise = abs torque * motorStallCurrentA motor
               * motorReferenceVoltage motor
               / max 0.01 (motorStallTorque motor voltage)
+
+-- | Linear (cutoff-free) voltage-scaled crank no-load speed [rad/s]. The ESC
+-- throttle scales the terminal voltage, so the no-load speed is linear in the
+-- commanded voltage. Distinct from 'motorNoLoadCrankRadS', which models a dead
+-- battery with a 4 V floor — that floor would otherwise read as a ~half-stick
+-- dead-zone on a throttle that is supposed to command speed continuously.
+motorNoLoadCrankAtVoltage :: MotorSpec -> Double -> Double
+motorNoLoadCrankAtVoltage motor voltage =
+  motorKv motor * max 0 voltage * (2 * pi / 60) / motorGearRatio motor
+
+-- | Linear (cutoff-free) voltage-scaled crank stall torque [N·m], the torque
+-- authority the motor can oppose the reflected wing load with at a commanded
+-- voltage (ESC duty × pack voltage).
+motorStallTorqueAtVoltage :: MotorSpec -> Double -> Double
+motorStallTorqueAtVoltage motor voltage =
+  motorStallTorqueNm motor * max 0 voltage / motorReferenceVoltage motor
+    * motorGearRatio motor
+
+-- | Equilibrium crank speed of a DC motor against a reflected load, given the
+-- (already voltage-scaled) no-load speed and stall torque. The torque-speed
+-- curve is a straight line: @tau = stall · (1 − ω/noLoad)@. A load at or below
+-- zero is assisting/light → the crank free-spins to no-load; a load at or above
+-- stall → the crank stalls; between, the speed sags to the line's root.
+motorEquilibriumSpeed :: Double -> Double -> Double -> Double
+motorEquilibriumSpeed noLoad stall loadTorque
+  | noLoad <= 0 || stall <= 0 = 0
+  | loadTorque <= 0 = noLoad
+  | loadTorque >= stall = 0
+  | otherwise = noLoad * (1 - loadTorque / stall)
+
+-- | DC mechanical time constant (flywheel lag) [s]: @τ_m = J_crank · ω0 / τ_stall@.
+-- Clamped so a near-stall (tiny stall torque) cannot freeze the integration.
+motorMechanicalTauS :: MotorSpec -> Double -> Double -> Double
+motorMechanicalTauS motor noLoad stall =
+  max 1.0e-4 (min 0.5 (motorCrankInertia motor * noLoad / max 1.0e-6 stall))

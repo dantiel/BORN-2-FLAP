@@ -59,6 +59,11 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     // console desk stays transient.
     void ApplyConditionsLive(const FBorn2FlapConditions& NewConditions);
     double GroundHeight(double X, double Y) const;
+    // Flight surface for ground effect: the height of whatever lies directly
+    // below a point — terrain/building tops on land, the (animated) water
+    // surface over open water. Waves read through the ocean director's live
+    // Gerstner sampler, so a swell crest produces ground effect like a hill.
+    double SurfaceHeight(double X, double Y, double Time) const;
     bool HasRadioTrack() const;
     // Radio station (owned here) — the menu reads/writes its user volume.
     UBorn2FlapRadioStation* GetRadioStation() const { return RadioStation; }

@@ -139,7 +139,7 @@
   "race.best": "BESTE",
   "race.complete": "LØP FULLFØRT",
   "radio.default": "FELTRADIO",
-  "radio.play_tooltip": "Spill av eller sett radioen på pause.",
+  "radio.mute_tooltip": "Demp radioen, eller opphev dempingen.",
   "radio.vol": "VOLUM",
   "radio.volume_tooltip": "Radiovolum.",
   "rc.axis": "AKSE",

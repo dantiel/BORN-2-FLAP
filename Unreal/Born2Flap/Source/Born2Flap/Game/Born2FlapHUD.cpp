@@ -179,7 +179,9 @@ void ABorn2FlapHUD::DrawMouseIndicator(const ABorn2FlapFlightPawn& Bird, float F
     // gimbals, so the halo reads as a steering readout floating between the
     // bird and the on-screen controls instead of overlapping either.
     const float CX = Canvas->SizeX * 0.5f;
-    const float CY = Canvas->SizeY * 0.68f;
+    // Moved well below the centred bird (0.68f used to overlap it) — the halo
+    // now floats near the bottom third, above the bottom hint/stick gimbals.
+    const float CY = Canvas->SizeY * 0.82f;
     const FVector2D Raw = Bird.GetMouseControl();
     const float Mag = FMath::Clamp(Raw.Size(), 0.f, 1.f);
     const FVector2D Input = Mag > 0.0001f ? Raw * (Mag / Raw.Size()) : FVector2D::ZeroVector;
@@ -263,11 +265,11 @@ void ABorn2FlapHUD::DrawInputSticks(const ABorn2FlapFlightPawn& Bird)
         const float CenterY = Top + Size * 0.5f;
         // Translucent bezel + hairline outline (never an opaque white block).
         DrawRect(FLinearColor(0.02f, 0.04f, 0.05f, 0.45f), X, Y, Size, Size);
-        const FLinearColor Edge(0.40f, 0.52f, 0.58f, 0.85f);
-        DrawLine(X, Y, X + Size, Y, Edge, 1.5f);
-        DrawLine(X + Size, Y, X + Size, Y + Size, Edge, 1.5f);
-        DrawLine(X + Size, Y + Size, X, Y + Size, Edge, 1.5f);
-        DrawLine(X, Y + Size, X, Y, Edge, 1.5f);
+        const FLinearColor EdgeCol(0.40f, 0.52f, 0.58f, 0.85f);
+        DrawLine(X, Y, X + Size, Y, EdgeCol, 1.5f);
+        DrawLine(X + Size, Y, X + Size, Y + Size, EdgeCol, 1.5f);
+        DrawLine(X + Size, Y + Size, X, Y + Size, EdgeCol, 1.5f);
+        DrawLine(X, Y + Size, X, Y, EdgeCol, 1.5f);
         // Crosshair.
         const float Reach = Size * 0.42f;
         const FLinearColor Hair(0.30f, 0.40f, 0.46f, 0.5f);
@@ -296,12 +298,12 @@ void ABorn2FlapHUD::DrawChannels(const ABorn2FlapFlightPawn& Bird)
     // and steady (frame-rate independent, damped) readouts.
     const float X = Canvas->SizeX - 272.f, Y = 143.f, W = 240.f, H = 152.f;
     const FLinearColor Ivory(.93f, .91f, .81f), Muted(.66f, .73f, .71f), Amber(.88f, .63f, .31f), Teal(.42f, .85f, .9f);
-    const FLinearColor Ink(.012f, .022f, .020f, .62f);
+    const FLinearColor InkCol(.012f, .022f, .020f, .62f);
     const auto* Rc = Bird.GetRcController();
     const bool Hardware = Rc && Rc->IsEnabled();
 
     // Glass panel: dark backing, hairline frame, amber head bar.
-    DrawRect(Ink, X, Y, W, H);
+    DrawRect(InkCol, X, Y, W, H);
     DrawRect(FLinearColor(.6f, .7f, .65f, .10f), X, Y + 2, W, 1);
     DrawRect(Amber, X, Y, W, 2);
     DrawRect(FLinearColor(.6f, .7f, .65f, .07f), X, Y, H - 1, 1);

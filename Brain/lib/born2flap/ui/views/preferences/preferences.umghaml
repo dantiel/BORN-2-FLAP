@@ -20,6 +20,7 @@
         %Slider{ label: "SOLVER ITERATIONS", value: #{solver_iterations}, min: 2, max: 40, step: 1, action: "simulation.iterations", tooltip: "Max Newton iterations per step." }
         %Dropdown{ label: "AERO DETAIL", options: ["STEADY", "UNSTEADY", "FULL"], value: #{aero_detail}, action: "simulation.aero_detail" }
         %Dropdown{ label: "WAKE MODEL", options: ["OFF", "COARSE", "FULL"], value: #{wake_model}, action: "simulation.wake_model" }
+        %Slider{ label: "AERO STRIPS", value: #{aero_strips}, min: 4, max: 16, step: 1, action: "simulation.strips", tooltip: "Spanwise wing strips in the aero solve. Lower = cheaper, coarser; inboard strips are kept root-to-tip." }
         %TextBlock{ text: "CAMERA", tone: "accent", size: "s" }
         %Toggle{ label: "#{t('settings.airborne_camera')}", value: #{camera_fpv}, on: "FPV", off: "CHASE", action: "camera.fpv" }
         %Slider{ label: "#{t('settings.fpv_camera_angle')}", value: #{fpv_angle}, min: -45, max: 45, step: 1, unit: "°", action: "camera.angle" }
@@ -29,12 +30,14 @@
         %Slider{ label: "#{t('settings.radio_volume')}", value: #{radio_volume}, min: 0, max: 1, step: 0.05, action: "radio.volume" }
         %Slider{ label: "#{t('settings.footsteps_volume')}", value: #{footstep_volume}, min: 0, max: 1, step: 0.05, action: "audio.footsteps", tooltip: "#{t('settings.footsteps_help')}" }
       - if page == 2
-        %TextBlock{ text: "#{t('tuning.controls')}", tone: "accent", size: "s" }
+        %TextBlock{ text: "GENERAL INPUT CONTROL RATES", tone: "accent", size: "s" }
         - %w[axis.roll axis.pitch axis.yaw].each_with_index do |key, i|
           %Slider{ label: "#{t(key)}", value: #{mouse_gains[i]}, min: -2, max: 2, step: 0.05, action: "mouse.gain.#{i}" }
-        %Button{ label: "#{t('tuning.reset_mouse')}", action: "mouse.reset" }
         %Slider{ label: "#{t('tuning.control_expo')}", value: #{control_expo}, min: 0, max: 100, step: 1, unit: "%", action: "control.expo" }
-        %Slider{ label: "#{t('tuning.mouse_speed')}", value: #{speed_modifier}, min: 0, max: 1, step: 0.05, action: "mouse.speed" }
+        %Button{ label: "RESET INPUT RATES", action: "mouse.reset" }
+        - unless is_mobile
+          %TextBlock{ text: "MOUSE RESPONSE", tone: "accent", size: "s" }
+          %Slider{ label: "#{t('tuning.mouse_speed')}", value: #{speed_modifier}, min: 0, max: 1, step: 0.05, action: "mouse.speed" }
         %TextBlock{ text: "#{t('tuning.assist')}", tone: "accent", size: "s" }
         %Slider{ label: "#{t('tuning.flight_safety')}", value: #{flight_safety}, min: 0, max: 2, step: 1, action: "flight.safety" }
         %TextBlock{ text: "#{t('settings.mobile_controls')}", tone: "accent", size: "s" }
@@ -66,6 +69,7 @@
         %Slider{ label: "#{t('settings.wind_intensity')}", value: #{wind_intensity}, min: 0.0, max: 2.0, step: 0.05, unit: "×", action: "visual.wind", tooltip: "#{t('settings.wind_intensity_hint')}" }
         %Dropdown{ label: "#{t('settings.surf_detail')}", options: ["LOW", "MEDIUM", "HIGH"], value: #{surf_detail}, action: "visual.surf_detail", tooltip: "#{t('settings.surf_detail_hint')}" }
         %Slider{ label: "#{t('settings.surf_spray')}", value: #{surf_spray}, min: 0.0, max: 1.0, step: 0.05, unit: "×", action: "visual.surf_spray", tooltip: "#{t('settings.surf_spray_hint')}" }
+        %Dropdown{ label: "CLOUD QUALITY", options: ["LOW", "MEDIUM", "HIGH", "EPIC"], value: #{cloud_quality}, action: "visual.cloud_quality", tooltip: "Volumetric cloud resolution and ray-march fidelity. Higher = sharper, denser cloud deck; lower = faster." }
         %Dropdown{ label: "WINDOW MODE", options: ["FULLSCREEN", "BORDERLESS", "WINDOWED"], value: #{display_mode}, action: "display.mode" }
         %Toggle{ label: "FOLLOW SYSTEM RESOLUTION", value: #{display_follow_system}, on: "ON", off: "OFF", action: "display.follow_system" }
         %Dropdown{ label: "RESOLUTION", options: ["NATIVE", "3840×2160", "2560×1440", "1920×1080", "1600×900", "1366×768", "1280×720"], value: #{display_resolution}, action: "display.resolution" }
