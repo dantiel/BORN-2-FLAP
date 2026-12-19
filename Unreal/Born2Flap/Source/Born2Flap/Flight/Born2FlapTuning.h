@@ -55,6 +55,9 @@ FORCEINLINE const TCHAR* Key(ETuningField Field)
     case ETuningField::GearboxElevonAngle:   return TEXT("GearboxElevonAngle");
     case ETuningField::GearboxMotor:         return TEXT("GearboxMotor");
     case ETuningField::GearboxGearRatio:     return TEXT("GearboxGearRatio");
+    case ETuningField::TailAileronMix:       return TEXT("TailAileronMix");
+    case ETuningField::TailElevatorMix:      return TEXT("TailElevatorMix");
+    case ETuningField::TailRudderMix:        return TEXT("TailRudderMix");
     case ETuningField::PhaseShift:           return TEXT("PhaseShift");
     case ETuningField::BackStrokeScale:      return TEXT("BackStrokeScale");
     case ETuningField::BackCentre:           return TEXT("BackCentre");
@@ -173,6 +176,9 @@ static const FRow Rows[] =
     { ETuningField::GearboxElevonAngle,   TEXT("SPLIT-ELEVON V-ANGLE"),   TEXT("deg"),      -45.f,  45.f, 0, TEXT("Gearbox kestrel split tail: the V-angle of the two long elevons. +45° = dihedral tail (roll opposes yaw); -45° = anhedral tail (proverse roll-yaw coupling, better pitch authority).") },
     { ETuningField::GearboxMotor,         TEXT("GEARBOX MOTOR"),          TEXT(""),          0.f,    7.f, 0, TEXT("Gearbox outrunner preset. 0-3 = small 2S (1806/2204/2206/2306), 4-5 = mid 4S (2814/3508), 6-7 = big 6S (4215/5010). Determines Kv (RPM/V), torque and the flywheel spring that resonates with the flap cadence.") },
     { ETuningField::GearboxGearRatio,     TEXT("GEARBOX RATIO"),          TEXT(":1"),        2.f,  150.f, 1, TEXT("Reduction ratio (crank = rotor / ratio). Taller ratio = more crank torque and a heavier reflected flywheel (smoother, more resonant stroke), at the cost of cadence — use 20..150 for slow-flapping giants.") },
+    { ETuningField::TailAileronMix,       TEXT("TAIL AILERON MIX"),      TEXT("%"),       -100.f, 100.f, 0, TEXT("Split-elevon V-tail: how much aileron (roll) feeds the elevon differential. Signed: negative inverts the roll response.") },
+    { ETuningField::TailElevatorMix,      TEXT("TAIL ELEVATOR MIX"),     TEXT("%"),       -100.f, 100.f, 0, TEXT("Split-elevon V-tail: how much elevator (pitch) feeds the common elevon incidence. Signed: negative inverts the pitch response.") },
+    { ETuningField::TailRudderMix,        TEXT("TAIL RUDDER MIX"),       TEXT("%"),       -100.f, 100.f, 0, TEXT("Split-elevon V-tail: how much rudder (yaw) feeds the elevon differential. Signed: negative inverts the yaw response.") },
     { ETuningField::PhaseShift,           TEXT("FRONT/BACK PHASE SHIFT"), TEXT("deg"),      -180.f, 180.f, 0, TEXT("Four-wing ornithopters only: the wing-beat phase offset between the front and back wing pairs. 0 = both pairs beat together; 180 = exactly opposite (counter-beat, the dragonfly's signature).") },
     { ETuningField::BackStrokeScale,      TEXT("BACK STROKE SCALE"),      TEXT("%"),          0.f,  100.f, 0, TEXT("Four-wing ornithopters only: the back pair's stroke amplitude as a percentage of the front pair. 100 = equal; 0 = the back wings hold still.") },
     { ETuningField::BackCentre,           TEXT("BACK CENTRE TRIM"),       TEXT("deg"),       -40.f,   40.f, 1, TEXT("Four-wing ornithopters only: the back pair's flap-centre trim offset, added to the common pitch trim. Biases the back wings' mean incidence independently of the front.") },

@@ -6,7 +6,7 @@ public class Born2FlapEditorTarget : TargetRules
     public Born2FlapEditorTarget(TargetInfo Target) : base(Target)
     {
         Type = TargetType.Editor;
-        DefaultBuildSettings = BuildSettingsVersion.V7;
+        DefaultBuildSettings = BuildSettingsVersion.V8;
         IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
         // UE 5.9 defaults to unity builds (IntermediateEnvironment.IsUnity());
         // 5.8 had them off. Restore 5.8 behaviour: compile each .cpp as its

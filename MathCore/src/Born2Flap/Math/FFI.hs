@@ -59,6 +59,7 @@ foreign export ccall "hs_b2f_math_get_model_name" b2f_math_get_model_name :: Wor
 foreign export ccall "hs_b2f_math_get_wing_shape" b2f_math_get_wing_shape :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_propulsion" b2f_math_set_propulsion :: Ptr () -> Word32 -> Ptr () -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_get_gearbox_elevons" b2f_math_get_gearbox_elevons :: Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_set_vtail_mix" b2f_math_set_vtail_mix :: Ptr () -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_set_articulation" b2f_math_set_articulation :: Ptr () -> Word32 -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_get_articulation" b2f_math_get_articulation :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_get_model_solvers" b2f_math_get_model_solvers :: Word32 -> Ptr CChar -> Word32 -> IO Int32
@@ -1022,6 +1023,31 @@ b2f_math_set_propulsion contextPointer propulsionType motorPointer ampDeg dihedr
               , fvCrankPhase = 0
               , fvCrankRate = 0
               , fvTangent = Nothing
+              }
+        in context { fwcState = newState }
+      pure 1
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- | Set the split-elevon V-tail mix weights (additive ABI v34). Each weight is
+-- signed [-100..100] and scales how much of its stick channel feeds the
+-- inverted-V ruddervator: aileron (roll) and rudder (yaw) feed the elevon
+-- differential, elevator (pitch) feeds the common incidence. This is the
+-- firmware-side V-tail mixer, so a servo bird with a split tail is tunable
+-- independently of the wing authority scales. Returns 1 on success.
+b2f_math_set_vtail_mix :: Ptr () -> Double -> Double -> Double -> IO Int32
+b2f_math_set_vtail_mix contextPointer aileronMix elevatorMix rudderMix
+  | contextPointer == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
+      modifyIORef' contextRef $ \context ->
+        let st = fwcState context
+            newState = st
+              { fvTailAileronMix = clampRange (-100) 100 aileronMix
+              , fvTailElevatorMix = clampRange (-100) 100 elevatorMix
+              , fvTailRudderMix = clampRange (-100) 100 rudderMix
               }
         in context { fwcState = newState }
       pure 1

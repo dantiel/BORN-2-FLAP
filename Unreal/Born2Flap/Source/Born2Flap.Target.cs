@@ -6,7 +6,7 @@ public class Born2FlapTarget : TargetRules
     public Born2FlapTarget(TargetInfo Target) : base(Target)
     {
         Type = TargetType.Game;
-        DefaultBuildSettings = BuildSettingsVersion.V7;
+        DefaultBuildSettings = BuildSettingsVersion.V8;
         IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
         // UE 5.9 defaults to unity builds (IntermediateEnvironment.IsUnity());
         // 5.8 had them off. The UI DSL files define short anonymous-namespace

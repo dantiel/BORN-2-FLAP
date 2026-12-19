@@ -718,13 +718,11 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
 data GearboxMix = GearboxMix
   { gbIsFlapping  :: !Bool
   , gbThrottlePct :: !Double   -- ^ 0..1 linear throttle (ESC duty command)
-  , gbSpeedFactor :: !Double   -- ^ 0.5..1.5 speed-modifier cadence trim
-  , gbTargetHz    :: !Double   -- ^ commanded no-load cadence [Hz] (telemetry)
   } deriving stock (Eq, Show)
 
 computeGearboxMixer :: Bool -> RcChannels -> FirmwareParams -> FirmwareState -> Double
                     -> (GearboxMix, FirmwareState)
-computeGearboxMixer _coupled rc params state _dt =
+computeGearboxMixer _coupled rc _params state _dt =
   let throttleUsF = rcThrottle rc
       armed = rcArm rc > 992
       wasFlapping = fwWasFlapping state
@@ -737,11 +735,8 @@ computeGearboxMixer _coupled rc params state _dt =
       -- because it pinned the motor near full speed for the whole upper half
       -- of the stick travel.
       throttlePct = clamp 0 1 ((throttleUsF - flapThresholdUs) / (crsfRawMax - flapThresholdUs))
-      speedMod01 = clamp 0 1 (crsfToNorm (rcFreq rc) * 0.5 + 0.5)
-      speedFactor = 0.5 + speedMod01
-      targetHz = throttlePct * fwFlapBaseFreqDh params * 0.1 * speedFactor
       nextState = state { fwWasFlapping = isFlapping }
-  in (GearboxMix isFlapping throttlePct speedFactor (if isFlapping then targetHz else 0), nextState)
+  in (GearboxMix isFlapping throttlePct, nextState)
 
 -- | Shared low-pass slew for throttle-rate and aileron-rate transients.
 -- Returns @(newPrev, newLPF)@. The sentinel seeds without a kick.

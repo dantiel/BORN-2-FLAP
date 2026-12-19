@@ -224,6 +224,15 @@ B2F_API int32_t b2f_math_set_propulsion(
  * [common_incidence_deg, differential_deg] — the tail-only control the solver
  * derived from pitch/roll/yaw stick. Returns 1 on success, 0 on failure. */
 B2F_API int32_t b2f_math_get_gearbox_elevons(B2F_MathContext* context, double* out2);
+/* Split-elevon V-tail mix weights (additive ABI v34). Each signed weight
+ * [-100..100] scales how much of its stick channel feeds the inverted-V
+ * ruddervator: aileron (roll) and rudder (yaw) feed the differential, elevator
+ * (pitch) feeds the common incidence. Returns 1 on success. */
+B2F_API int32_t b2f_math_set_vtail_mix(
+    B2F_MathContext* context,
+    double aileron_mix,
+    double elevator_mix,
+    double rudder_mix);
 /* Articulated wrist fold (additive ABI v26). b2f_math_set_articulation enables
  * the fold DOF and sets its wrist torsional spring stiffness [N·m/rad], max
  * fold clamp [deg], and engagement flap angle [deg] (negated: fold begins at

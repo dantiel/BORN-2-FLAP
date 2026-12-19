@@ -1,5 +1,6 @@
 #include "Game/Born2FlapHUD.h"
 #include "Game/Born2FlapHarvestWatch.h"
+#include "Game/Born2FlapAirportBirdControl.h"
 #include "Flight/Born2FlapFlightPawn.h"
 #include "Game/Born2FlapGameMode.h"
 #include "Engine/Canvas.h"
@@ -48,6 +49,14 @@ void ABorn2FlapHUD::DrawHUD()
             DrawRect(FLinearColor(.015,.025,.018,.88),X-12,Y-8,805,62);
             DrawText(It->Status(),FLinearColor(.93,.85,.60),X,Y,GEngine->GetSmallFont(),1.f);
             DrawText(It->PlotStatus(),FLinearColor(.77,.84,.72),X,Y+28,GEngine->GetSmallFont(),.86f);
+        }
+    if(const auto* Mode=Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());Mode && Mode->IsAirportBirdControl() && !Mode->IsMenuOpen() && !Bird->IsUIHidden() && !Bird->IsFlightSettingsOpen())
+        if(TActorIterator<ABorn2FlapAirportBirdControl> It(GetWorld()); It)
+        {
+            const float X=Canvas->SizeX*.5f-390,Y=Canvas->SizeY-150;
+            DrawRect(FLinearColor(.015,.025,.018,.88),X-12,Y-8,805,62);
+            DrawText(It->Status(),FLinearColor(.93,.85,.60),X,Y,GEngine->GetSmallFont(),1.f);
+            DrawText(It->SectorStatus(),FLinearColor(.77,.84,.72),X,Y+28,GEngine->GetSmallFont(),.86f);
         }
     // F9 toggles the whole control-input overlay on/off. Its two elements are
     // governed by the App Visual Settings rather than a key cycle: RC STICKS

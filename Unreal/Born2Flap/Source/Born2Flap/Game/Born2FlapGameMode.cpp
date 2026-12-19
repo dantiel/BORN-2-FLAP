@@ -1,5 +1,6 @@
 #include "Game/Born2FlapGameMode.h"
 #include "Game/Born2FlapHarvestWatch.h"
+#include "Game/Born2FlapAirportBirdControl.h"
 #include "Born2Flap.h"
 #include "World/Born2FlapBayTerrain.h"
 #include "Game/Born2FlapHUD.h"
@@ -236,8 +237,11 @@ const FMenuWorld MenuWorlds[] = {
         { TEXT("Shiomori"), TEXT("HARVEST WATCH"),
           TEXT("Guard the sweet-potato field against the crows: patrol the rows, chase the raiders off and keep the harvest safe."),
           TEXT("HarvestWatch") },
+        { TEXT("Murex"), TEXT("AIRPORT BIRD CONTROL"),
+          TEXT("Keep the aerodrome bird-free. Herd grounded flocks out across the perimeter fence and turn inbound swarms back before they reach the runway. One ornithopter can only hold one sector — watch the rotating alert and fly to where the birds are."),
+          TEXT("AirportBirdControl") },
     };
-    constexpr int32 MenuScenarioCount = 1;
+    constexpr int32 MenuScenarioCount = 2;
     
     bool WorldHasScenarios(const TCHAR* World)
     {
@@ -329,6 +333,7 @@ void ABorn2FlapGameMode::InitGame(const FString &MapName, const FString &Options
     bVoidLevel = Level.Equals(TEXT("NeonAbyss"), ESearchCase::IgnoreCase) || (Level.IsEmpty() && MapName.Contains(TEXT("NEONABYSS")));
     bDesertLevel = Level.Equals(TEXT("Yunsha"), ESearchCase::IgnoreCase) || (Level.IsEmpty() && MapName.Contains(TEXT("YUNSHA")));
     bAirportLevel = Level.Equals(TEXT("Murex"), ESearchCase::IgnoreCase) || (Level.IsEmpty() && MapName.Contains(TEXT("MUREX")));
+    bAirportBirdControl = bAirportLevel && (Activity.Equals(TEXT("AirportBirdControl"), ESearchCase::IgnoreCase) || FParse::Param(FCommandLine::Get(), TEXT("B2FAirportTest")));
     if (bVoidLevel || bDesertLevel || bAirportLevel) { bCoastLevel = false; bNatureLevel = false; }
     // Menu mode: a plain interactive boot into the minimal Entry map (no
     // explicit level) is the home screen, NOT a playable level. Nothing is
@@ -359,7 +364,7 @@ void ABorn2FlapGameMode::InitGame(const FString &MapName, const FString &Options
     FString Weather=UGameplayStatics::ParseOption(Options,TEXT("Weather"));
     FString DayTime=UGameplayStatics::ParseOption(Options,TEXT("DayTime"));
     FString Season=UGameplayStatics::ParseOption(Options,TEXT("Season"));
-    InitialPoiKey=bHarvestWatch?TEXT("Harvest Watch - field launch"):UGameplayStatics::ParseOption(Options,TEXT("PoiKey"));
+    InitialPoiKey=bHarvestWatch?TEXT("Harvest Watch - field launch"):bAirportBirdControl?TEXT("Airport Patrol - tower launch"):UGameplayStatics::ParseOption(Options,TEXT("PoiKey"));
     InitialPoiNumber=FCString::Atoi(*UGameplayStatics::ParseOption(Options,TEXT("PoiNum")));
     if(Weather.IsEmpty()) FParse::Value(FCommandLine::Get(),TEXT("B2FWeather="),Weather);
     if(DayTime.IsEmpty()) FParse::Value(FCommandLine::Get(),TEXT("B2FDayTime="),DayTime);
@@ -668,9 +673,10 @@ void ABorn2FlapGameMode::BeginPlay()
     }
     if (bAirportLevel)
     {
-        // The saved aerodrome map carries all geometry and atmosphere; nothing
-        // is built at runtime. The runway thermal and the flock grid are
-        // gameplay for a later pass.
+        // The saved aerodrome map carries all geometry and atmosphere. The bird-
+        // control scenario adds its own flock + sector beacons at runtime.
+        if (bAirportBirdControl)
+            World->SpawnActor<ABorn2FlapAirportBirdControl>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
         Born2Flap::Loading::Report(0.40f, TEXT("READY AT MUREX"));
         // The loading UI is not visible in -game -unattended runs; the abslog
         // marker is what test-murex.ps1 keys on.
@@ -941,6 +947,8 @@ void ABorn2FlapGameMode::PopulatePOIs()
         AddPoi(TEXT("The Approach Lane"), 145000.0, 0.0);
         AddPoi(TEXT("The Wetland Basin"), -150000.0, 150000.0);
         AddPoi(TEXT("Hangar Row"), 70000.0, -39800.0);
+        if (bAirportBirdControl)
+            AddPoi(TEXT("Airport Patrol - tower launch"), FVector(-122500.0, -34300.0, 13775.0), 0.f);
         return;
     }
     if(bDesertLevel)

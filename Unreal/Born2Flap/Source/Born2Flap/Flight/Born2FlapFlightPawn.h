@@ -42,6 +42,7 @@ enum class ETuningField : uint8
     ShoulderLeverArm, HandWingLeverArm, WristSpringSoftness,
     GearboxFlapAmplitude, GearboxFlapDihedral, GearboxElevonAngle,
     GearboxMotor, GearboxGearRatio,
+    TailAileronMix, TailElevatorMix, TailRudderMix,
     PhaseShift, BackStrokeScale, BackCentre, BackAileronScale,
     Count
 };
@@ -437,7 +438,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     int32 WaterRippleCursor = 0;
     UPROPERTY() TObjectPtr<UNiagaraComponent> WaterSplashFX;
     float WaterSplashTimeLeft = 0.f;
-    TMap<UBorn2FlapWingMesh*, float> WingWaterDepthPrev;
+    TMap<USceneComponent*, float> WingWaterDepthPrev;
     // Splash droplet pool: billboarded plane sprites with M_SurfDroplet — the
     // water mirror of the sand-burst simulation (ballistic grains, gravity,
     // fade-out). Fired on every wing-touch and on the splashdown.
@@ -781,7 +782,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // component they render through.
     UMaterialInterface* EnsureDebugRibbonMaterial();
     UProceduralMeshComponent* EnsureDebugRibbonMesh();
-    TMap<UBorn2FlapWingMesh*, FVector> WingSweepPrev;
+    TMap<USceneComponent*, FVector> WingSweepPrev;
     double LastWingTouchTime = -1e30;
     bool bWingTouching = false;
     bool bLoadingFlightPreferences = false;
@@ -819,6 +820,12 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float GearboxElevonAngleDeg = 0.0f;      // split-elevon V-angle [deg], -45..+45 (+dihedral/-anhedral)
     int32 GearboxMotorIndex = 1;             // outrunner preset index (see GMotorPresets in cpp)
     float GearboxGearRatioValue = 8.0f;      // reduction ratio (crank = rotor / ratio), 2..20
+    // Split-elevon V-tail mixer weights (signed -100..100). Aileron (roll) and
+    // rudder (yaw) feed the elevon differential, elevator (pitch) the common
+    // incidence. Independent of the wing authority scales.
+    float TailAileronMixValue = 40.0f;
+    float TailElevatorMixValue = 55.0f;
+    float TailRudderMixValue = 100.0f;
     double GearboxFlapPhase = 0.0;           // local gearbox oscillator phase [rad]
     void UpdateGearboxKestrel(float Dt);     // fixed-amplitude/dihedral flap + elevon drive (models 8, 9)
     void UpdateArthur(float Dt);             // head-yaw neck servo + leg weight-shift (model 11)
@@ -827,7 +834,8 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // follows leg pitch (common) and roll (differential). Rebuilds the section
     // positions/normals in place via UpdateMeshSection_LinearColor.
     void UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
-                                const TArray<float>& Weight, float TotalReflexCm);
+                                const TArray<float>& Weight, float TotalReflexCm,
+                                const B2F_WingSection* Shape);
     void ApplyPropulsion();                  // swap servo pair <-> gearbox crank on the math context
     void ApplyArticulation();                // enable the wrist fold + set its spring on the math context
     // Last flight-channel values, held while walking (MMB/ALT) so the bird

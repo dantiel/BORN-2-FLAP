@@ -54,11 +54,9 @@ solveImplicitSystemPrepared spec previous prepare residual initial initialLoads 
   go n v f loads cached
     | not (all finite (v++f)) = Nothing
     | norm f < tol = Just (v,cached,loads)
-    -- Graceful budget exhaustion: the iterate v is monotonically improving
-    -- (a trial is only accepted when its residual norm strictly decreases), so
-    -- at the iteration cap v is the best-so-far. Returning it keeps a low
-    -- max-iterations setting physically valid instead of NaN-ing the state.
-    | n >= maxIter = Just (v,cached,loads)
+    -- Retain the best accepted step. After a budget miss the approximate
+    -- tangent is unverified at this load, especially across a stroke reversal.
+    | n >= maxIter = Just (v,Nothing,loads)
     | otherwise =
       let h=1e-4
           shifted i amount = let u = [x+(if j==i then amount else 0) | (j,x)<-zip [0..] v]
@@ -67,7 +65,7 @@ solveImplicitSystemPrepared spec previous prepare residual initial initialLoads 
           fresh=transpose [column i | i<-[0..size-1]]
           jac=case cached of Just m -> m; _ -> fresh
       in case eliminate (zipWith (\row rhs -> row++[rhs]) jac f) of
-           Nothing -> case cached of Just _ -> go (n+1) v f loads Nothing; _ -> Nothing
+           Nothing -> case cached of Just _ -> go n v f loads Nothing; _ -> Nothing
            Just delta ->
              let trials=[let next=zipWith (\x d -> x-g*d) v delta
                              nextLoads=prepare next
@@ -88,7 +86,7 @@ solveImplicitSystemPrepared spec previous prepare residual initial initialLoads 
                             in zipWith (\a s -> a+error*s/square) row step) jac change
                         usable=if all (all finite) updated then Just updated else Nothing
                     in go (n+1) next r nextLoads usable
-                  [] -> case cached of Just _ -> go (n+1) v f loads Nothing; _ -> Nothing
+                  [] -> case cached of Just _ -> go n v f loads Nothing; _ -> Nothing
   eliminate [] = Just []
   eliminate rows =
     let (index,pivot)=maximumBy (comparing (abs.head.snd)) (zip [0::Int ..] rows)

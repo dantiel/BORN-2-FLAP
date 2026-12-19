@@ -60,6 +60,26 @@ void SetCVarF(const TCHAR* Name, float Value)
 namespace Born2FlapGraphics
 {
 
+// LOD hold distance per tier: LOW pulls low-poly LODs in early (cheap
+// silhouettes), EPIC holds full-detail LOD0 furthest out. This is the
+// multiplier on the engine's LOD switch distance, and the view-range scale
+// rides on top so distant landmarks keep their detail when the range is pushed.
+static float LODDistanceScaleForSettings(const FSettings& S)
+{
+    if (S.bHardwareLumenGI)    return 1.6f;   // EPIC
+    if (S.bHardwareRayTracing) return 1.3f;   // HIGH
+    if (S.bVolumetricFog)      return 1.0f;   // MEDIUM
+    return 0.7f;                              // LOW
+}
+
+static void ApplyLODDistanceScale(const FSettings& S, float ViewScale)
+{
+    const float LOD = LODDistanceScaleForSettings(S) * FMath::Clamp(ViewScale, 0.5f, 2.0f);
+    SetCVarF(TEXT("r.StaticMeshLODDistanceScale"), LOD);
+    SetCVarF(TEXT("r.FoliageLODDistanceScale"), LOD);
+    SetCVarF(TEXT("foliage.LODDistanceScale"), LOD);
+}
+
 FSettings ForQuality(EQuality Q)
 {
     FSettings S;
@@ -140,14 +160,10 @@ void Apply(const FSettings& S)
     // carries auto-generated 4-level LODs (grass/leaf/fern 100/35/12/3.5%
     // triangles; trees 100/65/25/6%). LOW pulls those low-poly LODs in early
     // (cheap silhouettes), EPIC holds full-detail LOD0 further out. The scale
-    // is the engine's LOD switch-distance multiplier: <1 switches closer.
-    float LODDistScale = 0.5f;                 // LOW
-    if (S.bVolumetricFog)       LODDistScale = 0.75f;   // MEDIUM
-    if (S.bHardwareRayTracing)  LODDistScale = 1.0f;    // HIGH
-    if (S.bHardwareLumenGI)     LODDistScale = 1.35f;   // EPIC
-    SetCVarF(TEXT("r.StaticMeshLODDistanceScale"), LODDistScale);
-    SetCVarF(TEXT("r.FoliageLODDistanceScale"), LODDistScale);
-    SetCVarF(TEXT("foliage.LODDistanceScale"), LODDistScale);
+    // is the engine's LOD switch-distance multiplier: <1 switches closer. It
+    // also rides the persisted view-range scale so a wide viewing range keeps
+    // full detail further out (and a short one sheds it early).
+    ApplyLODDistanceScale(S, LoadViewDistance());
 }
 
 int32 LoadQuality()
@@ -234,6 +250,11 @@ void ApplyViewDistance(float Scale)
     // foliage, skeletal LOD, HLOD) — the single most effective performance
     // knob for wide-open landscapes. Lower values cull closer.
     SetCVarF(TEXT("r.ViewDistanceScale"), FMath::Clamp(Scale, 0.5f, 2.0f));
+    // The LOD switch distance follows the viewing range: pushing the range out
+    // also holds full-detail LOD0 further (distant landmarks keep their detail
+    // instead of popping to low-poly silhouettes), pulling it in sheds detail
+    // early for performance.
+    ApplyLODDistanceScale(ForQuality(static_cast<EQuality>(LoadQuality())), Scale);
 }
 
 float LoadWetnessIntensity()

@@ -118,7 +118,7 @@ module Born2Flap
         # Gearbox drive knobs — amplitude/dihedral are fixed (set here, not in
         # flight). The motor itself is a preset DROPDOWN (see motor_presets), so
         # only the crank geometry + reduction ratio remain as sliders.
-        GEARBOX_KEYS = %w[FlapBaseFreq GearboxFlapAmplitude GearboxFlapDihedral GearboxGearRatio].freeze
+        GEARBOX_KEYS = %w[GearboxFlapAmplitude GearboxFlapDihedral GearboxGearRatio].freeze
         FIRMWARE_GROUPS = [
           ['tuning.group_ferocity',  %w[StrokeFerocity ReturnFerocity]],
           ['tuning.group_waveform',  %w[StrokeSkew ReturnSkew ShapeMix ThrottleThrustShapeMix ThrottleThrustExpo ThrottleSkewRateMix]],
@@ -126,9 +126,13 @@ module Born2Flap
         ].freeze
         # Gearbox firmware: the crank replaces the servo flapping/waveform knobs,
         # so only the V-tail elevon mixing survives — yaw/roll via aileron
-        # differential, pitch via the common elevator incidence.
+        # differential, pitch via the common elevator incidence. The three
+        # signed tail-mix weights are the firmware V-tail mixer (independent of
+        # the wing authority scales) so a servo bird with a split tail is
+        # tunable the same way.
         GEARBOX_FIRMWARE_GROUPS = [
-          ['tuning.group_authority', %w[AileronScale ElevatorScale YawScale]]
+          ['tuning.group_authority', %w[AileronScale ElevatorScale YawScale]],
+          ['tuning.group_vtail',     %w[TailAileronMix TailElevatorMix TailRudderMix]]
         ].freeze
 
         view :editor, template: "tuning_editor.umghaml", theme: "tuning_editor.umgss"

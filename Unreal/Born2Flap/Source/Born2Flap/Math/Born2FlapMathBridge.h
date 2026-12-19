@@ -86,6 +86,10 @@ public:
     // solver's tail-only control. Returns false if unready.
     bool GetGearboxElevons(double& CommonDeg, double& DifferentialDeg) const;
 
+    // Split-elevon V-tail mix weights (aileron/elevator/rudder, signed -100..100).
+    // Feeds the firmware V-tail mixer for tail-only control. Returns false if unready.
+    bool SetVtailMix(double AileronMix, double ElevatorMix, double RudderMix) const;
+
     // Articulated wrist fold: enable the fold DOF + set its spring, and read
     // the solved fold angles [left_deg, right_deg] (droop positive).
     bool SetArticulation(uint32_t Enabled, double SpringK, double MaxFoldDeg, double EngageDeg) const;
@@ -120,6 +124,7 @@ private:
     using SetPropulsionFn = int32_t (*)(B2F_MathContext*, uint32_t, const double*, double, double, double);
     using GetModelSolversFn = int32_t (*)(uint32_t, char*, uint32_t);
     using GetGearboxElevonsFn = int32_t (*)(B2F_MathContext*, double*);
+    using SetVtailMixFn = int32_t (*)(B2F_MathContext*, double, double, double);
     using SetArticulationFn = int32_t (*)(B2F_MathContext*, uint32_t, double, double, double);
     using GetArticulationFn = int32_t (*)(B2F_MathContext*, double*);
     using GetWakeLoopsFn = int32_t (*)(B2F_MathContext*, uint32_t, double*);
@@ -166,6 +171,7 @@ private:
     SetPropulsionFn SetPropulsionHook = nullptr;
     GetModelSolversFn GetModelSolversHook = nullptr;
     GetGearboxElevonsFn GetGearboxElevonsHook = nullptr;
+    SetVtailMixFn SetVtailMixHook = nullptr;
     SetArticulationFn SetArticulationHook = nullptr;
     GetArticulationFn GetArticulationHook = nullptr;
     using MassPropertiesFn = int32_t (*)(B2F_MathContext*, double, B2F_MassProperties*);

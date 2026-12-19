@@ -67,6 +67,11 @@ struct FMenuSettings
     float GearboxElevonAngleDeg = 0.0f;
     int32 GearboxMotorIndex = 1;
     float GearboxGearRatioValue = 8.0f;
+    // Split-elevon V-tail mixer weights (signed -100..100), mirror of the
+    // pawn's flight-desk knobs. Independent of the wing authority scales.
+    float TailAileronMixValue = 40.0f;
+    float TailElevatorMixValue = 55.0f;
+    float TailRudderMixValue = 100.0f;
     FMenuSettings()
     {
         // Defaults mirror ABorn2FlapFlightPawn's constructor (reference kestrel:

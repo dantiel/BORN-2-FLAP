@@ -11,6 +11,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -134,8 +135,13 @@ void ABorn2FlapWeather::Apply()
     // shadow side, so shadows read as half-shadow — never hard black cut-outs.
     // Thick cloud/rain/snow push this almost to a flat, shadowless light.
     const float Cloudy=FMath::Clamp(W.Cloud,0.f,1.f);
-    const float AmbientFill=26.0f+9.0f*LowSun+11.0f*Cloudy;
-    const float SunScale=0.22f;
+    // Ambient fill sits a touch lower still: the GI flood (IndirectLightingIntensity
+    // + skylight leaking) was driving the ground so bright that auto-exposure had
+    // to clamp down hard — which darkened the sky and left the fog to white-out the
+    // distance on its own. A lower fill keeps the ground readable without forcing
+    // the adaptation to fight it.
+    const float AmbientFill=16.0f+7.0f*LowSun+8.0f*Cloudy;
+    const float SunScale=0.13f;
     const float SunIntensity=D.Lux*W.Sunlight*Ssn.SunLux*SunScale;
     // Wider base penumbra (softer edges in full sun) + a cloud-scaled spread.
     const float SoftAngle=FMath::Lerp(10.0f,18.0f,LowSun)+10.0f*Cloudy;
@@ -188,7 +194,7 @@ void ABorn2FlapWeather::Apply()
             // Lumen routes the skylight's GI (indirect) contribution through the
             // surface cache; a separate multiplier lifts that path so the sky's
             // own light + cloud/everything bounce actually reach shadowed ground.
-            Sky->SetIndirectLightingIntensity(D.Night ? 1.f : (Level==TEXT("Yunsha") ? 2.0f : 1.5f));
+            Sky->SetIndirectLightingIntensity(D.Night ? 1.f : (Level==TEXT("Yunsha") ? 1.6f : 1.2f));
             UE_LOG(LogTemp, Warning, TEXT("WEATHERDBG skylight-set %s int=%.1f"),
                 *Sky->GetOwner()->GetName(), SkyI);
         }
@@ -196,10 +202,34 @@ void ABorn2FlapWeather::Apply()
         for(auto* Fog:Fogs)
         {
             bFogFound=true;
-            Fog->SetFogDensity(FMath::Max(0.f,W.Fog+Ssn.FogBias));
+            Fog->SetFogDensity(FMath::Max(0.f,W.Fog+Ssn.FogBias)*0.6f);
             Fog->SetFogHeightFalloff(W.Id==TEXT("mist") ? .08f : .25f);
-            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.08f,.12f,.23f) : (Level==TEXT("Yunsha") && Conditions.Season==TEXT("dry") ? FLinearColor(.60f,.44f,.26f) : FLinearColor(.45f,.52f,.60f)));
+            // Inscattering colour is the tint distant geometry fades TOWARD, so it
+            // must read as dim atmospheric blue — never a bright near-white. The
+            // old .45/.52/.60 haze was still luminous enough that a distant temple
+            // or ridge converged on a washed-out sheet. A darker blue-grey keeps
+            // distance modelled (cooler, receding) instead of bleached.
+            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.05f,.08f,.15f) : (Level==TEXT("Yunsha") && Conditions.Season==TEXT("dry") ? FLinearColor(.20f,.15f,.09f) : FLinearColor(.07f,.10f,.16f)));
             Fog->SetVolumetricFog(true);
+            // No FogMaxOpacity cap: a cap freezes the fade at one opacity and reads
+            // as a hard "threshold" band beyond which everything stays uniformly
+            // hazed. Let the exponential falloff run to full opacity toward the dim
+            // blue-grey above so the near->far fade stays smooth (transient) rather
+            // than stepping to a bright plateau.
+        }
+        // The photometric sun (~17k lux) over-drives the SkyAtmosphere's aerial
+        // perspective — the wavelength-flat Mie in-scatter that white-washes the
+        // distance and draws a bright "threshold" band at the horizon. Pull Mie
+        // down (less white haze) and lift Rayleigh (brighter blue sky) so distance
+        // recedes cool instead of bleaching, and the overhead sky stops reading
+        // dark against the sun-lit ground.
+        TInlineComponentArray<USkyAtmosphereComponent*> Airs(*It);
+        for(auto* Air:Airs)
+        {
+            if(Air->ComponentHasTag(TEXT("B2FAtmosScaled"))) continue;
+            Air->ComponentTags.Add(TEXT("B2FAtmosScaled"));
+            Air->RayleighScattering=Air->RayleighScattering*1.35f;
+            Air->MieScattering=Air->MieScattering*0.30f;
         }
         // The authored cloud props must not survive a clear-weather selection.
         if(It->GetName().Contains(TEXT("Cloud")) && *It!=this)
@@ -269,7 +299,11 @@ void ABorn2FlapWeather::Apply()
         const float EVMax=EV+1.0f;
         S.AutoExposureMinBrightness=Range && Range->GetInt() ? EVMin : FMath::Pow(2.f,EVMin);
         S.AutoExposureMaxBrightness=Range && Range->GetInt() ? EVMax : FMath::Pow(2.f,EVMax);
-        S.AutoExposureBias=0.05f;
+        // A small lift restores the sky: the GI floor is now pulled down (so the
+        // bright ground no longer forces auto-exposure to clamp the whole frame
+        // dark) and the fog inscatter is darkened (so this lift no longer washes
+        // the distance white). The mid-tone band still does the bulk of the work.
+        S.AutoExposureBias=0.6f;
     }
     // TEMP DIAGNOSTIC (black-water): expose the adaptation window so the
     // live game log reveals where the histogram actually lands.
@@ -282,7 +316,12 @@ void ABorn2FlapWeather::Apply()
     // air, not a flat white sheet, and shadows keep their edge. Night needs the
     // largest lift (its exposure window sits 8+ stops below noon).
     S.bOverride_IndirectLightingIntensity=true;
-    S.IndirectLightingIntensity=D.Night?5.0f:(Level==TEXT("Yunsha")?4.0f:3.5f);
+    // Pulled back further: the 3.5-4x multiplier flooded interiors (the Jade
+    // Palace reads over-lit) and, more subtly, drove the ground so bright that
+    // auto-exposure had to darken the whole frame — which is why the sky looked
+    // too dark while the distance still blew out. A lower floor keeps the sky
+    // bright and the temple interior balanced.
+    S.IndirectLightingIntensity=D.Night?3.4f:(Level==TEXT("Yunsha")?2.2f:1.8f);
     // Lumen skylight leaking is a POST-PROCESS setting, not the r.Lumen.SkylightLeaking
     // CVar (that CVar does not exist — the graphics ladder writes a no-op). It is the
     // "sky light seeps into every occluded pocket" ambient floor: canyon walls, rock
@@ -290,7 +329,7 @@ void ABorn2FlapWeather::Apply()
     // to leak through the surface cache. Yunsha's gorge gets the largest leak; night
     // keeps a small one so moonlit moods stay dark.
     S.bOverride_LumenSkylightLeaking=true;
-    S.LumenSkylightLeaking=D.Night?0.008f:(Level==TEXT("Yunsha")?0.03f:0.02f);
+    S.LumenSkylightLeaking=D.Night?0.005f:(Level==TEXT("Yunsha")?0.013f:0.009f);
     S.WeightedBlendables.Array.Reset();
     if(W.Parhelion && !D.Night)
     {

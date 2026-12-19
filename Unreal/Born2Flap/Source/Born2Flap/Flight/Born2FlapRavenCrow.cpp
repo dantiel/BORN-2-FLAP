@@ -1033,9 +1033,10 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     };
     auto* ArthurRoot = Node(TEXT("Arthurdactylus"), Parent, FVector::ZeroVector);
 
-    // Weathered leather hide + bone, dusky forward-swept membrane.
+    // Weathered leather hide + bone, dusky forward-swept membrane, foam padding.
     const FLinearColor Hide(.52f, .42f, .30f), HideLight(.66f, .55f, .42f);
     const FLinearColor Bone(.78f, .70f, .55f), Membrane(.45f, .40f, .55f), Eye(.015f, .012f, .008f);
+    const FLinearColor Foam(.66f, .62f, .54f);
 
     // ---- Forward-swept wing membrane (half-span 225 cm = 4.5 m full span). ----
     // The wing membrane is taken VERBATIM from the SVG "WING MEMBRANE" layer
@@ -1069,14 +1070,58 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
         FVector2D(-59.4f,   8.7f), FVector2D(-62.0f,   7.8f), FVector2D(-64.1f,   7.1f),
         FVector2D(-65.6f,   6.6f), FVector2D(-66.1f,   6.4f),
     };
+
+    // ---- Body fuselage stations, lofted from the SVG "body side" (path1) and
+    // "body top" (path2936) layers: { X(cm, front +, tail -), zTop(back), zBot(belly),
+    // halfWidth }. Sampled + normalised off the two profiles exactly like the head
+    // loft below, replacing the old Fold approximation.
+    static const FVector4 ArthurBodyStn[] = {
+        FVector4(-125.0f, -3.50f, -3.50f,  0.00f),
+        FVector4(-116.2f, -3.24f, -3.56f,  0.82f),
+        FVector4(-107.5f, -2.98f, -3.62f,  1.65f),
+        FVector4( -98.8f, -2.72f, -3.69f,  2.47f),
+        FVector4( -90.0f, -2.46f, -3.75f,  3.30f),
+        FVector4( -81.2f, -2.19f, -3.81f,  4.12f),
+        FVector4( -72.5f, -1.83f, -3.87f,  4.92f),
+        FVector4( -63.8f,  0.25f, -3.93f,  5.51f),
+        FVector4( -55.0f,  2.34f, -4.18f,  6.10f),
+        FVector4( -46.2f,  3.87f, -4.45f,  6.69f),
+        FVector4( -37.5f,  4.87f, -4.73f,  7.28f),
+        FVector4( -28.8f,  5.87f, -4.86f,  7.87f),
+        FVector4( -20.0f,  6.41f, -4.94f,  8.46f),
+        FVector4( -11.2f,  6.73f, -4.96f,  8.63f),
+        FVector4(  -2.5f,  6.95f, -4.76f,  6.95f),
+        FVector4(   6.2f,  6.57f, -2.82f,  5.02f),
+        FVector4(  15.0f,  5.86f,  5.86f,  0.00f),
+    };
+
+    // Foam pad outlines in wing-local coords (chord X, span Y), sampled off the
+    // SVG "arm foam patch" (path3926) and "legs foam patch" (path3948) layers —
+    // the same wing-layer coordinate map as the membrane above.
+    static const FVector2D ArthurArmFoam[] = {
+        FVector2D( -1.85f,  -2.92f), FVector2D( -5.46f,  15.83f), FVector2D( -1.03f,  27.92f),
+        FVector2D( 10.16f,  43.82f), FVector2D( 15.86f,  71.43f), FVector2D( 17.75f,  74.28f),
+        FVector2D( 16.57f,  81.17f), FVector2D( 12.51f,  71.14f), FVector2D(  2.83f,  46.69f),
+        FVector2D(-16.24f,  18.05f), FVector2D(-16.61f,  15.88f), FVector2D(-13.62f,  -7.38f),
+    };
+    static const FVector2D ArthurLegsFoam[] = {
+        FVector2D(-27.86f, -11.10f), FVector2D(-37.55f,   2.28f), FVector2D(-39.58f,   2.24f),
+        FVector2D(-42.24f,   2.43f), FVector2D(-45.42f,   2.82f), FVector2D(-49.02f,   3.36f),
+        FVector2D(-52.93f,   4.02f), FVector2D(-57.04f,   4.75f), FVector2D(-61.23f,   5.51f),
+        FVector2D(-65.40f,   6.26f), FVector2D(-69.44f,   6.97f), FVector2D(-73.23f,   7.58f),
+        FVector2D(-78.90f,   5.57f), FVector2D(-78.07f,  12.12f), FVector2D(-72.55f,   8.19f),
+        FVector2D(-33.85f,   4.79f), FVector2D(-20.12f,  -7.85f),
+    };
+
     // Reflex region: the forward-swept inboard wing carries a strong reflexed
     // trailing edge (the tailless pterosaur's "tail", driven by the legs). It is
     // rendered as a chordwise+spanwise warp of the membrane so the reflex is
     // VISIBLE on the model (and verifiable): the inboard trailing edge rises
     // ~9 cm, fading to zero at the leading edge and past 72% span (matching
     // arthurWing's reflexBlend = max 0 (1 - f/0.72)).
-    const float ReflexLift = 18.0f;   // cm of TE rise at the root (clearly visible reflex)
-    const float ReflexSpan = 162.0f;  // cm (72% of the 225 cm half-span)
+    const float ReflexLift = 18.0f;   // cm of TE rise at the root (STATIC inboard reflex)
+    const float ArthurWaistCm = 90.0f;      // waist attachment = 40% of the 225 cm half-span
+    const float ArthurHalfSpanCm = 225.0f;  // half-span
     auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name,
                          UProceduralMeshComponent** OutMesh, FMantaTailMeshData* OutData, TArray<float>* OutWeight)
     {
@@ -1084,7 +1129,7 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
         Outline.Reserve(UE_ARRAY_COUNT(ArthurMembrane));
         for (const FVector2D& P : ArthurMembrane)
         {
-            float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ReflexSpan));
+            float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ArthurWaistCm));  // static: root->waist only
             // Chord fraction: leading edge (X>0) -> 0, trailing edge (X<0) -> 1,
             // normalised by the root chord (~66 cm membrane chord).
             float chordFrac = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
@@ -1120,20 +1165,97 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
             OutWeight->Reserve(Wing.V.Num());
             for (const FVector& P : Wing.V)
             {
-                const float reflexSpan = FMath::Max(0.0f, 1.0f - (FMath::Abs(P.Y) / ReflexSpan));
+                // Second (leg) reflex: concentrated at the WAIST where the leg grips
+                // the free hind edge, tapering toward the tip — it forms the whole
+                // outboard hind edge up to the wing tips, strongest at the waist.
+                const float s = FMath::Clamp((FMath::Abs(P.Y) - ArthurWaistCm) / (ArthurHalfSpanCm - ArthurWaistCm), 0.0f, 1.0f);
+                // Gate: the second (leg) reflex is ZERO inboard of the waist — the
+                // waist is the unmovable attachment, so the legs must NOT bend the
+                // inboard/leading-edge region. Strongest AT the waist, fading to
+                // 0.5 at the tip; it forms only the outboard hind edge.
+                const float gate = (FMath::Abs(P.Y) < ArthurWaistCm) ? 0.0f : 1.0f;
+                const float reflexSpan = gate * s;   // lever-arm fraction: 0 at waist pivot -> 1 at ankle/tip
                 const float chordFrac = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
                 OutWeight->Add(reflexSpan * chordFrac);
             }
         }
+
+        // ---- Foam pads: the real ornithopter's thin foam slabs glued to the top
+        // and bottom of the membrane at the arm (leading-edge spar) and the legs
+        // (trailing-edge root). Each pad follows the membrane's static reflex (z per
+        // vertex), offset +Thickness on top and -Thickness below, with a rim wall so
+        // it reads as a 3D slab rather than a flat decal.
+        auto BuildFoamPad = [&](const FVector2D* Outline, int32 Count, float Thickness, FName PadName)
+        {
+            auto ReflexZ = [&](const FVector2D& P) -> float
+            {
+                const float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ArthurWaistCm));
+                const float chordFrac  = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+                return ReflexLift * reflexSpan * chordFrac;
+            };
+            FShardMesh Pad;
+            Pad.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+            TArray<FVector> Top, Bot, Flat;
+            Top.Reserve(Count); Bot.Reserve(Count); Flat.Reserve(Count);
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const FVector P(Outline[I].X, Side * Outline[I].Y, ReflexZ(Outline[I]));
+                Top.Add(FVector(P.X, P.Y, P.Z + Thickness));
+                Bot.Add(FVector(P.X, P.Y, P.Z - Thickness));
+                Flat.Add(FVector(P.X, P.Y, 0.f));
+            }
+            TArray<int32> Tris;
+            Born2FlapTri::Triangulate(Flat, Tris);
+            for (int32 I = 0; I + 2 < Tris.Num(); I += 3)
+            {
+                Pad.Tri(Top[Tris[I]], Top[Tris[I+1]], Top[Tris[I+2]], Foam);
+                Pad.Tri(Bot[Tris[I]], Bot[Tris[I+1]], Bot[Tris[I+2]], Foam * .62f);
+            }
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const int32 J = (I + 1) % Count;
+                Pad.Tri(Top[I], Top[J], Bot[J], Foam * .85f);
+                Pad.Tri(Top[I], Bot[J], Bot[I], Foam * .85f);
+            }
+            Pad.Install(Owner, Shoulder, PadName);
+        };
+        BuildFoamPad(ArthurArmFoam,  UE_ARRAY_COUNT(ArthurArmFoam),  1.2f, *FString::Printf(TEXT("ArthurArmFoam%d"),  Side));
+        // The LEGS foam pad is no longer built here on the shoulder: it is the
+        // ACTUATED second-reflex surface, so it is built after the leg pivots
+        // exist and parented to them (with an embedded carbon spar) — see below.
     };
 
-    // ---- Body: gearbox thorax + tapering abdomen. ----
+    // ---- Body: closed fuselage lofted from the SVG side + top profiles. ----
+    // The side silhouette gives the dorsal (back, +Z) and ventral (belly, -Z)
+    // profile; the top planform gives the half-width (Y). Lofted into 6-sided
+    // elliptical rings exactly like the head loft below — a smooth leather
+    // fuselage with a deep chest tapering to the tail, replacing the Fold.
     FShardMesh Body;
     Body.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
-    Body.Fold({15,0,0},{0,9,7},{-40,0,8},{0,-9,7},4,Hide);            // thorax (gearbox housing)
-    Body.Fold({-25,0,2},{-34,6,3},{-75,0,1},{-34,-6,3},2,HideLight);  // abdomen seg 1
-    Body.Fold({-55,0,1},{-62,4,0},{-105,0,-1},{-62,-4,0},1,Hide);     // abdomen seg 2
-    Body.Fold({-90,0,0},{-96,2,-2},{-125,0,-3},{-96,-2,-2},0,HideLight);// abdomen point
+    const int32 BodyRings = UE_ARRAY_COUNT(ArthurBodyStn);
+    const int32 BodyPPR = 6;
+    TArray<TArray<FVector>> BRing; BRing.SetNum(BodyRings);
+    for (int32 r = 0; r < BodyRings; ++r)
+    {
+        const float zc = (ArthurBodyStn[r].Y + ArthurBodyStn[r].Z) * 0.5f;
+        const float rz = (ArthurBodyStn[r].Y - ArthurBodyStn[r].Z) * 0.5f;
+        const float ry = ArthurBodyStn[r].W;
+        BRing[r].SetNum(BodyPPR);
+        for (int32 k = 0; k < BodyPPR; ++k)
+        {
+            const float ang = FMath::DegreesToRadians(60.f * k);
+            BRing[r][k] = FVector(ArthurBodyStn[r].X, ry * FMath::Sin(ang), zc + rz * FMath::Cos(ang));
+        }
+    }
+    for (int32 r = 0; r + 1 < BodyRings; ++r)
+        for (int32 k = 0; k < BodyPPR; ++k)
+        {
+            const int32 k2 = (k + 1) % BodyPPR;
+            const FVector a0 = BRing[r][k],  a1 = BRing[r][k2];
+            const FVector b0 = BRing[r+1][k], b1 = BRing[r+1][k2];
+            Body.Tri(a0, a1, b0, Hide);
+            Body.Tri(a1, b1, b0, Hide);
+        }
     Body.Install(Owner, ArthurRoot, TEXT("ArthurBody"));
 
     // ---- Head on a servo-yawed neck (the "turns left/right" servo). ----
@@ -1209,23 +1331,72 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     }
     Head.Install(Owner, HeadFlip, TEXT("ArthurHead"));
 
-    // ---- Two servo legs (weight-shift pitch + aileron). ----
+    // ---- Two servo leg pivots (weight-shift pitch + aileron). ----
+    // The visible "leg" is the FOAM hind-edge pad built inside BuildWing above
+    // (ArthurLegsFoam) — the separate thigh/shin/foot mesh was a doubled
+    // duplicate and has been removed. The pivots remain as the weight-shift
+    // anchors; the actual leg motion is the deformed membrane hind edge driven
+    // per-frame by ABorn2FlapFlightPawn::UpdateArthurWingReflex.
     for (int Side : {-1, 1})
     {
         auto* Leg = Node(*FString::Printf(TEXT("ArthurLeg%d"), Side), ArthurRoot, FVector(-30.f, Side * 8.f, -6.f));
         if (Side < 0) OutLeftLeg = Leg; else OutRightLeg = Leg;
-        FShardMesh LegMesh;
-        LegMesh.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
-        // Long servo leg: thigh + shin + a webbed foot. The foot is a flat
-        // membrane fin that catches air when the leg swings sideways/up — the
-        // giant ornithopter's weight-shift pitch + aileron control surface.
-        LegMesh.Fold({0,0,0},{-8,3,-3},{-26,0,-6},{-8,-3,-3},1,HideLight);   // thigh
-        LegMesh.Fold({-20,0,-5},{-32,2,-8},{-52,0,-9},{-32,-2,-8},1,Hide);   // shin
-        LegMesh.Tri({-40,0,-8},{-58,Side*6.f,-10},{-52,0,-14},HideLight);    // webbed foot fin
-        // NOTE: the reflex is NOT a separate flap — it is the wing membrane's own
-        // inboard trailing edge, deformed each frame by the leg servos (see
-        // ABorn2FlapFlightPawn::UpdateArthurWingReflex). No extra surface here.
-        LegMesh.Install(Owner, Leg, *FString::Printf(TEXT("ArthurLegMesh%d"), Side));
+    }
+
+    // ---- Leg foam pads + carbon spar: the ACTUATED second reflex at the waist. ----
+    // Each leg carries a thin foam slab (ArthurLegsFoam) with an embedded carbon
+    // rod along its hind rail. The slab is PARENTED TO THE LEG PIVOT, so it rotates
+    // with the stick (pitch common / roll asymmetric) — it is the physical reflex
+    // surface, not a static decal. Re-based from the shoulder frame into the leg
+    // pivot's frame (shoulder @ (0,±5,16), leg @ (-30,±8,-6)) so it stays glued to
+    // the same membrane position while now hinging on the leg.
+    for (int Side : {-1, 1})
+    {
+        USceneComponent* Leg = (Side < 0) ? OutLeftLeg.Get() : OutRightLeg.Get();
+        if (!Leg) continue;
+        const float Thickness = 1.2f;
+        auto ReflexZLeg = [&](const FVector2D& P) -> float
+        {
+            const float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ArthurWaistCm));
+            const float chordFrac  = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+            return ReflexLift * reflexSpan * chordFrac;
+        };
+        const int32 Count = UE_ARRAY_COUNT(ArthurLegsFoam);
+        FShardMesh Pad;
+        Pad.MaterialPath = TEXT("/Game/Birds/M_RavenShard");
+        TArray<FVector> Top, Bot, Flat;
+        Top.Reserve(Count); Bot.Reserve(Count); Flat.Reserve(Count);
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const FVector P(ArthurLegsFoam[I].X + 30.f, Side * (ArthurLegsFoam[I].Y - 3.f), ReflexZLeg(ArthurLegsFoam[I]) + 22.f);
+            Top.Add(FVector(P.X, P.Y, P.Z + Thickness));
+            Bot.Add(FVector(P.X, P.Y, P.Z - Thickness));
+            Flat.Add(FVector(P.X, P.Y, 0.f));
+        }
+        TArray<int32> Tris;
+        Born2FlapTri::Triangulate(Flat, Tris);
+        for (int32 I = 0; I + 2 < Tris.Num(); I += 3)
+        {
+            Pad.Tri(Top[Tris[I]], Top[Tris[I+1]], Top[Tris[I+2]], Foam);
+            Pad.Tri(Bot[Tris[I]], Bot[Tris[I+1]], Bot[Tris[I+2]], Foam * .62f);
+        }
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const int32 J = (I + 1) % Count;
+            Pad.Tri(Top[I], Top[J], Bot[J], Foam * .85f);
+            Pad.Tri(Top[I], Bot[J], Bot[I], Foam * .85f);
+        }
+        // Carbon spar: a thin dark rod along the foam's long hind rail (outline
+        // points 1..12 run the chord). Drawn as a narrow vertical spar so the
+        // "foam + carbon" leg reads as a real strut, not just a soft pad.
+        const FLinearColor Carbon(.055f, .055f, .065f);
+        const int32 RailA = 1, RailB = 12;
+        const FVector CA(ArthurLegsFoam[RailA].X + 30.f, Side * (ArthurLegsFoam[RailA].Y - 3.f), ReflexZLeg(ArthurLegsFoam[RailA]) + 22.f);
+        const FVector CB(ArthurLegsFoam[RailB].X + 30.f, Side * (ArthurLegsFoam[RailB].Y - 3.f), ReflexZLeg(ArthurLegsFoam[RailB]) + 22.f);
+        const FVector UP(0.f, 0.f, 0.8f);
+        Pad.Tri(CA, CB, CB + UP, Carbon);
+        Pad.Tri(CA, CB + UP, CA + UP, Carbon);
+        Pad.Install(Owner, Leg, *FString::Printf(TEXT("ArthurLegsFoam%d"), Side));
     }
 
     // ---- Wings on flapping shoulders (root at the body origin, +16 cm up). ----

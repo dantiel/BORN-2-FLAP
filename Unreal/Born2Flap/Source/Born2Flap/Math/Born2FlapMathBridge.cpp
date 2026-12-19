@@ -84,6 +84,7 @@ bool FBorn2FlapMathBridge::Load()
         GetModelMassKgHook = &::b2f_math_get_model_mass_kg;
         SetPropulsionHook = &::b2f_math_set_propulsion;
         GetGearboxElevonsHook = &::b2f_math_get_gearbox_elevons;
+        SetVtailMixHook = &::b2f_math_set_vtail_mix;
         GetModelSolversHook = &::b2f_math_get_model_solvers;
         SetArticulationHook = &::b2f_math_set_articulation;
         GetArticulationHook = &::b2f_math_get_articulation;
@@ -181,6 +182,7 @@ bool FBorn2FlapMathBridge::Load()
     SetPropulsionHook = LoadExport<SetPropulsionFn>(LibraryHandle, TEXT("b2f_math_set_propulsion"));
     GetModelSolversHook = LoadExport<GetModelSolversFn>(LibraryHandle, TEXT("b2f_math_get_model_solvers"));
     GetGearboxElevonsHook = LoadExport<GetGearboxElevonsFn>(LibraryHandle, TEXT("b2f_math_get_gearbox_elevons"));
+    SetVtailMixHook = LoadExport<SetVtailMixFn>(LibraryHandle, TEXT("b2f_math_set_vtail_mix"));
     SetArticulationHook = LoadExport<SetArticulationFn>(LibraryHandle, TEXT("b2f_math_set_articulation"));
     GetArticulationHook = LoadExport<GetArticulationFn>(LibraryHandle, TEXT("b2f_math_get_articulation"));
     GetMassProperties = LoadExport<MassPropertiesFn>(LibraryHandle, TEXT("b2f_math_get_mass_properties"));
@@ -281,6 +283,7 @@ void FBorn2FlapMathBridge::Unload()
     SetPropulsionHook = nullptr;
     GetModelSolversHook = nullptr;
     GetGearboxElevonsHook = nullptr;
+    SetVtailMixHook = nullptr;
     SetArticulationHook = nullptr;
     GetArticulationHook = nullptr;
     GetWakeLoops = nullptr;
@@ -334,6 +337,11 @@ bool FBorn2FlapMathBridge::GetGearboxElevons(double& CommonDeg, double& Differen
     CommonDeg = Out[0];
     DifferentialDeg = Out[1];
     return true;
+}
+bool FBorn2FlapMathBridge::SetVtailMix(double AileronMix, double ElevatorMix, double RudderMix) const
+{
+    return Context && SetVtailMixHook &&
+        SetVtailMixHook(Context, AileronMix, ElevatorMix, RudderMix) != 0;
 }
 bool FBorn2FlapMathBridge::SetArticulation(uint32_t Enabled, double SpringK, double MaxFoldDeg, double EngageDeg) const
 {

@@ -292,8 +292,12 @@ rocknormal = expr(rock, 'TextureObject', texture=u.load_asset('/Game/Shiomori/Cl
 out(custom(rock, '''float3 w=pow(abs(N),4);w/=max(.0001,w.x+w.y+w.z);
 float3 a=Texture2DSample(T,TSampler,P.yz/580).rgb*w.x+Texture2DSample(T,TSampler,P.xz/580).rgb*w.y+Texture2DSample(T,TSampler,P.xy/580).rgb*w.z;
 float3 b=Texture2DSample(T,TSampler,P.yz/1900+3.7).rgb*w.x+Texture2DSample(T,TSampler,P.xz/1900+3.7).rgb*w.y+Texture2DSample(T,TSampler,P.xy/1900+3.7).rgb*w.z;
-float band=.5+.5*sin(P.z*.0018+sin(P.y*.00016)*2+sin(P.x*.00021));
-return lerp(a,b,.32)*lerp(float3(.89,.69,.52),float3(1.12,.9,.72),band);''', {'P': pos, 'N': normal, 'T': rocktex}), 'BASE_COLOR')
+float zz=P.z+16*sin(P.x*.00021)+14*sin(P.y*.00017);
+float st=frac(zz/1500.0);
+float seam=1.0-smoothstep(0.0,.05,st)*smoothstep(.16,0.0,st);
+float band=.5+.5*sin(zz*.0021+sin(P.x*.00011)*1.7);
+float3 tint=lerp(float3(.82,.62,.46),float3(1.14,.92,.74),band);
+return lerp(a,b,.34)*tint*lerp(1.0,.72,seam);''', {'P': pos, 'N': normal, 'T': rocktex}), 'BASE_COLOR')
 out(custom(rock, '''float3 w=pow(abs(N),4);w/=max(.0001,w.x+w.y+w.z);
 float3 x=Texture2DSample(T,TSampler,P.yz/580).rgb*2-1;
 float3 y=Texture2DSample(T,TSampler,P.xz/580).rgb*2-1;

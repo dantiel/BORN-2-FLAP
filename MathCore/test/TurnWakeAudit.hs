@@ -8,6 +8,8 @@ module Main (main) where
 
 import Control.Monad (forM_)
 import Text.Printf (printf)
+import System.Environment (getArgs)
+import Data.List (findIndices)
 
 import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Vehicle
@@ -15,8 +17,8 @@ import Born2Flap.Math.Vehicle
   , StripState(..), VehicleOutput(..) )
 import Born2Flap.Math.Wake ( emptyWake )
 import Born2Flap.Math.Firmware
-  ( RcChannels(..), defaultFirmwareParams, defaultRcChannels )
-import Born2Flap.Math.Servo ( defaultServoSpec, defaultBatterySpec )
+  ( RcChannels(..), FirmwareParams(..), FlightProfile(..), defaultFirmwareParams, defaultRcChannels )
+import Born2Flap.Math.Servo ( ServoState(..), servoFromNominal, defaultServoSpec, defaultBatterySpec )
 import Born2Flap.Math.Model ( kestrelModel )
 import Born2Flap.Math.FirmwareVehicle
   ( FirmwareVehicleState(..), defaultFirmwareVehicleState
@@ -72,6 +74,57 @@ run rollYaw bank r throttle wm n =
 
 main :: IO ()
 main = do
+  args <- getArgs
+  if args == ["--stroke"] then strokeAudit else wakeAudit
+
+-- Separate actual shoulder reversals from the oscillator command. Compare
+-- complete cycles after settling, with identical speed and angle of attack.
+strokeAudit :: IO ()
+strokeAudit = do
+  putStrLn "bank,half,wing,cycle,lev,Fx_N,Fup_N,Finward_N,tipBend_m,tipTwist_deg"
+  forM_ [0,30] $ \bankDeg -> do
+    let bank = bankDeg*pi/180
+        (ix,iy,iz) = airframeInertia kestrelModel 0.05 0.027
+        initial = defaultFirmwareVehicleState {fvMassFrame=Just (0.027,iy,iz)}
+        params = defaultFirmwareParams {fwFlapBaseFreqDh=41, fwVerticalMountIncidenceDeg=4,
+                   fwProfile=(fwProfile defaultFirmwareParams){profTailElevatorAngleDeg=(-9.7)}}
+        step (_,s) = stepFirmwareVehicleWithMassInertia 0.05 ix True
+                       defaultRcChannels{rcThrottle=1073,rcFreq=1516} params
+                       (servoFromNominal "kestrel" 857 1.332 20) defaultBatterySpec kestrelModel
+                       (1/240) (Vec3 (6*cos (pi/45)) 0 (-6*sin (pi/45)))
+                       (Vec3 0 0 (if bankDeg==0 then 0 else 0.5)) 30
+                       (Vec3 0 (-sin bank) (cos bank)) s
+        trace = drop 241 (iterate step (VehicleOutput zeroVec zeroVec 0 0 (-1) 0, initial))
+        samples = take 1600 trace
+        mean xs = sum xs / fromIntegral (length xs)
+        surfaceForce strip = addVec (stripLift strip) (addVec (stripPressure strip) (stripDrag strip))
+        force = foldr (addVec . surfaceForce) zeroVec
+    forM_ [("L",fvServoLeft,fvLeftStrips),("R",fvServoRight,fvRightStrips)] $ \(wing,servo,strips) -> do
+      let speeds = map (servoRateDegPerSec . servo . snd) samples
+          bottoms = map (+1) (findIndices id (zipWith (\a b -> a <= 0 && b > 0) speeds (drop 1 speeds)))
+          cycles = take 6 (zip bottoms (drop 1 bottoms))
+      if length cycles /= 6 then fail "insufficient shoulder reversals" else pure ()
+      forM_ (zip [1::Int ..] cycles) $ \(i,(a,b)) -> do
+        let cycleFrames = take (b-a) (drop a samples)
+            increasing (_,s) = servoRateDegPerSec (servo s) >= 0
+            windows = [("down",filter (not . increasing) cycleFrames),
+                       ("up",filter increasing cycleFrames),
+                       ("before-bottom",take 3 (drop (b-3) samples)),
+                       ("after-bottom",take 3 (drop a samples)),
+                       ("after-bottom-33ms",take 3 (drop (a+7) samples))]
+        if any ((/=0) . outputFlags . fst) cycleFrames then fail "rejected step in stroke audit" else pure ()
+        forM_ windows $ \(phase,frames) -> do
+          let sections = map (strips . snd) frames
+              fs = map force sections
+          if null sections then fail "missing half-stroke" else pure ()
+          printf "%.0f,%s,%s,%d,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f\n"
+            bankDeg (phase::String) (wing::String) i (mean (map (mean . map stripLevStrength) sections))
+            (mean (map vx fs)) (mean [vz f*cos bank-vy f*sin bank | f<-fs])
+            (mean [vy f*cos bank+vz f*sin bank | f<-fs])
+            (mean (map (stripBendM . last) sections)) (mean (map ((*(180/pi)) . stripTwistAero . last) sections))
+
+wakeAudit :: IO ()
+wakeAudit = do
   putStrLn "held turn: wake-model 0 (OFF) vs 2 (FULL), bank=30deg, yaw rate=0.5 rad/s"
   putStrLn "wm   Fleft  Fright  wakeL  wakeR  levL  levR  rollM   yawM"
   forM_ [0, 2] $ \wm -> do

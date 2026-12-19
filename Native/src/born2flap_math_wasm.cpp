@@ -41,7 +41,7 @@ wasmtime_func_t FnGetWakeField{}; wasmtime_func_t FnGetBodyFields{};
 wasmtime_func_t FnGetTailBend{}; wasmtime_func_t FnGetTailBendShape{};
 wasmtime_func_t FnSetPropulsion{}; wasmtime_func_t FnGetModelSolvers{};
 wasmtime_func_t FnGetGearboxElevons{}; wasmtime_func_t FnSetArticulation{};
-wasmtime_func_t FnGetArticulation{};
+wasmtime_func_t FnGetArticulation{}; wasmtime_func_t FnSetVtailMix{};
 inline bool IsValid(const wasmtime_func_t& fn) { return fn.store_id != 0; }
 void Resolve(const char* name, wasmtime_func_t* out) {
     wasmtime_extern_t ext{};
@@ -235,6 +235,7 @@ bool LoadWasm() {
     Resolve("b2f_math_set_propulsion", &FnSetPropulsion);
     Resolve("b2f_math_get_model_solvers", &FnGetModelSolvers);
     Resolve("b2f_math_get_gearbox_elevons", &FnGetGearboxElevons);
+    Resolve("b2f_math_set_vtail_mix", &FnSetVtailMix);
     Resolve("b2f_math_set_articulation", &FnSetArticulation);
     Resolve("b2f_math_get_articulation", &FnGetArticulation);
     bool ok = IsValid(FnMalloc) && IsValid(FnFree) && IsValid(FnRuntimeInit);
@@ -562,6 +563,13 @@ B2F_API int32_t b2f_math_get_gearbox_elevons(B2F_MathContext* context, double* o
     wasmtime_val_t a[2] = { VI32((int32_t)CtxPtr(context)), VI32((int32_t)p) };
     int32_t rc = CallI32(FnGetGearboxElevons, a, 2);
     PullBytes(p, out2, sizeof(o)); Free(p); return rc;
+}
+B2F_API int32_t b2f_math_set_vtail_mix(B2F_MathContext* context, double aileron_mix,
+    double elevator_mix, double rudder_mix) {
+    if (!context || !IsValid(FnSetVtailMix)) return 0;
+    wasmtime_val_t a[4] = { VI32((int32_t)CtxPtr(context)),
+        VF64(aileron_mix), VF64(elevator_mix), VF64(rudder_mix) };
+    return CallI32(FnSetVtailMix, a, 4);
 }
 B2F_API int32_t b2f_math_set_articulation(B2F_MathContext* context, uint32_t enabled,
     double spring_k, double max_fold_deg, double engage_deg) {

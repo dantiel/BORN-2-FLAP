@@ -213,6 +213,9 @@ float MenuSettingsTuningClamp(ETuningField Field, float Value)
     case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
     case ETuningField::GearboxMotor:         return FMath::Clamp(Value, 0.f, 7.f);
     case ETuningField::GearboxGearRatio:     return FMath::Clamp(Value, 2.f, 150.f);
+    case ETuningField::TailAileronMix:       return FMath::Clamp(Value, -100.f, 100.f);
+    case ETuningField::TailElevatorMix:      return FMath::Clamp(Value, -100.f, 100.f);
+    case ETuningField::TailRudderMix:        return FMath::Clamp(Value, -100.f, 100.f);
     case ETuningField::PhaseShift:           return FMath::Clamp(Value, -180.f, 180.f);
     case ETuningField::BackStrokeScale:      return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::BackCentre:           return FMath::Clamp(Value, -40.f, 40.f);
@@ -262,6 +265,9 @@ float MenuSettingsGetTuning(const FMenuSettings& S, ETuningField Field)
     case ETuningField::GearboxElevonAngle:   return S.GearboxElevonAngleDeg;
     case ETuningField::GearboxMotor:         return float(S.GearboxMotorIndex);
     case ETuningField::GearboxGearRatio:     return S.GearboxGearRatioValue;
+    case ETuningField::TailAileronMix:       return S.TailAileronMixValue;
+    case ETuningField::TailElevatorMix:      return S.TailElevatorMixValue;
+    case ETuningField::TailRudderMix:        return S.TailRudderMixValue;
     case ETuningField::PhaseShift:           return float(S.Tuning.phase_shift_deg);
     case ETuningField::BackStrokeScale:      return float(S.Tuning.back_stroke_scale);
     case ETuningField::BackCentre:           return float(S.Tuning.back_centre_deg);
@@ -313,6 +319,9 @@ void MenuSettingsSetTuning(FMenuSettings& S, ETuningField Field, float Value)
     case ETuningField::GearboxElevonAngle:   S.GearboxElevonAngleDeg = Value; break;
     case ETuningField::GearboxMotor:         S.GearboxMotorIndex = FMath::RoundToInt(Value); break;
     case ETuningField::GearboxGearRatio:     S.GearboxGearRatioValue = Value; break;
+    case ETuningField::TailAileronMix:       S.TailAileronMixValue = Value; break;
+    case ETuningField::TailElevatorMix:      S.TailElevatorMixValue = Value; break;
+    case ETuningField::TailRudderMix:        S.TailRudderMixValue = Value; break;
     case ETuningField::PhaseShift:           S.Tuning.phase_shift_deg = Value; break;
     case ETuningField::BackStrokeScale:      S.Tuning.back_stroke_scale = Value; break;
     case ETuningField::BackCentre:           S.Tuning.back_centre_deg = Value; break;
@@ -354,6 +363,9 @@ void MenuSettingsResetTuningForModel(FMenuSettings& S, int32 Model)
     S.GearboxElevonAngleDeg = 0.0f;
     S.GearboxMotorIndex = 1;
     S.GearboxGearRatioValue = 8.0f;
+    S.TailAileronMixValue = 40.0f;
+    S.TailElevatorMixValue = 55.0f;
+    S.TailRudderMixValue = 100.0f;
     MenuSettingsProfileDefaults(S, Model, MenuSettingsSelectedProfile(S, Model), S.Tuning, S.BodyMassKg, S.CgOffsetMm);
     PreserveControlFields(ControlBackup, S.Tuning);
 }
@@ -375,6 +387,9 @@ void MenuSettingsLoadModelProfile(FMenuSettings& S, int32 Model)
     S.GearboxElevonAngleDeg = 0.0f;
     S.GearboxMotorIndex = 1;
     S.GearboxGearRatioValue = 8.0f;
+    S.TailAileronMixValue = 40.0f;
+    S.TailElevatorMixValue = 55.0f;
+    S.TailRudderMixValue = 100.0f;
     const FString Path = PreferencesPath();
     FConfigFile Config;
     Config.Read(Path);

@@ -137,6 +137,8 @@ data SparInventory = SparInventory
   , siMembraneGJ    :: !Double  -- ^ tensioned-membrane baseline torsional stiffness [N·m²]
   , siBraceScale    :: !Double  -- ^ braced arm-wing torsional calibration
   , siDampingRatio  :: !Double  -- ^ modal damping ratio of the bend/twist modes (carbon film ~0.02, foam ~0.05)
+  , siRootRigidFrac :: !Double  -- ^ span fraction [0..1] rigidly attached at the waist: inboard twist suppressed
+  , siRootRigidGain :: !Double  -- ^ twist-stiffness multiplier inboard of the waist attachment (1 = none)
   , siSpars         :: ![Spar]  -- ^ the spars (main + braces), any number
   } deriving stock (Eq, Show)
 
@@ -172,6 +174,8 @@ kestrelSpars = SparInventory
     , siMembraneGJ    = 1.0e-2
     , siBraceScale    = 0.4
     , siDampingRatio  = 0.095  -- damped recoil: alive but flutter-resistant with the softer springs
+    , siRootRigidFrac = 0.0    -- no waist attachment (bird wing braces the section instead)
+    , siRootRigidGain = 1.0
   , siSpars         = kestrelSparList
   }
 
@@ -261,11 +265,18 @@ sparBraceGJ inv s =
 -- the hand wing washes out under the nose-down pitching moment without folding.
 sparTwistGJSpanwise :: SparInventory -> Double -> Double
 sparTwistGJSpanwise inv frac =
-  siTwistScale inv *
-    ( siMembraneGJ inv
-    + sum [ sparTorsionGJ inv (spDiameter s) | s <- mainSpars inv, sparActiveAt s frac ]
-    + siBraceScale inv * sum [ sparBraceGJ inv s | s <- braceSpars inv, sparActiveAt s frac ]
-    )
+  let base = siTwistScale inv *
+        ( siMembraneGJ inv
+        + sum [ sparTorsionGJ inv (spDiameter s) | s <- mainSpars inv, sparActiveAt s frac ]
+        + siBraceScale inv * sum [ sparBraceGJ inv s | s <- braceSpars inv, sparActiveAt s frac ]
+        )
+      -- Pterosaur waist attachment: inboard of the waist the membrane is
+      -- anchored at the body AND the waist, so that section is rigidly held and
+      -- cannot twist. The gain suppresses inboard torsion so the twist mode stays
+      -- flat there and concentrates outboard (free hind edge, held only at the
+      -- knee/ankle).
+      rigidGain = if frac < siRootRigidFrac inv then siRootRigidGain inv else 1.0
+  in rigidGain * base
 
 -- | Bird armwing (inboard inner wing): root-anchored main spar + the braces.
 -- Stiff in bending, moderately stiff in torsion (the diagonal + mid-chord
@@ -381,7 +392,7 @@ integrateFlapBeam forces stiffnesses dr
             [ (forces !! j) * (fromIntegral (j - i) * dr)
             | j <- [i .. n - 1] ]
           curvatures =
-            [ momentAt i / max 1.0e-6 (stiffnesses !! i) | i <- [0 .. n - 1] ]
+            [ momentAt i / max 1.0e-12 (stiffnesses !! i) | i <- [0 .. n - 1] ]
           -- Integrate curvature → slope, then slope → deflection.
           slopes = scanl (\slope kappa -> slope + kappa * dr) 0 curvatures
           deflections = scanl (\w slope -> w + slope * dr) 0 (take n slopes)
@@ -399,7 +410,7 @@ integrateTwist torques stiffnesses dr
       let n = length torques
           torqueAt i = sum [ torques !! j | j <- [i .. n - 1] ]
           twistRates =
-            [ torqueAt i / max 1.0e-6 (stiffnesses !! i) | i <- [0 .. n - 1] ]
+            [ torqueAt i / max 1.0e-12 (stiffnesses !! i) | i <- [0 .. n - 1] ]
           twists = scanl (\phi rate -> phi + rate * dr) 0 twistRates
       in take n twists
 

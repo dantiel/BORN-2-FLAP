@@ -13,6 +13,7 @@ module Born2Flap.Math.Vehicle
   , StripResult(..)
   , stripCount
   , wristFoldFraction
+  , handWingAeroLoad
   , foldBlend
   , wingRootHeight
   , airDensity
@@ -42,7 +43,7 @@ module Born2Flap.Math.Vehicle
   , radians
   ) where
 
-import Data.List (zipWith4)
+import Data.List (foldl', zipWith4)
 
 import Born2Flap.Math.RollDynamics (solveImplicitSystem)
 import Born2Flap.Math.LiftField
@@ -73,6 +74,17 @@ circulationLiftEfficiency = 0.94
 -- Shared membrane/plate skin friction in glide and powered flight.
 surfaceSkinCd :: Double
 surfaceSkinCd = 0.009
+
+-- Tangential skin friction follows the local flow over the membrane. In a
+-- shallow sideslip its spanwise component is linear in slip at forward speed.
+-- The extra resistance of ribs and separated flow is quadratic in crossflow.
+membraneShear :: Double -> Double -> Double -> Double -> Vec3 -> Vec3 -> Vec3
+membraneShear area separation chordSpeed spanSpeed chordAxis spanAxis =
+  let tangent = addVec (scaleVec chordSpeed chordAxis) (scaleVec spanSpeed spanAxis)
+      skin = scaleVec (surfaceSkinCd * sqrt (chordSpeed*chordSpeed + spanSpeed*spanSpeed)) tangent
+      edgeCd = 0.02 - surfaceSkinCd + 0.12 * separation
+      edge = scaleVec (edgeCd * abs spanSpeed * spanSpeed) spanAxis
+  in scaleVec (-0.5 * airDensity * area) (addVec skin edge)
 
 -- Separated-flow streamwise drag increment. A stalled wing sheds its leading-
 -- edge suction and builds pressure resistance that acts AGAINST the in-plane
@@ -242,14 +254,40 @@ rotationalLiftCoefficient = 1.6
 
 -- Small-load slope of the bounded leading-edge vortex increment in Cl.
 levGainMax :: Double
-levGainMax = 2.7
+levGainMax = 1.95
+
+-- Peak added section Cl on a fully developed LEV. The normalized tanh
+-- preserves the specified small-load slope as the high-load limit changes.
+levPeakCl :: Double
+levPeakCl = 1.50
 
 -- A leading-edge vortex adds a bounded increment to the section circulation.
 -- Near zero load the slope is continuous through either sign of incidence.
 sectionCirculation :: Double -> Double -> Double -> Double
 sectionCirculation attached separated strength =
-  (1 - separated) * (attached + strength * tanh (levGainMax * attached))
+  (1 - separated) * (attached + strength * levPeakCl * tanh (levGainMax * attached / levPeakCl))
     + separated * stalledClFraction * attached
+
+-- Local incidence includes wake and body rotation. Only increasing load
+-- feeds the rate-driven vortex. A vortex shed at a change of suction side
+-- cannot supply circulation on the opposite face of the membrane.
+sectionLev :: Bool -> Double -> Double -> Double -> Double -> Double -> Double
+           -> Double -> StripState -> Double
+sectionLev unsteady dt chord speed spanVelocity alpha alphaRate stallAngle old =
+  let u = max 0.5 speed
+      loadingRate = max 0 (signum alpha * alphaRate)
+      static = clamp 0 1 ((abs alpha - 0.60*stallAngle) / (0.50*stallAngle))
+      dynamic = clamp 0 1 (1.5 * chord * loadingRate / u)
+      spanFraction = abs spanVelocity / max 0.5 (sqrt (speed*speed + spanVelocity*spanVelocity))
+      -- Crossflow feeds the attached vortex most effectively while the
+      -- incidence is building. Keep both contributions bounded by unity.
+      crossflow = spanFraction * (1 + dynamic*(1-spanFraction)) * min 1 (abs alpha / stallAngle)
+      base = max static dynamic
+      target = base + (1-base)*crossflow
+      oldAlpha = stripPreviousAlpha old - zeroLiftAngle (stripCamber old)
+      held = if oldAlpha * alpha > 0 then stripLevStrength old else 0
+      tau = if target > held then 0.010 else clamp 0.020 0.140 (2*chord / u)
+  in if unsteady then relaxCamber dt tau held target else target
 
 levSeparationSuppression :: Double
 levSeparationSuppression = 0.92
@@ -608,6 +646,35 @@ prepareWingGeom n side stroke wp =
        hingeAxis (cos u) (sin u) sweep0 (cos sweep0) (sin sweep0)
        (servoPitchRad + wingPitchRad) (cos mountRad * cos servoPitchRad)
 
+-- Project the solved strip wrench onto the actual wrist hinge. A downward
+-- force can fold the hand wing further. A force along the hinge has no leverage.
+handWingAeroLoad :: WingModel -> Double -> Double -> [StripResult] -> (Double, Double)
+handWingAeroLoad model side stroke results =
+  let wing = wmWing model
+      stations = wmStations model
+      wg = prepareWingGeom (length stations) side stroke wing
+      shoulderRotate = rotateByCosSin (wgCosU wg) (wgSinU wg) (wgHingeAxis wg)
+      axisUp = shoulderRotate (Vec3 side 0 0)
+      root = Vec3 (wgMountX wg) 0 (wgRootHeight wg)
+      liftSlope = finiteWingLiftSlope (shapeAspectRatio wing)
+      load station result =
+        let spanRest = rotateX (side * spanDihed station) (Vec3 (negate (wgSinSweep0 wg)) (side * wgCosSweep0 wg) 0)
+            wrist = addVec root (shoulderRotate (scaleVec (wgWristRadius wg) spanRest))
+            atWrist = addVec (resultMoment result) (scaleVec (-1) (crossVec wrist (resultForce result)))
+            blend = foldBlend (spanFraction station)
+            (position, chordAxis, _, normal, flow, _) = resultFrame result
+            lever = addVec position (scaleVec (-1) wrist)
+            arm = blend * dotVector normal (crossVec axisUp lever)
+            u = abs (dotVector chordAxis flow)
+            w = abs (dotVector normal flow)
+            attached = 1 - stripSeparation (resultState result)
+            -- Moving the wrist changes each patch's normal velocity by arm*rate.
+            -- Linearize its lift and broadside pressure about the solved airflow.
+            resistance = 0.5 * airDensity * spanChord station * wgDr wg
+                       * (liftSlope*u*attached + 2*surfacePressureCp*w) * arm*arm
+        in (blend * dotVector axisUp atWrist, resistance)
+  in foldl' (\(!m,!c) (dm,dc) -> (m+dm,c+dc)) (0,0) (zipWith load stations results)
+
 prepareStripGeom :: WingGeom -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> SpanStation -> StripGeom
 prepareStripGeom wg side stroke incidenceRad camberBias reflexBias foldRad washoutMount station =
   let fraction = spanFraction station
@@ -720,20 +787,7 @@ stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates 
                                              (clamp01 (stripSeparation old)) (clamp01 target)
              in relaxedSep
         else clamp 0 1 target
-      levStatic = clamp 0 1 ((abs alphaEff - 0.60 * stallAngle) / (0.50 * stallAngle))
-      levDynamic = clamp 0 1 (abs (sgChord sg * alphaRate) / (1.0 * max 0.5 safeSpeed))
-      -- The effective incidence and its rate already include wake encounters.
-      -- Spanwise flow transports vorticity along a loaded leading edge.
-      -- Use local crossflow and incidence so a rigid bank in still air adds
-      -- nothing until the wing actually sees a different relative wind.
-      spanFractionFlow = abs spanVelocity / max 0.5 (sqrt (planarSpeed*planarSpeed + spanVelocity*spanVelocity))
-      levCrossflow = spanFractionFlow * min 1 (abs alphaEff / stallAngle)
-      levBase = max levStatic levDynamic
-      levTarget = levBase + (1 - levBase) * levCrossflow
-      levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.010 else 0.280)
-      lev = if wagnerOn
-        then clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
-        else levTarget
+      lev = sectionLev wagnerOn dt (sgChord sg) planarSpeed spanVelocity alphaEff alphaRate stallAngle old
       effectiveAspect = aspectRatio * (1 + groundEffectAspectGain * ge)
       liftSlope = finiteWingLiftSlope effectiveAspect
       attachedCl = clamp (-1.9) 1.9 (liftSlope * alphaEff)
@@ -750,7 +804,10 @@ stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates 
       sectionPitchRate = -side * dot sectionOmega spanAxis
       rotationalCl = clamp (-0.65) 0.65 (rotationalLiftCoefficient * sgChord sg * sectionPitchRate / safeSpeed)
       forceSeparation = if implicitLoads then stripSeparation old else sepLag
-      levStrengthFrozen = if implicitLoads then stripLevStrength old else lev
+      levStrengthFrozen
+        | not implicitLoads = lev
+        | (stripPreviousAlpha old - zeroLiftAngle camberPrev) * circClForce > 0 = stripLevStrength old
+        | otherwise = 0
       effSeparation = forceSeparation * (1 - levSeparationSuppression * levStrengthFrozen)
       circulatoryCl = sectionCirculation circClForce effSeparation levStrengthFrozen
       cl = circulatoryCl + rotationalCl
@@ -768,8 +825,7 @@ stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates 
       resolvedCd = max 0 (-cl * dotVector liftDir localWake
                           / max 0.5 (magnitude (addVec sectionVelocity localWake)))
       inducedCd = max 0 (cl * wakeCl / (pi * max 0.01 effectiveAspect) - resolvedCd)
-      cd = surfaceSkinCd + inducedCd + separatedDragCd * forceSeparation
-      sideCd = 0.02 + 0.12 * forceSeparation
+      cd = inducedCd + separatedDragCd * forceSeparation
       area = sgChord sg * wgDr wg
       q = 0.5 * airDensity * planarSpeed * planarSpeed
       -- The three-dimensional lift direction projects force onto each body axis.
@@ -779,13 +835,13 @@ stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates 
                    (crossVec sectionVelocity (scaleVec side spanAxis))
       profileDrag = scaleVec (-drag / safeSpeed)
                       (addVec (scaleVec chordVelocity chordAxis) (scaleVec normalVelocity normal))
-      spanDrag = scaleVec (-0.5 * airDensity * area * sideCd * abs spanVelocity * spanVelocity) spanAxis
+      shear = membraneShear area forceSeparation chordVelocity spanVelocity chordAxis spanAxis
       oldPatch = stripPressureField old
       pressureGradient = (sgChord sg) * dot (crossVec sectionOmega chordAxis) normal
       (pressureMagnitude, pressureMoment) = chordPressure area (sgChord sg) normalVelocity pressureGradient
       quadraticPressure = scaleVec pressureMagnitude normal
       pressureCouple = scaleVec pressureMoment (crossVec chordAxis normal)
-      force = addVec quadraticPressure (addVec liftPart (addVec profileDrag spanDrag))
+      force = addVec quadraticPressure (addVec liftPart (addVec profileDrag shear))
       nextLoad = fieldLoad oldPatch + (1-exp(-dt/0.15))
                    * (magnitude liftPart + magnitude quadraticPressure - fieldLoad oldPatch)
       nextPatch = PressureField zeroVec (transportVector dt rates normal) nextLoad
@@ -799,7 +855,7 @@ stepStripMotion wg sg aspectRatio implicitLoads aeroDetail side input old rates 
         (crossVec (addVec position (scaleVec (-1) leadingEdge)) force) sectionCouple)
       moment = addVec (crossVec position force) sectionCouple
       power = negate (dot force flapVelocity + dot sectionCouple flapOmega)
-      dragDiag = addVec profileDrag spanDrag
+      dragDiag = addVec profileDrag shear
       pressureDiag = addVec force (scaleVec (-1) (addVec liftPart dragDiag))
       next = old { stripSeparation = sepLag, stripPreviousAlpha = alpha
                  , stripPreviousNormalVelocity = normalVelocity, stripLevStrength = lev
@@ -991,27 +1047,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       tau = if separating then 0.075 else 0.045
       UnitInterval relaxed = relaxSeparation (Seconds dt) (Seconds tau)
                                (clamp01 (stripSeparation old)) (clamp01 target)
-      -- Continuous LEV strength (0..1). A flapping wing's leading-edge vortex
-      -- is NOT a lift-killer: it pins to the leading edge and sustains
-      -- circulation beyond static stall. Two drivers, combined as a max so
-      -- either lights the vortex:
-      --   * static  -- |alphaEff| relative to stall (0 low, 1 at/above stall)
-      --   * dynamic -- unsteady pitch/flap rate (forms even below static stall
-      --     when the wing whips through incidence)
-      -- Forms FAST (~1 chord of travel) and relaxes slower, so a passing
-      -- stroke leaves a vortex that re-energises the next one.
-      levStatic = clamp 0 1 ((abs alphaEff - 0.60 * stallAngle) / (0.50 * stallAngle))
-      levDynamic = clamp 0 1 (abs (chord * alphaRate) / (1.0 * max 0.5 safeSpeed))
-      -- The effective incidence and its rate already include wake encounters.
-      -- Spanwise flow transports vorticity along a loaded leading edge.
-      -- Use local crossflow and incidence so a rigid bank in still air adds
-      -- nothing until the wing actually sees a different relative wind.
-      spanFractionFlow = abs spanVelocity / max 0.5 (sqrt (planarSpeed*planarSpeed + spanVelocity*spanVelocity))
-      levCrossflow = spanFractionFlow * min 1 (abs alphaEff / stallAngle)
-      levBase = max levStatic levDynamic
-      levTarget = levBase + (1 - levBase) * levCrossflow
-      levRelax = 1 - exp (-dt / if levTarget > stripLevStrength old then 0.010 else 0.280)
-      lev = clamp 0 1 (stripLevStrength old + levRelax * (levTarget - stripLevStrength old))
+      lev = sectionLev True dt chord planarSpeed spanVelocity alphaEff alphaRate stallAngle old
       -- Finite-aspect-ratio lift slope (Helmbold): a 3D wing of aspect ratio
       -- AR reaches 2Ï€Â·AR/(AR+2), not the 2D thin-airfoil 2Ï€. The missing part
       -- is the induced downwash â€” the same downwash charged again below as
@@ -1055,7 +1091,10 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- Updating its discrete vortex gate at each trial velocity can leave no
       -- root at all. Advance that memory once in `next` after convergence.
       forceSeparation = if implicitLoads then stripSeparation old else relaxed
-      levStrengthFrozen = if implicitLoads then stripLevStrength old else lev
+      levStrengthFrozen
+        | not implicitLoads = lev
+        | (stripPreviousAlpha old - zeroLiftAngle camberPrev) * circClForce > 0 = stripLevStrength old
+        | otherwise = 0
       -- The LEV delays separation and contributes additional circulation.
       effSeparation = forceSeparation * (1 - levSeparationSuppression * levStrengthFrozen)
       circulatoryCl = sectionCirculation circClForce effSeparation levStrengthFrozen
@@ -1078,14 +1117,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- Skin friction and circulation drag are distinct from broadside
       -- pressure. Pressure reacts immediately to normal motion; stall memory
       -- must not make a newly rotating wing transparent to air.
-      cd = surfaceSkinCd + inducedCd + separatedDragCd * forceSeparation
-      -- Effective edge/membrane crossflow coefficient; shared by glide and flap.
-      -- Attached spanwise flow over a thin plate is tangential: skin-level
-      -- resistance (0.008) plus a margin for sweep/edge/corrugation effects.
-      -- The separated increment is broadside (stalled plate), physically much
-      -- larger. The attached value is the wing's sideslip/yaw-damping
-      -- contribution; keeping it low keeps yaw agile.
-      sideCd = 0.02 + 0.12 * forceSeparation
+      cd = inducedCd + separatedDragCd * forceSeparation
       area = chord * dr
       q = 0.5 * airDensity * planarSpeed * planarSpeed
       -- The three-dimensional lift direction projects force onto each body axis.
@@ -1101,7 +1133,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
                    (crossVec sectionVelocity (scaleVec side spanAxis))
       profileDrag = scaleVec (-drag / safeSpeed)
                       (addVec (scaleVec chordVelocity chordAxis) (scaleVec normalVelocity normal))
-      spanDrag = scaleVec (-0.5 * airDensity * area * sideCd * abs spanVelocity * spanVelocity) spanAxis
+      shear = membraneShear area forceSeparation chordVelocity spanVelocity chordAxis spanAxis
       -- Every strip sees complete local flow in glide and flap. No cross-wing
       -- positional spring: air does not retain a fixed bank/support plane.
       -- Non-circulatory added-air inertia is in the coupled mass solve.
@@ -1120,7 +1152,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- Pure aerodynamic lift, no position-based modulation: a held
       -- differential must roll the bird through the wings' real tilted lift
       -- vectors, never through an invented counter-rotation gain.
-      force = addVec quadraticPressure (addVec liftPart (addVec profileDrag spanDrag))
+      force = addVec quadraticPressure (addVec liftPart (addVec profileDrag shear))
       aeroForce = force
       nextLoad = fieldLoad oldPatch + (1-exp(-dt/0.15))
                    * (magnitude liftPart + magnitude quadraticPressure - fieldLoad oldPatch)
@@ -1160,7 +1192,7 @@ stepStripPreparedMotion station aspectRatio implicitLoads _phaseRate _flapping s
       -- solver and the host must see the full signed power to audit the
       -- energy balance of the whole system.
       power = negate (dot force flapVelocity + dot sectionCouple flapOmega)
-      dragDiag = addVec profileDrag spanDrag
+      dragDiag = addVec profileDrag shear
       -- The diagnostic decomposition must reconstruct the TOTAL force exactly
       -- (lift + drag + pressure): pressure carries the residuals.
       pressureDiag = addVec force (scaleVec (-1) (addVec liftPart dragDiag))
@@ -1184,11 +1216,12 @@ transportSeparation _side input spanM sweeps results = zipWith3 update [0 ..] sw
     separationAt i = stripSeparation . resultState $ results !! clampInt 0 (count - 1) i
     update i sweep result =
       let speed = max 0.05 (magnitude (bodyVelocityMS input))
-          -- Strip indices always run root-to-tip, on both wings. Signed sweep therefore
-          -- determines transport direction without an additional world-side sign.
+          -- Strip indices run root-to-tip. Crossflow follows the leading edge:
+          -- back-sweep (sweep>0) carries separated flow OUTBOARD (toward the tip),
+          -- forward-sweep (sweep<0) carries it INBOARD (toward the root/legs).
           crossSpeed = unMetresPerSecond (crossflowBaseline 0.32 (Radians sweep)
                            (MetresPerSecond speed))
-          upstream = if crossSpeed >= 0 then i - 1 else i + 1
+          upstream = if crossSpeed >= 0 then i + 1 else i - 1
           current = separationAt i
           courant = clamp 0 0.45 (abs crossSpeed * dt / dr)
           advected = 0.75 * courant * (separationAt upstream - current)
@@ -1246,7 +1279,7 @@ prepareStructure side stroke phaseRate input table wp stations old =
       qb0 = stripBendM tip; qt0 = stripTwistAero tip
       vb0 = stripBendRateMS tip; vt0 = stripTwistRateRadS tip
       bendLimit = 0.30 * wsSpanM wp
-      twistLimit = radians 90
+      twistLimit = radians 140
       position limit q v = clamp (-limit) limit (q + dt*v)
       -- Position and velocity describe the same motion. Limit the restoring
       -- spring through its force law, so a held deflection survives substeps.
@@ -1279,7 +1312,7 @@ prepareStructure side stroke phaseRate input table wp stations old =
             flapTwistLoad = etFlapTwistGain table * twistK * phaseRate
             ft=dotList twistShape (map resultSectionMoment rs) + flapTwistLoad
             rb=bendMass*(vb-vb0)+crossMass*(vt-vt0)+dt*(cb*vb+spring bendK (bendLimit/3) (position bendLimit qb0 vb)-fb)
-            rt=crossMass*(vb-vb0)+twistMass*(vt-vt0)+dt*(ct*vt+spring twistK (twistLimit/8) (position twistLimit qt0 vt)-ft)
+            rt=crossMass*(vb-vb0)+twistMass*(vt-vt0)+dt*(ct*vt+spring twistK (twistLimit/2) (position twistLimit qt0 vt)-ft)
         in (stop bendLimit qb0 vb (rb/max 1e-12 bendMass),
             stop twistLimit qt0 vt (rt/max 1e-12 twistMass))
       finish r =

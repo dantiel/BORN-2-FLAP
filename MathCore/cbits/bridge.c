@@ -406,6 +406,11 @@ B2F_EXPORT HsInt32 b2f_math_get_gearbox_elevons(HsPtr context, HsPtr output) {
     return hs_b2f_math_get_gearbox_elevons(context, output);
 }
 
+extern HsInt32 hs_b2f_math_set_vtail_mix(HsPtr context, HsDouble aileron_mix, HsDouble elevator_mix, HsDouble rudder_mix);
+B2F_EXPORT HsInt32 b2f_math_set_vtail_mix(HsPtr context, HsDouble aileron_mix, HsDouble elevator_mix, HsDouble rudder_mix) {
+    return hs_b2f_math_set_vtail_mix(context, aileron_mix, elevator_mix, rudder_mix);
+}
+
 extern HsInt32 hs_b2f_math_set_articulation(HsPtr context, HsWord32 enabled, HsDouble spring_k, HsDouble max_fold_deg, HsDouble engage_deg);
 B2F_EXPORT HsInt32 b2f_math_set_articulation(HsPtr context, HsWord32 enabled, HsDouble spring_k, HsDouble max_fold_deg, HsDouble engage_deg) {
     return hs_b2f_math_set_articulation(context, enabled, spring_k, max_fold_deg, engage_deg);

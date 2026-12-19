@@ -383,6 +383,16 @@ main = do
       wingI = shapeFlapInertia referenceWingMassKg airDensity defaultBirdWing
   if leftTorque == 2 && rightTorque == 2 then pure ()
     else fail "mirrored flap hinges must project signed X torque, ignoring pitch torque"
+  let wristLoad side force =
+        let stationLoad station =
+              let point = Vec3 0 (side * (wsShoulderM base + spanFraction station * wsSpanM base)) (wsRootHeightM base)
+              in (strip (crossVec point force)) { resultForce = force }
+        in fst (handWingAeroLoad kestrelModel side 0 (map stationLoad (wmStations kestrelModel)))
+      wristUp = wristLoad 1 (Vec3 0 0 1)
+  if wristUp > 0 && abs (wristUp - wristLoad (-1) (Vec3 0 0 1)) < 1e-10
+       && abs (wristUp + wristLoad 1 (Vec3 0 0 (-1))) < 1e-10
+       && abs (wristLoad 1 (Vec3 1 0 0)) < 1e-10
+    then pure () else fail "wrist load must be signed, mirror symmetric and zero for force along its hinge"
   -- Internal compliance cannot erase the external moment at the hinge.
   let unloadedStrip = emptyStrip { stripSpringLoad = 0 }
       easedTorque = hingeTorque (-1) [StripResult unloadedStrip (Vec3 0 0 1) (Vec3 (-2) 90 0) (Vec3 0 0 1) 0 0 0 (zeroVec,zeroVec,zeroVec,zeroVec,zeroVec,zeroVec)]
@@ -918,6 +928,16 @@ main = do
            && magnitude (addVec f (Vec3 (-x g) (-y g) (z g))) < 1e-7
   if all checkAero [(a,r,i,v) | a<-[-0.6,0,0.6],r<-[-8,0,8],i<-[-0.25,0,0.25],v<-[-2,0,2]]
     then pure () else fail "surface forces must dissipate relative-flow energy and reflect for inverted geometry"
+  -- At the same below-stall incidence, increasing load can form a vortex.
+  -- Unloading and a suction-side reversal must not reassign the old vortex.
+  let levAfter previous strength =
+        let history = replicate stripCount (emptyStrip {stripPreviousAlpha=previous,stripLevStrength=strength})
+            steadyFlow = flow {bodyVelocityMS=Vec3 8 0 0,bodyRatesRadS=zeroVec}
+            loads = wingLoadsWithStroke True 1 0 0 0 steadyFlow flatModel 0.04 history
+        in map (stripLevStrength . resultState) loads
+  if and (zipWith (>) (levAfter 0.01 0) (levAfter 0.07 0))
+     && and (zipWith (>) (levAfter 0.04 0.8) (levAfter (-0.04) 0.8))
+    then pure () else fail "LEV growth must respect loading direction and suction-side reversal"
   -- A banked section in the correspondingly rotated apparent wind must
   -- produce the rotated force, including its lateral component. This checks
   -- a physical change of frame, independently of a force-direction formula.

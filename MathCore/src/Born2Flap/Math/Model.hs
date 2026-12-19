@@ -92,34 +92,12 @@ withWingCamberBias requested model =
 kestrelModel :: WingModel
 kestrelModel = mkWingModel "kestrel" kestrelMembraneWing flightSpars 0.050
   where
-    -- Effective skin/brace calibration (not measured carbon material values).
-    -- Increase load-dependent bending without lengthening the carbon rods.
-    -- User-requested torsional spring (recoil) scale 16.8: 4x stiffer than
-    -- the old 4.2. Stiffening holds the downstroke airfoil posture under
-    -- load (pronation -2.3deg vs -6.3deg at cruise): downstroke thrust ~+60%,
-    -- small-wing drag brake removed in differential-amplitude flapping.
-    -- Upper sweet-spot bound per TwistBoostAudit; beyond ~25 the elastic
-    -- twist (and thus the visible recoil) vanishes.
-    -- Bending: 3.6 -> 4.8 (+33% EI). The old 3.6 let the spars flex too much;
-    -- 4.8 is the stiffness scale only — the rods and geometry are unchanged.
-    -- Twist: 16.8 -> 8.4 -> 6.8 -> 5.44. The 4x spring was the right thrust
-    -- lever, but it suppressed the elastic washout to ~2 deg tip (6 m/s audit)
-    -- — the wing read as stiff in flight and on screen. 8.4 (2x the original
-    -- 4.2) restored ~3.8 deg of live washout; the stiffer carbon recoil spring
-    -- (glassfibre -> carbon) firmed the wings further, so twist is relaxed in
-    -- stages (6.8, then a further 20% to 5.44) for more elastic washout.
-    -- Bend 5.4 -> 4.8 is the stiffness scale only — the rods and geometry are
-    -- unchanged. Bend is intentionally stiffened 10% (4.8 -> 5.28) so the wing
-    -- flexes LESS, while twist gets MORE elastic washout.
-    -- Keep the main spar's arc restrained while letting the membrane rotate
-    -- around it: +25% bending stiffness, -20% torsional stiffness. These are
-    -- independent material gains; forces and inertia receive no extra boost.
-    -- flightSpars is the single canonical inventory: every kestrel-family bird
-    -- (kestrel, raven, prototype, kestrel-light, turtle, articulated, gearbox,
-    -- pterosaur) derives from kestrelSpars, which now carries the ONE global
-    -- carbon calibration (siBendScale / siTwistScale) plus the correct physical
-    -- rod diameters in kestrelSparList. No per-model bend/twist override.
+    -- Common Kestrel membrane calibration. Retain the rod geometry and mass.
     flightSpars = kestrelSpars
+      { siBendScale = 1.09 * siBendScale kestrelSpars
+      , siTwistScale = 1.09 * siTwistScale kestrelSpars
+      , siDampingRatio = 1.10 * siDampingRatio kestrelSpars }
+
 
 -- Matches the current native KestrelMeshScale and KestrelScale. Shoulder
 -- placement is (3, +/-1, 2) cm; it is not scaled by the renderer.
@@ -566,10 +544,12 @@ arthurWing = defaultBirdWing
 -- | Arthurdactylus spar inventory (very soft, membrane-like giant wing).
 arthurSpars :: SparInventory
 arthurSpars = kestrelSpars
-  { siBendScale = 0.009   -- bend more: deep membrane flex during the power stroke
-  , siTwistScale = 0.00008 -- twist MUCH more: near-free spanwise torsion (further softened)
-  , siMembraneGJ = 4e-6   -- membrane torsion essentially free (further softened)
+  { siBendScale = 1.7e-4   -- near-free bending
+  , siTwistScale = 3e-8    -- 3x more: single-finger wing, nothing resists torsion
+  , siMembraneGJ = 1.5e-9  -- 3x more: fully free membrane torsion
   , siDampingRatio = 0.07 -- membrane damping: damp the free-TE twist limit cycle (anti-bounce)
+  , siRootRigidFrac = 0.40  -- attached at the WAIST: inboard section rigid, no twist
+  , siRootRigidGain = 200   -- inboard ~200x stiffer -> unmovable built-in reflex
   , siSpars = arthurSparList
   }
 

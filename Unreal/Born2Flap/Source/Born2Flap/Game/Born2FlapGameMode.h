@@ -38,6 +38,7 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     bool IsRaceComplete() const { return Gates.Num() > 0 && GatesPassed >= Gates.Num(); }
     bool IsCoastLevel() const { return bCoastLevel; }
     bool IsHarvestWatch() const { return bHarvestWatch; }
+    bool IsAirportBirdControl() const { return bAirportBirdControl; }
     bool IsDesertLevel() const { return bDesertLevel; }
     bool IsVoidLevel() const { return bVoidLevel; }
     bool IsAirportLevel() const { return bAirportLevel; }
@@ -133,6 +134,7 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     bool bVoidLevel = false;
     bool bDesertLevel = false;
     bool bAirportLevel = false;
+    bool bAirportBirdControl = false;
     FBorn2FlapConditions Conditions;
     UPROPERTY() TObjectPtr<ABorn2FlapWeather> WeatherActor;
     float CoastTestTime=0;

@@ -371,6 +371,9 @@ float TuningClamp(ETuningField Field, float Value)
     case ETuningField::GearboxElevonAngle:   return FMath::Clamp(Value, -45.f, 45.f);
     case ETuningField::GearboxMotor:         return FMath::Clamp(Value, 0.f, 7.f);
     case ETuningField::GearboxGearRatio:     return FMath::Clamp(Value, 2.f, 150.f);
+    case ETuningField::TailAileronMix:       return FMath::Clamp(Value, -100.f, 100.f);
+    case ETuningField::TailElevatorMix:      return FMath::Clamp(Value, -100.f, 100.f);
+    case ETuningField::TailRudderMix:        return FMath::Clamp(Value, -100.f, 100.f);
     case ETuningField::PhaseShift:           return FMath::Clamp(Value, -180.f, 180.f);
     case ETuningField::BackStrokeScale:      return FMath::Clamp(Value, 0.f, 100.f);
     case ETuningField::BackCentre:           return FMath::Clamp(Value, -40.f, 40.f);
@@ -420,6 +423,9 @@ float ABorn2FlapFlightPawn::GetTuning(ETuningField Field) const
     case ETuningField::GearboxElevonAngle:   return GearboxElevonAngleDeg;
     case ETuningField::GearboxMotor:         return float(GearboxMotorIndex);
     case ETuningField::GearboxGearRatio:     return GearboxGearRatioValue;
+    case ETuningField::TailAileronMix:       return TailAileronMixValue;
+    case ETuningField::TailElevatorMix:      return TailElevatorMixValue;
+    case ETuningField::TailRudderMix:        return TailRudderMixValue;
     case ETuningField::PhaseShift:           return float(Tuning.phase_shift_deg);
     case ETuningField::BackStrokeScale:      return float(Tuning.back_stroke_scale);
     case ETuningField::BackCentre:           return float(Tuning.back_centre_deg);
@@ -470,6 +476,9 @@ void ABorn2FlapFlightPawn::SetTuning(ETuningField Field, float Value)
     case ETuningField::GearboxElevonAngle:   GearboxElevonAngleDeg = Value; break;
     case ETuningField::GearboxMotor:         GearboxMotorIndex = FMath::RoundToInt(Value); ApplyPropulsion(); break;
     case ETuningField::GearboxGearRatio:     GearboxGearRatioValue = Value; ApplyPropulsion(); break;
+    case ETuningField::TailAileronMix:       TailAileronMixValue = Value; ApplyPropulsion(); break;
+    case ETuningField::TailElevatorMix:      TailElevatorMixValue = Value; ApplyPropulsion(); break;
+    case ETuningField::TailRudderMix:        TailRudderMixValue = Value; ApplyPropulsion(); break;
     case ETuningField::PhaseShift:           Tuning.phase_shift_deg = Value; break;
     case ETuningField::BackStrokeScale:      Tuning.back_stroke_scale = Value; break;
     case ETuningField::BackCentre:           Tuning.back_centre_deg = Value; break;
@@ -503,21 +512,76 @@ void ABorn2FlapFlightPawn::UpdateArthur(float Dt)
     // the NEGATION of the (inverted) leg travel, so the membrane keeps its
     // original correct direction and now moves WITH the corrected legs (they
     // were articulating opposite).
-    const float ReflexScale = 0.5f;
-    const float LeftReflex  = ArthurReflexLiftCm - (LegPitch + LegRoll) * ReflexScale;
-    const float RightReflex = ArthurReflexLiftCm - (LegPitch - LegRoll) * ReflexScale;
-    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  ArthurLeftWingWeight,  LeftReflex);
-    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, ArthurRightWingWeight, RightReflex);
+    // The membrane hind edge is ATTACHED to the legs (pterosaur), so it follows
+    // the leg pivot rotation EXACTLY: the full waist->ankle lever arm converts
+    // the leg angle into the hind-edge Z displacement, same sign as the leg.
+    const float LegLengthCm = 135.f;
+    const float LeftReflex  = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch + LegRoll));
+    const float RightReflex = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch - LegRoll));
+    // The wing membrane's aeroelastic bend + twist come from the MATH core, not a
+    // C++ hack: read the per-strip shape once and let the membrane follow it. The
+    // solver already twists the arthurdactylus to ~140 deg at the tip under glide
+    // (free-twist single-finger wing), but the procedural membrane never reflected
+    // it — so the wing looked rigid despite the physics twisting hard.
+    B2F_WingSection LeftShape[B2F_WING_STATIONS] = {};
+    B2F_WingSection RightShape[B2F_WING_STATIONS] = {};
+    const bool bHaveShape = MathBridge && MathBridge->ReadWingShape(LeftShape, RightShape);
+    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  ArthurLeftWingWeight,  LeftReflex,  bHaveShape ? LeftShape  : nullptr);
+    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, ArthurRightWingWeight, RightReflex, bHaveShape ? RightShape : nullptr);
 }
 
 void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
-                                                  const TArray<float>& Weight, float TotalReflexCm)
+                                                  const TArray<float>& Weight, float TotalReflexCm,
+                                                  const B2F_WingSection* Shape)
 {
     if (!Mesh || Weight.Num() != Data.Positions.Num())
         return;
+    // Arthurdactylus half-span in mesh cm (must match BuildArthur's ArthurHalfSpanCm).
+    const float HalfSpanCm = 225.0f;
+    // Per-station field sampler (twist/bend), station = V*16 - 0.5 like ApplyShape.
+    auto SampleField = [&](double (B2F_WingSection::*Field), double V) -> double
+    {
+        const double St = FMath::Clamp(V * double(B2F_WING_STATIONS) - 0.5, 0.0, double(B2F_WING_STATIONS) - 1.0);
+        const int32 I1 = FMath::Clamp(FMath::FloorToInt(St), 0, int32(B2F_WING_STATIONS) - 1);
+        const double T = FMath::Clamp(St - double(I1), 0.0, 1.0);
+        const int32 I0 = FMath::Max(0, I1 - 1);
+        const int32 I2 = FMath::Min(int32(B2F_WING_STATIONS) - 1, I1 + 1);
+        const int32 I3 = FMath::Min(int32(B2F_WING_STATIONS) - 1, I1 + 2);
+        const double P0 = Shape[I0].*Field;
+        const double P1 = Shape[I1].*Field;
+        const double P2 = Shape[I2].*Field;
+        const double P3 = Shape[I3].*Field;
+        const double T2 = T * T;
+        const double T3 = T2 * T;
+        return 0.5 * (2.0 * P1 + (P2 - P0) * T
+                    + (2.0 * P0 - 5.0 * P1 + 4.0 * P2 - P3) * T2
+                    + (3.0 * P1 - P0 - 3.0 * P2 + P3) * T3);
+    };
+    const double RootGeo = Shape ? Shape[0].twist_geo_rad : 0.0;
+    const double RootElastic = Shape ? Shape[0].twist_elastic_rad : 0.0;
+    const double RootSpanFrac = Shape ? FMath::Max(Shape[0].span_fraction, 1e-9) : 1e-3;
     TArray<FVector> Positions = Data.Positions;
     for (int32 I = 0; I < Positions.Num(); ++I)
-        Positions[I].Z = TotalReflexCm * Weight[I];
+    {
+        const FVector P = Data.Positions[I];
+        const double V = FMath::Clamp(double(FMath::Abs(P.Y)) / double(HalfSpanCm), 0.0, 1.0);
+        double Theta = 0.0, BendCm = 0.0;
+        if (Shape)
+        {
+            const double Geo  = SampleField(&B2F_WingSection::twist_geo_rad, V) - RootGeo;
+            const double Elas = SampleField(&B2F_WingSection::twist_elastic_rad, V) - RootElastic;
+            Theta = Geo + Elas;   // physics already huge for arthur: no visual gain
+            const double RootRamp = FMath::Clamp(V / RootSpanFrac, 0.0, 1.0);
+            BendCm = SampleField(&B2F_WingSection::bend_m, V) * 100.0 * RootRamp;  // m -> cm
+        }
+        // Twist about the span (Y) axis, pivoting at the leading edge (X ~ 0):
+        // nose-up (+) raises the LE (X>0) and drops the TE (X<0) — the solver's
+        // "twist_*_rad nose-up +" convention. Bend adds the root-clamped vertical
+        // deflection; the leg reflex (Weight) rides on top.
+        const double S = FMath::Sin(Theta), C = FMath::Cos(Theta);
+        Positions[I].X = float(P.X * C - P.Z * S);
+        Positions[I].Z = float(P.X * S + P.Z * C + BendCm + TotalReflexCm * Weight[I]);
+    }
 
     // Recompute per-triangle normals, preserving each face's front/back sign
     // (the same scheme as the flexible manta tail).
@@ -600,6 +664,9 @@ void ABorn2FlapFlightPawn::ApplyPropulsion()
     {
         MathBridge->SetPropulsion(0u, nullptr, 0.0, 0.0, 0.0);
     }
+    // Split-elevon V-tail mixer weights (shared by gearbox and any servo bird
+    // carrying a split tail). Kept independent of the wing authority scales.
+    MathBridge->SetVtailMix(TailAileronMixValue, TailElevatorMixValue, TailRudderMixValue);
     ApplyArticulation();
 }
 
@@ -1587,31 +1654,74 @@ void ABorn2FlapFlightPawn::SweepWingColliders(float Dt)
     FCollisionQueryParams Params;
     Params.AddIgnoredActor(this);
 
-    TArray<UBorn2FlapWingMesh*> Wings;
+    TArray<USceneComponent*> Wings;
+    // Every wing hangs from a flapping shoulder — a UBorn2FlapWingMesh (kestrel,
+    // turtle, manta, articulated arm/hand, gearbox) or a plain UProceduralMeshComponent
+    // membrane (pterosaur, dune, arthur). Some are nested under a wrist hinge, so
+    // descend through non-wing scene nodes (hinges) to reach every visible wing.
+    auto CollectWings = [&](USceneComponent* Node)
+    {
+        TArray<USceneComponent*> Stack; Stack.Push(Node);
+        while (Stack.Num())
+        {
+            USceneComponent* C = Stack.Last(); Stack.Pop();
+            if (auto* WM = Cast<UBorn2FlapWingMesh>(C)) { if (WM->IsVisible()) Wings.Add(WM); continue; }
+            if (auto* PM = Cast<UProceduralMeshComponent>(C)) { if (PM->IsVisible()) Wings.Add(PM); continue; }
+            for (USceneComponent* Child : C->GetAttachChildren()) Stack.Push(Child);
+        }
+    };
     for (USceneComponent* Shoulder : { LeftShoulder.Get(), RightShoulder.Get(),
             RavenLeftShoulder.Get(), RavenRightShoulder.Get(),
             MembraneLeftShoulder.Get(), MembraneRightShoulder.Get(),
+            PterosaurLeftShoulder.Get(), PterosaurRightShoulder.Get(),
             TurtleLeftShoulder.Get(), TurtleRightShoulder.Get(),
             MantaLeftShoulder.Get(), MantaRightShoulder.Get(),
             ArticulatedKestrelLeftShoulder.Get(), ArticulatedKestrelRightShoulder.Get(),
             GearboxKestrelLeftShoulder.Get(), GearboxKestrelRightShoulder.Get(),
-            GearboxArticulatedLeftShoulder.Get(), GearboxArticulatedRightShoulder.Get() })
+            GearboxArticulatedLeftShoulder.Get(), GearboxArticulatedRightShoulder.Get(),
+            DuneFrontLeftShoulder.Get(), DuneFrontRightShoulder.Get(),
+            DuneBackLeftShoulder.Get(), DuneBackRightShoulder.Get(),
+            ArthurLeftShoulder.Get(), ArthurRightShoulder.Get() })
+        if (Shoulder) CollectWings(Shoulder);
+
+    // Root/tip of a wing in its own local space: UBorn2FlapWingMesh reports the
+    // deformed membrane endpoints directly; a plain procedural membrane uses the
+    // longest axis of its bounding box as the span (dune/arthur/pterosaur wings).
+    auto WingSpanLocal = [](USceneComponent* C, FVector& OutRoot, FVector& OutTip) -> bool
     {
-        if (!Shoulder) continue;
-        for (USceneComponent* Child : Shoulder->GetAttachChildren())
-            if (auto* Wing = Cast<UBorn2FlapWingMesh>(Child))
-                if (Wing->IsVisible())
-                    Wings.Add(Wing);
-    }
+        if (auto* WM = Cast<UBorn2FlapWingMesh>(C))
+        {
+            OutRoot = WM->GetWingRootLocal();
+            OutTip  = WM->GetWingTipLocal();
+            return true;
+        }
+        if (auto* PM = Cast<UProceduralMeshComponent>(C))
+        {
+            const FBoxSphereBounds Bounds = PM->GetLocalBounds();
+            const FVector Center = Bounds.Origin;
+            const FVector Extent = Bounds.BoxExtent;
+            FVector Axis(0.f); float Half = 0.f;
+            if (Extent.X >= Extent.Y && Extent.X >= Extent.Z) { Axis = FVector(1,0,0); Half = Extent.X; }
+            else if (Extent.Y >= Extent.Z)                    { Axis = FVector(0,1,0); Half = Extent.Y; }
+            else                                              { Axis = FVector(0,0,1); Half = Extent.Z; }
+            if (Half < 1.f) return false;
+            OutRoot = Center - Axis * Half;
+            OutTip  = Center + Axis * Half;
+            return true;
+        }
+        return false;
+    };
 
     bool bTouched = false;
     FVector ContactPoint = FVector::ZeroVector;
     FVector ContactNormal = FVector::UpVector;
-    for (UBorn2FlapWingMesh* Wing : Wings)
+    for (USceneComponent* Wing : Wings)
     {
+        FVector RootLocal, TipLocal;
+        if (!WingSpanLocal(Wing, RootLocal, TipLocal)) continue;
         const FTransform T = Wing->GetComponentTransform();
-        const FVector Root = T.TransformPosition(Wing->GetWingRootLocal());
-        const FVector Tip  = T.TransformPosition(Wing->GetWingTipLocal());
+        const FVector Root = T.TransformPosition(RootLocal);
+        const FVector Tip  = T.TransformPosition(TipLocal);
         const FVector Dir  = Tip - Root;
         const float   Len  = Dir.Size();
         if (Len < 1.f) continue;
@@ -3807,6 +3917,9 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditPitch="), AuditPitch);
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditYaw="), AuditYaw);
             FParse::Value(FCommandLine::Get(), TEXT("B2FAuditInputDuration="), AuditInputDuration);
+            double YawStart = 0, YawDuration = AuditInputDuration;
+            FParse::Value(FCommandLine::Get(), TEXT("B2FAuditYawStart="), YawStart);
+            FParse::Value(FCommandLine::Get(), TEXT("B2FAuditYawDuration="), YawDuration);
             AuditRamp = FMath::Max(0.05, AuditRamp);
             double InitialBank = 0, InitialSink = 0;
             const bool AuditRelease = FParse::Value(FCommandLine::Get(), TEXT("B2FAuditInitialBank="), InitialBank);
@@ -3820,11 +3933,15 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             const bool AuditFree = FParse::Param(FCommandLine::Get(), TEXT("B2FAuditFree")) || ((AuditRelease || bTurnTest) && TestTime >= 3);
             const bool AuditYawFree = FParse::Param(FCommandLine::Get(), TEXT("B2FAuditYawFree"));
             Effort = FMath::Clamp(AuditThrottle, 0.0, 1.0);
-            const double AuditBlend = TestTime < 3.0 + AuditInputDuration
-                ? FMath::Clamp((TestTime - 3.0) / AuditRamp, 0.0, 1.0) : 0.;
+            const auto InputBlend = [&](double Start, double Duration)
+            {
+                const double Elapsed = TestTime - (3.0 + Start);
+                return Elapsed < Duration ? FMath::Clamp(Elapsed / AuditRamp, 0.0, 1.0) : 0.;
+            };
+            const double AuditBlend = InputBlend(0, AuditInputDuration);
             Roll = FMath::Clamp(AuditRoll, -1.0, 1.0) * AuditBlend;
             Pitch = FMath::Clamp(AuditPitch, -1.0, 1.0) * AuditBlend;
-            Steer = FMath::Clamp(AuditYaw, -1.0, 1.0) * AuditBlend;
+            Steer = FMath::Clamp(AuditYaw, -1.0, 1.0) * InputBlend(YawStart, YawDuration);
             FString CapturePrefix;
             if (FParse::Value(FCommandLine::Get(), TEXT("B2FAuditCapturePrefix="), CapturePrefix))
             {

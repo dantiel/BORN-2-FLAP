@@ -5,6 +5,18 @@ import unreal as u
 from yunsha_sand import HLSL, RELIEF, DRY_COLOUR, normal_code, normal_inputs
 
 
+def _vnoise(x, y, seed):
+    """Smooth value noise in [-1, 1] — the eroded crag of the cliff ring."""
+    x0 = math.floor(x); y0 = math.floor(y)
+    fx = x - x0; fy = y - y0
+    sx = fx * fx * (3.0 - 2.0 * fx); sy = fy * fy * (3.0 - 2.0 * fy)
+    def h(ix, iy):
+        n = math.sin(ix * 127.1 + iy * 311.7 + seed * 74.7) * 43758.5453
+        return 2.0 * (n - math.floor(n)) - 1.0
+    a = h(x0, y0); b = h(x0 + 1, y0); c = h(x0, y0 + 1); d = h(x0 + 1, y0 + 1)
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy
+
+
 def build(mesh, actor, material, ground, imported, expr, custom, out):
     strata=material('BoneArchiveStrata',(1.,.77,.48),'/Game/Shiomori/Textures/T_SandBeach_Diffuse')
     out(custom(strata,HLSL+RELIEF+'''float3 w=pow(abs(N),4);w/=max(.0001,w.x+w.y+w.z);
@@ -12,9 +24,9 @@ float3 rock=Texture2DSample(T,TSampler,P.yz/580).rgb*w.x+Texture2DSample(T,TSamp
 float3 broad=Texture2DSample(T,TSampler,P.yz/1900+3.7).rgb*w.x+Texture2DSample(T,TSampler,P.xz/1900+3.7).rgb*w.y+Texture2DSample(T,TSampler,P.xy/1900+3.7).rgb*w.z;
 rock=lerp(rock,broad,.45);
 float z=P.z+38*sin(P.x*.0006)+19*sin(P.y*.0011);
-float layer=frac((z+2200)/440);
-float3 bed=layer<.16?float3(.29,.24,.19):(layer<.52?float3(.77,.57,.36):float3(.94,.83,.61));
-bed*=.88+.12*sin(z*.16);
+float layer=frac((z+2200)/520);
+float3 bed=layer<.12?float3(.40,.30,.22):(layer<.46?float3(.63,.47,.32):float3(.82,.65,.46));
+bed*=.86+.14*sin(z*.11);
 '''+DRY_COLOUR+'''
 return lerp(rock*bed,dry,smoothstep(-180,80,P.z));''',{
         'P':expr(strata,'WorldPosition'),'N':expr(strata,'VertexNormalWS'),'C':expr(strata,'CameraVectorWS'),
@@ -23,6 +35,29 @@ return lerp(rock*bed,dry,smoothstep(-180,80,P.z));''',{
     out(custom(strata,normal_code(),normal_inputs(strata,expr)),'NORMAL')
     strata.set_editor_property('tangent_space_normal',False)
     u.MaterialEditingLibrary.recompile_material(strata);u.EditorAssetLibrary.save_loaded_asset(strata)
+    # Full-strata sandstone for the cliff ring: the same rock as the map's
+    # pillars/mesas, authored here so the archive walls are self-contained.
+    # Bedding seams run the full height so every level of the rock shows.
+    cliff=material('BoneArchiveCliff',(1.12,.78,.53),'/Game/Shiomori/Cliffs/Textures/T_Cliff_rock_face_03_Diffuse')
+    cpos=expr(cliff,'WorldPosition');cnormal=expr(cliff,'VertexNormalWS')
+    clifftex=expr(cliff,'TextureObject',texture=u.load_asset('/Game/Shiomori/Cliffs/Textures/T_Cliff_rock_face_03_Diffuse'))
+    cliffnormal=expr(cliff,'TextureObject',texture=u.load_asset('/Game/Shiomori/Cliffs/Textures/T_Cliff_rock_face_03_nor_dx'))
+    out(custom(cliff,'''float3 w=pow(abs(N),4);w/=max(.0001,w.x+w.y+w.z);
+float3 a=Texture2DSample(T,TSampler,P.yz/580).rgb*w.x+Texture2DSample(T,TSampler,P.xz/580).rgb*w.y+Texture2DSample(T,TSampler,P.xy/580).rgb*w.z;
+float3 b=Texture2DSample(T,TSampler,P.yz/1900+3.7).rgb*w.x+Texture2DSample(T,TSampler,P.xz/1900+3.7).rgb*w.y+Texture2DSample(T,TSampler,P.xy/1900+3.7).rgb*w.z;
+float zz=P.z+16*sin(P.x*.00021)+14*sin(P.y*.00017);
+float st=frac(zz/1500.0);
+float seam=1.0-smoothstep(0.0,.05,st)*smoothstep(.16,0.0,st);
+float band=.5+.5*sin(zz*.0021+sin(P.x*.00011)*1.7);
+float3 tint=lerp(float3(.82,.62,.46),float3(1.14,.92,.74),band);
+return lerp(a,b,.34)*tint*lerp(1.0,.72,seam);''',{'P':cpos,'N':cnormal,'T':clifftex}),'BASE_COLOR')
+    out(custom(cliff,'''float3 w=pow(abs(N),4);w/=max(.0001,w.x+w.y+w.z);
+float3 x=Texture2DSample(T,TSampler,P.yz/580).rgb*2-1;
+float3 y=Texture2DSample(T,TSampler,P.xz/580).rgb*2-1;
+float3 z=Texture2DSample(T,TSampler,P.xy/580).rgb*2-1;
+return normalize(N+.7*(float3(0,x.x,x.y)*w.x+float3(y.x,0,y.y)*w.y+float3(z.x,z.y,0)*w.z));''',{'P':cpos,'N':cnormal,'T':cliffnormal}),'NORMAL')
+    cliff.set_editor_property('tangent_space_normal',False)
+    u.MaterialEditingLibrary.recompile_material(cliff);u.EditorAssetLibrary.save_loaded_asset(cliff)
     # Replace coarse terrain, including every bench and the east access ramp.
     verts=[];tris=[];nx=231;ny=191
     for j in range(ny):
@@ -147,5 +182,31 @@ return lerp(rock*bed,dry,smoothstep(-180,80,P.z));''',{
             tube(rv,rt,points,1.5,6)
         actor('Weathered dig posts %d'%i,mesh('DigPosts%d'%i,pv,pt,wood),tags=['YunshaDigFence'])
         actor('Slack excavation rope %d'%i,mesh('DigRope%d'%i,rv,rt,rope,False),collision=False)
+
+    # Eroded sandstone cliff ring: the archive reads as a natural rock
+    # amphitheatre carved into the mesa, not a bare hole. Each butte exposes
+    # the full strata (cliff material) while the floor stays the lower stratum.
+    def _cliff_butte(name,x,y,height,radius,seed):
+        r=random.Random(seed);rings=14;segments=42
+        z0=ground(x,y)-40;verts=[];tris=[]
+        phase=r.random()*6.283185
+        for j in range(rings+1):
+            t=j/rings;z=z0+(height-z0)*t;rr=radius*(1.0-0.52*t)
+            for i in range(segments):
+                a=math.tau*i/segments
+                crag=1.0+0.26*_vnoise(math.cos(a)*1.6+phase,math.sin(a)*1.6+t*2.1,seed)+0.09*_vnoise(math.cos(a)*5.0+t*3.0,math.sin(a)*5.0+phase,seed+7)
+                verts.append((x+rr*crag*math.cos(a),y+rr*crag*math.sin(a),z))
+        for j in range(rings):
+            for i in range(segments):
+                a=j*segments+i;b=j*segments+(i+1)%segments
+                tris.extend(((a,b,b+segments),(a,b+segments,a+segments)))
+        cap=len(verts);verts.append((x,y,height));top=rings*segments
+        for i in range(segments):tris.append((cap,top+i,top+(i+1)%segments))
+        actor(name,mesh(name,verts,tris,cliff),tags=['YunshaExcavation'])
+    ring_seed=random.Random(61027)
+    for k in range(14):
+        a=math.tau*k/14+ring_seed.uniform(-0.12,0.12)
+        x=47000.0+25800.0*math.cos(a);y=-11000.0+21200.0*math.sin(a)
+        _cliff_butte('Bone archive cliff %02d'%k,x,y,ring_seed.uniform(4800,10500),ring_seed.uniform(1900,3800),7100+k)
 
     return placements
