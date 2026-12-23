@@ -125,6 +125,11 @@ FString ABorn2FlapHarvestWatch::PlotStatus() const
     return FString::Printf(TEXT("Feeding: WEST %d | CENTRE %d | EAST %d   -   %s"),Round.Feeding(0),Round.Feeding(1),Round.Feeding(2),
         Decoys?TEXT("Decoy pass! Watch the other plots."):TEXT("Ravens watch your approach and raid unguarded plots."));
 }
+void ABorn2FlapHarvestWatch::ResetRound()
+{
+    Round.Reset();
+    AnimationTime = 0.f;
+}
 void ABorn2FlapHarvestWatch::Tick(float Dt)
 {
     Super::Tick(Dt);

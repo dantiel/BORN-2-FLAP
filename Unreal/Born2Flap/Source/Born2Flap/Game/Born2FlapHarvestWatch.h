@@ -18,6 +18,8 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     FString Status() const;
     FString PlotStatus() const;
+    // Reset the round so a re-entered patrol (scenario switched back on) starts fresh.
+    void ResetRound();
 private:
     void BuildScarecrows();
     void PoseBirds();

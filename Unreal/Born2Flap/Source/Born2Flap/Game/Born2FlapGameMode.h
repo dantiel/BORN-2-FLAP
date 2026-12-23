@@ -72,6 +72,11 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     // is chosen in the level-select menu (?PoiKey=/?PoiNum=) and resolved here.
     const TArray<FBorn2FlapPoi>& GetPOIs() const { return POIs; }
     int32 GetInitialPoiIndex() const;
+    // In-level scenario switch (menu SCENARIOS tab): 0 = free flight, 1+ = this
+    // world's scenario list index. Tears down the active scenario actor, flips the
+    // mode flags, re-spawns the new scenario (if any), refreshes the launch-point
+    // list and re-places the bird. No level travel — the switch is immediate.
+    void SetScenario(int32 ScenarioIndex);
 
     // Main menu / level selector. On a plain boot (no explicit level) it shows
     // after the splash; from inside a level the player re-opens it with F10.
@@ -141,6 +146,12 @@ class BORN2FLAP_API ABorn2FlapGameMode : public AGameModeBase
     int32 CoastCaptureStage=0;
     UPROPERTY(Transient)
     TObjectPtr<UBorn2FlapRadioStation> RadioStation;
+
+    // Active scenario actor (airport bird control only — the coast harvest-watch
+    // flock is ambient and stays spawned). Destroyed/re-spawned on in-level
+    // scenario switches.
+    UPROPERTY(Transient)
+    TObjectPtr<AActor> ScenarioActor;
 
     // Ruby Brain bridge — when active it is the single UMG host (native panels
     // are suppressed and the Brain authors the full dashboard).

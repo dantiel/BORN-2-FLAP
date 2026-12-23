@@ -193,39 +193,32 @@ FORCEINLINE const FRow& Row(ETuningField Field)
     return Rows[0];
 }
 
-// Canonical silhouette display name (index 0..10), shared by the flight desk
-// header so every tab can show the selected craft.
-FORCEINLINE const TCHAR* ModelName(int32 Model)
+// ── Model catalog (data-driven: one object per model) ──────────────────────
+// Each silhouette is a single FModelSpec object — a big bag of factory defaults
+// (name, full firmware tuning, mass, CG, gearbox hardware, default profile).
+// There are NO per-model switch statements: every lookup reads ModelSpecs[].
+// Adding a bird = adding one row, not a new case in a switch.
+
+struct FModelSpec
 {
-    switch (Model)
-    {
-    case 0:  return TEXT("RAVENCROW");
-    case 1:  return TEXT("PROTOTYPE");
-    case 2:  return TEXT("COMMON KESTREL");
-    case 3:  return TEXT("NEON TURTLE");
-    case 4:  return TEXT("KESTREL LIGHT");
-    case 5:  return TEXT("PTEROSAUR");
-    case 6:  return TEXT("AETHER MANTA");
-    case 7:  return TEXT("ARTICULATED KESTREL");
-    case 8:  return TEXT("GEARBOX KESTREL");
-    case 9:  return TEXT("GEARBOX ARTICULATED");
-    case 10: return TEXT("DUNE");
-    case 11: return TEXT("ARTHURDACTYLUS");
-    default: return TEXT("KESTREL");
-    }
-}
+    const TCHAR* Name;
+    B2F_TuningConfig Tuning;   // full baseline (body_mass_kg lives inside)
+    float CgOffsetMm;          // neutral CG offset [mm]
+    int32 DefaultProfile;      // index of the silhouette's default flight character
+    int32 GearboxMotorIndex;   // 0..7 into born2flap::motor::Presets
+    float GearboxGearRatio;
+    float GearboxFlapAmplitudeDeg;
+    float GearboxFlapDihedralDeg;
+    float GearboxElevonAngleDeg;
+};
 
-// ── Per-model factory defaults ────────────────────────────────────────────
-// Each silhouette has its own reset target for the whole tuning profile (servo,
-// battery, geometry, ferocity, authority, waveform) plus body mass + CG. These
-// are the values a per-model profile falls back to before any user override is
-// stored under [Tuning.Model<N>] in FlightPreferences.ini.
+constexpr int32 ModelCount = 13;
 
-FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
+// Shared reference defaults (VOTIK PTK 7465 Plus servo, 2S 8.4 V full-charge,
+// 1.3 Ah 30C/60C pack — the HV servo is driven at its 8.4 V rating).
+FORCEINLINE B2F_TuningConfig BaseTuning()
 {
     B2F_TuningConfig T{};
-    // Shared reference defaults (VOTIK PTK 7465 Plus servo, 2S 8.4 V full-charge
-    // 1.3 Ah 30C/60C pack — the HV servo is driven at its 8.4 V rating).
     T.servo_no_load_speed_deg_s = 857;
     T.servo_stall_torque_nm = 1.332;
     T.servo_backdrive_deg_s_nm = 20;
@@ -242,13 +235,7 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
     T.elevator_scale = 55;
     T.flap_centre_deg = 0;
     T.body_mass_kg = 0.050;
-    // Positive mount incidence (nose-up about the span axis) puts the INBOARD
-    // wing at a positive effective alpha in level flight, where its large area
-    // actually produces lift and the stroke's amplitude differential drives a
-    // real thrust asymmetry. At 0 the inner half of the wing flies at negative
-    // alphaEff during the climb phase of the body bob and the downstroke lift
-    // collapses (see YawProbe RUDDER scenarios).
-    T.vertical_mount_angle_deg = 4;   // owner: exactly 4°
+    T.vertical_mount_angle_deg = 4;
     T.return_ferocity = 50;
     T.yaw_scale = 100;
     T.stroke_skew_percent = 0;
@@ -264,92 +251,98 @@ FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model)
     T.back_stroke_scale = 100;
     T.back_centre_deg = 0;
     T.back_aileron_scale = 100;
-   
-    switch (Model)
-    {
-    case 0:  // RAVENCROW — big night hunter: stronger servo, heavier.
-        T.servo_stall_torque_nm = 1.8;
-        T.body_mass_kg = 0.086;
-        break;
-    case 1:  // PROTOTYPE — training workhorse: gentle stroke, light.
-        T.stroke_ferocity = 45;
-        T.body_mass_kg = 0.036;
-        break;
-    case 2:  // COMMON KESTREL — reference bird.
-        T.tail_elevator_angle_deg = -7.5;
-        break;
-    case 3:  // NEON TURTLE — weightless aether swimmer.
-        break;
-    case 4:  // KESTREL LIGHT — halved rods + weight: fast micro servo.
-        T.servo_no_load_speed_deg_s = 1200;
-        T.servo_stall_torque_nm = 0.5;
-        T.body_mass_kg = 0.025;
-        break;
-    case 5:  // PTEROSAUR — kestrel physics, desert glider skin.
-        break;
-    case 6:  // AETHER MANTA — 29 g broad-fin flyer, Blue Arrow AF D43S-6.0-MG.
-        T.servo_no_load_speed_deg_s = 1200;
-        T.servo_stall_torque_nm = 0.5;
-        T.body_mass_kg = 0.029;
-        break;
-    case 7:  // ARTICULATED COMMON KESTREL — kestrel physics, articulated wings.
-        break;
-    case 8:  // GEARBOX KESTREL — kestrel physics, fixed gearbox flap + split elevon tail.
-        break;
-    case 10: // DUNE — four-wing helicopter-dragonfly (two wing pairs, no tail).
-        T.body_mass_kg = 0.100;      // duneModel mass (front pair; back pair carries the rest)
-        T.flap_base_freq_dhz = 24;   // four wings share the load: calmer cadence than the kestrel
-        T.stroke_ferocity = 42;      // gentler stroke — four wings don't need the kestrel's punch
-        T.return_ferocity = 42;
-        T.glide_angle_deg = -3;      // shallow glide: the long narrow wings carry speed well
-        T.tail_elevator_angle_deg = 0;   // no tail fan to trim (hind pair carries the trim incidence)
-        T.vertical_mount_angle_deg = 0;  // incidence is authoritative in wsWingPitchDeg (front +1° / back -3°)
-        T.phase_shift_deg = 180;     // counter-rotating: back pair opposite the front pair
-        break;
-    case 11: // ARTHURDACTYLUS — giant 4.5 m gearbox ornithopter: slow, light glider.
-        T.body_mass_kg = 1.7;        // 1.7 kg — sweep-optimal: lighter mass cuts aeroelastic wash-in stall
-        T.flap_base_freq_dhz = 10;   // 1.0 Hz (the slow-beat floor): giants beat slowly, glide far
-        T.stroke_ferocity = 42;      // gentler, longer stroke
-        T.tail_elevator_angle_deg = -1.5;
-        T.vertical_mount_angle_deg = 12; // sweep-optimal: mount angle drives the washout ramp (tip unloads)
-        break;
-    default:
-        break;
-    }
     return T;
 }
 
-FORCEINLINE float DefaultBodyMassForModel(int32 Model)
+// Full per-model tuning baseline: the shared defaults + the few fields a
+// silhouette special-cases. Every argument is explicit (no "0 = inherit") so a
+// row is self-documenting. Order: servoSpeed, stallTorque, flapFreq, tailAngle,
+// glide, stroke, return, mount, phaseShift, mass.
+FORCEINLINE B2F_TuningConfig MakeTuning(double ServoSpeed, double StallTorque, double FlapFreq,
+    double TailAngle, double Glide, double Stroke, double ReturnFer, double Mount, double PhaseShift, double Mass)
 {
-    return float(DefaultTuningForModel(Model).body_mass_kg);
+    B2F_TuningConfig T = BaseTuning();
+    T.servo_no_load_speed_deg_s = ServoSpeed;
+    T.servo_stall_torque_nm = StallTorque;
+    T.flap_base_freq_dhz = FlapFreq;
+    T.tail_elevator_angle_deg = TailAngle;
+    T.glide_angle_deg = Glide;
+    T.stroke_ferocity = Stroke;
+    T.return_ferocity = ReturnFer;
+    T.vertical_mount_angle_deg = Mount;
+    T.phase_shift_deg = PhaseShift;
+    T.body_mass_kg = Mass;
+    return T;
 }
 
-FORCEINLINE float DefaultCgOffsetForModel(int32 Model)
+static const FModelSpec ModelSpecs[ModelCount] =
 {
-    switch (Model)
-    {
-    case 10: return -6.f;   // DUNE — slightly forward CG (dragonfly thorax) for pitch stability
-    case 11: return 0.f;    // ARTHURDACTYLUS — NEUTRAL CG at the wing root. The sweep shows the
-                            // tailless forward-swept wing is statically stable ONLY at neutral:
-                            // forward (neck-base) CG drives a ~3e5 deg/s tumble, aft CG the same.
-    default: return 0.f;    // neutral CG for every other silhouette
-    }
+    // Name                        Tuning                                                    CG    Prof Motor Ratio Amp  Dih  Elevon
+    { TEXT("RAVENCROW"),            MakeTuning(857, 1.8,   32, -2.3, -4, 50, 50, 4,   0, 0.086), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("PROTOTYPE"),            MakeTuning(857, 1.332, 32, -2.3, -4, 45, 50, 4,   0, 0.036), 0.f, 3, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("COMMON KESTREL"),       MakeTuning(857, 1.332, 32, -7.5, -4, 50, 50, 4,   0, 0.050), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("NEON TURTLE"),          MakeTuning(857, 1.332, 32, -2.3, -4, 50, 50, 4,   0, 0.050), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("KESTREL LIGHT"),        MakeTuning(1200,0.5,   32, -2.3, -4, 50, 50, 4,   0, 0.025), 0.f, 2, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("PTEROSAUR"),            MakeTuning(857, 1.332, 32, -2.3, -4, 50, 50, 4,   0, 0.050), 0.f, 1, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("AETHER MANTA"),         MakeTuning(1200,0.5,   32, -2.3, -4, 50, 50, 4,   0, 0.029), 0.f, 1, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("ARTICULATED KESTREL"),  MakeTuning(857, 1.332, 32, -2.3, -4, 50, 50, 4,   0, 0.050), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("GEARBOX KESTREL"),      MakeTuning(857, 1.332, 22, -2.3, -4, 45, 45, 4,   0, 0.100), 0.f, 0, 0, 60.f, 30.f, 0.f, -32.f },
+    { TEXT("GEARBOX ARTICULATED"),  MakeTuning(857, 1.332, 22, -2.3, -4, 45, 45, 4,   0, 0.100), 0.f, 0, 0, 60.f, 30.f, 0.f, -32.f },
+    { TEXT("DUNE"),                 MakeTuning(857, 1.332, 24,  0,   -3, 42, 42, 0, 180, 0.100), -6.f, 2, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("ARTHURDACTYLUS"),       MakeTuning(857, 1.332, 10, -1.5, -4, 42, 50, 12,   0, 1.7),   0.f, 1, 4, 50.f, 35.f, 0.f,  0.f },
+    { TEXT("RAVENSTONE AIRFRAME"),  MakeTuning(857, 1.332, 32, -2.3, -4, 50, 50, 4,   0, 0.050), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
+};
+
+FORCEINLINE const FModelSpec& ModelSpec(int32 Model)
+{
+    if (Model < 0) Model = 0;
+    if (Model >= ModelCount) Model = ModelCount - 1;
+    return ModelSpecs[Model];
+}
+
+// Canonical silhouette display name, shared by the flight desk header.
+FORCEINLINE const TCHAR* ModelName(int32 Model)
+{
+    return ModelSpec(Model).Name;
+}
+
+// Per-model factory defaults (all data lookups — no switch).
+FORCEINLINE B2F_TuningConfig DefaultTuningForModel(int32 Model) { return ModelSpec(Model).Tuning; }
+FORCEINLINE float DefaultBodyMassForModel(int32 Model) { return float(ModelSpec(Model).Tuning.body_mass_kg); }
+FORCEINLINE float DefaultCgOffsetForModel(int32 Model) { return ModelSpec(Model).CgOffsetMm; }
+FORCEINLINE int32 DefaultSelectedProfileIndexForModel(int32 Model) { return ModelSpec(Model).DefaultProfile; }
+
+// A bundled gearbox-drive hardware character (motor + crank + tail V). Derived
+// directly from the model's FModelSpec row — no per-model switch.
+struct FGearboxDefaults
+{
+    int32 MotorIndex = 1;
+    float GearRatio = 8.f;
+    float FlapAmplitudeDeg = 30.f;
+    float FlapDihedralDeg = 0.f;
+    float ElevonAngleDeg = 0.f;
+};
+
+FORCEINLINE FGearboxDefaults GearboxDefaultsForModel(int32 Model)
+{
+    const FModelSpec& M = ModelSpec(Model);
+    FGearboxDefaults G;
+    G.MotorIndex = M.GearboxMotorIndex;
+    G.GearRatio = M.GearboxGearRatio;
+    G.FlapAmplitudeDeg = M.GearboxFlapAmplitudeDeg;
+    G.FlapDihedralDeg = M.GearboxFlapDihedralDeg;
+    G.ElevonAngleDeg = M.GearboxElevonAngleDeg;
+    return G;
 }
 
 // ── Flight profiles ────────────────────────────────────────────────────────
-// Four semantic flight characters (CRUISE / THERMAL / AEROBATIC / CALM). A
-// profile overrides the per-model factory defaults for the flight-character
-// knobs (CG, cadence, ferocity, glide trim, battery endurance) but NEVER the
-// servo (speed / stall torque / backdrive) or the servo's operating voltage —
-// so the actuator is invariant across profiles, and the battery voltage stays
-// tied to the selected servo (8.4 V for the PTK 7465 Plus). Control authority
-// (aileron/elevator/yaw scales) is global CONTROL SETTINGS state, not a
-// per-profile knob, so profiles leave it untouched as well.
-//
-// These live here (not in MenuSettings) so both the menu and the in-level
-// flight desk share one source of truth.
-
-constexpr int32 FlightProfileCount = 4;
+// Each model owns MANY flight profiles. A profile is a FULL flight-desk
+// snapshot (the whole B2F_TuningConfig incl. weight + CG + gearbox + mechanism +
+// mixer), not a partial "character". The four built-in semantic characters
+// (CRUISE / THERMAL / AEROBATIC / CALM) are SEED material: the deltas below get
+// materialized into a full per-model snapshot at first use, then stored as
+// ordinary (editable) profiles. The full snapshot struct lives in
+// Born2FlapMenuSettings.h (FProfileSnapshot).
 
 FORCEINLINE const TCHAR* FlightProfileLabel(int32 Profile)
 {
@@ -369,6 +362,9 @@ FORCEINLINE const TCHAR* FlightProfileKey()
     return TEXT("FlightProfile");
 }
 
+// The four built-in flight characters (delta seed material). Weight scaling is
+// applied per-model when the seed is materialized (CRUISE 1.0x, THERMAL 0.90x,
+// AEROBATIC 1.10x, CALM 0.95x of the model's default mass).
 struct FProfilePreset
 {
     float CgOffsetMm;
@@ -381,7 +377,6 @@ struct FProfilePreset
     float BatteryCapacityAh;
     float BatteryCRating;
     float BatteryBurstCRating;
-    float BodyMassKg = 0.f;   // 0 = inherit the model's default weight
 };
 
 FORCEINLINE FProfilePreset ProfilePreset(int32 Profile)
@@ -397,31 +392,6 @@ FORCEINLINE FProfilePreset ProfilePreset(int32 Profile)
     default: // CRUISE — balanced reference.
         return {   0.f, 32.f, 50.f, 50.f, -4.f, 0.f, -2.3f, 1.3f, 30.f, 60.f };
     }
-}
-
-// Apply a profile's flight-character defaults on top of a model's factory
-// tuning. Servo speed / torque / backdrive, battery voltage AND control
-// authority are left untouched (servo + control rates are global invariants).
-FORCEINLINE void ApplyProfileCharacter(B2F_TuningConfig& T, float& CgOffsetMm, const FProfilePreset& P)
-{
-    T.flap_base_freq_dhz = P.FlapBaseFreqDhz;
-    T.stroke_ferocity = P.StrokeFerocity;
-    T.return_ferocity = P.ReturnFerocity;
-    T.glide_angle_deg = P.GlideAngleDeg;
-    T.flap_centre_deg = P.FlapCentreDeg;
-    T.tail_elevator_angle_deg = P.TailElevatorAngleDeg;
-    T.battery_capacity_ah = P.BatteryCapacityAh;
-    T.battery_c_rating = P.BatteryCRating;
-    T.battery_burst_c_rating = P.BatteryBurstCRating;
-    // A profile can carry its own weight (0 = keep the model's default mass).
-    if (P.BodyMassKg > 0.f)
-        T.body_mass_kg = P.BodyMassKg;
-    CgOffsetMm += P.CgOffsetMm;   // profile CG is a DELTA on the model's neutral (neck-base) CG
-}
-
-FORCEINLINE void ApplyFlightProfile(B2F_TuningConfig& T, float& CgOffsetMm, int32 Profile)
-{
-    ApplyProfileCharacter(T, CgOffsetMm, ProfilePreset(Profile));
 }
 
 // The four built-in flight characters are fixed; user profiles extend this list.

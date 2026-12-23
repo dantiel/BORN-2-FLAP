@@ -69,11 +69,12 @@
               %Slider{ value: #{wind_thermal}, min: 0, max: 5, step: 0.1, unit: "×", action: "wind.thermal" }
             - if wind_custom
               %Button{ label: "#{t('menu.reset_wind')}", action: "wind.reset", tone: "dim" }
-        %VBox{ visible: #{page == 2}, spacing: 12 }
-          - launch_points.each_with_index do |point, index|
-            %Button{ label: #{point.inspect}, action: "launch.#{index}", tone: "#{index == launch_index ? 'good' : 'dim'}" }
+        - unless apply_mode
+          %VBox{ visible: #{page == 2}, spacing: 12 }
+            - launch_points.each_with_index do |point, index|
+              %Button{ label: #{point.inspect}, action: "launch.#{index}", tone: "#{index == launch_index ? 'good' : 'dim'}" }
         - unless scenarios.empty?
-          %VBox{ visible: #{page == 3}, spacing: 12 }
+          %VBox{ visible: #{page == scenario_page}, spacing: 12 }
             %VBox{ spacing: 6 }
               %Button{ label: "#{t('menu.free_flight')}", action: "menu.scenario", value: 0, tone: "#{scenario_index == 0 ? 'good' : 'dim'}" }
               %TextBlock{ text: "#{t('menu.free_flight_hint')}", size: "s", wrap: true }

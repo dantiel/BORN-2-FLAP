@@ -59,33 +59,45 @@ bool ABorn2FlapYunsha::SpringContains(double X,double Y)
 }
 double ABorn2FlapYunsha::GroundHeight(double X,double Y)
 {
-    // Sparse crescent ridges over broad wind-planed sand. Deterministic
-    // chaotic iteration varies each crest; this is a design field, not a
-    // physical erosion simulation.
-    // Smooth, aperiodic relief at 55m, 150m and 420m scales. The small
-    // scale remains resolved by the 5m terrain mesh rather than aliasing it.
+    // Dense chaotic dune sea over broad wind-planed sand. Every crest runs
+    // cross-wind at the level's prevailing heading (35 deg -- the SAME heading
+    // the GPU wind field, flight physics and foliage sway use), so the sand is
+    // sculpted by the wind you actually fly through. Smooth aperiodic base
+    // relief at 55m, 150m and 420m scales stays; the 5m mesh resolves the small.
     const double WX=X+6500*FMath::PerlinNoise2D(FVector2D(X/53000.+17,Y/53000.-9));
     const double WY=Y+6500*FMath::PerlinNoise2D(FVector2D(X/53000.-31,Y/53000.+23));
     double Height=500+780*FMath::PerlinNoise2D(FVector2D(WX/42000.,WY/42000.))
         +330*FMath::PerlinNoise2D(FVector2D(WX/15000.+43,WY/15000.-17))
         +90*FMath::PerlinNoise2D(FVector2D(WX/5500.-11,WY/5500.+29));
-    const FVector2D Centres[]={FVector2D(-65000,-65000),FVector2D(65000,-17000),
-        FVector2D(-92000,110000),FVector2D(138000,185000),FVector2D(-145000,310000)};
-    double Chaos=.371294;
-    for(int i=0;i<5;i++)
+    // Crescent (barchan) dune field. Each dune's size / height / phase is set by
+    // the logistic map x' = 3.91*x*(1-x): r=3.91 is chaotic, so a one-cell offset
+    // yields an unrelated orbit (the butterfly effect) and the field never repeats.
+    // Dunes sit on a regular lattice, so a query only sums the 3x3 surrounding
+    // cells (constant cost) instead of the whole field.
+    const double WHdg=FMath::DegreesToRadians(35.0);
+    const double WDX=FMath::Cos(WHdg),WDY=FMath::Sin(WHdg);
+    const double Along =X*WDX+Y*WDY;    // downwind distance (the wind's own axis)
+    const double Across=-X*WDY+Y*WDX;   // crosswind distance (perpendicular)
+    const double Cell=52000.0;        // ~520m spacing -> a continuous sea
+    const int32 Ci=(int32)FMath::Floor(Along/Cell);
+    const int32 Cj=(int32)FMath::Floor(Across/Cell);
+    for(int32 di=-1;di<=1;++di)
+    for(int32 dj=-1;dj<=1;++dj)
     {
-        for(int j=0;j<9;j++) Chaos=3.91*Chaos*(1-Chaos);
-        const double Angle=.35+Chaos*.9;
-        const double DX=X-Centres[i].X,DY=Y-Centres[i].Y;
-        const double Along=DX*FMath::Cos(Angle)+DY*FMath::Sin(Angle);
-        const double Across=-DX*FMath::Sin(Angle)+DY*FMath::Cos(Angle);
-        const double Length=26000+Chaos*18000;
-        const double V=Across/Length;
-        const double Crest=Along-(9000+Chaos*6500)*(V*V-.35)
-            -1800*FMath::Sin(V*2.1+Chaos*6.28);
-        const double Width=FMath::Lerp(17000.,7500.,Smooth(-3000,5000,Crest));
-        Height+=(4800+Chaos*6200)*FMath::Exp(-FMath::Square(Crest/Width)*1.5
-            -FMath::Pow(V,4)*1.8);
+        const int32 i=Ci+di,j=Cj+dj;
+        double c=FMath::Frac(FMath::Sin((i+1)*127.1+(j+1)*311.7)*43758.5453);
+        for(int k=0;k<6;k++) c=3.91*c*(1.0-c);
+        const double ca=(i+.5+.7*(c-.5))*Cell;  // jittered centre, along-wind
+        const double cb=(j+.5+.7*(c-.5))*Cell;  // jittered centre, crosswind
+        const double da=Along-ca, db=Across-cb;
+        const double L=26000.+c*22000.;         // along-wind extent 260..480m
+        const double W=22000.+c*18000.;         // cross-wind extent 220..400m
+        const double H=1000.+c*1600.;           // crest height 10..26m
+        const double u=db/W;
+        const double bow=.55*W*(u*u-.35);       // crest bows downwind (horns trail)
+        const double g=(da-bow)/L;
+        const double asym=g<0.?FMath::Exp(-g*g):FMath::Exp(-g*g*3.2); // steep lee
+        Height+=H*asym*FMath::Exp(-FMath::Pow(u,6.0)*1.6);
     }
     const double Oasis=1-Smooth(1.,2.3,FMath::Sqrt(FMath::Square((X-4000)/23000)+FMath::Square((Y+50000)/19500)));
     Height=FMath::Lerp(Height,140.,Oasis);

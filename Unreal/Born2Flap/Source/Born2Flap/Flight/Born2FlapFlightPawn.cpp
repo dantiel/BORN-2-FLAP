@@ -499,42 +499,45 @@ void ABorn2FlapFlightPawn::UpdateArthur(float Dt)
     // same direction as the other birds (the whole response was reversed).
     ArthurHeadYawDeg = FMath::FInterpTo(ArthurHeadYawDeg, YawInput * -40.f, Dt, 8.f);
     if (ArthurNeckPivot) ArthurNeckPivot->SetRelativeRotation(FRotator(0, ArthurHeadYawDeg, 0));
-    // Two leg servos: pitch (both legs raise/lower together) + aileron (legs
-    // raise/lower ASYMMETRICALLY). Both are INVERTED relative to the stick (they
-    // were reversed). The legs deflect the reflex hind edge up/down — common =
-    // pitch, differential = roll — in the SAME up/down plane, never sideways.
-    const float LegPitch = PitchInput * -30.f;
-    const float LegRoll  = RollInput * 24.f;
-    if (ArthurLeftLeg)  ArthurLeftLeg->SetRelativeRotation(FRotator(LegPitch + LegRoll, 0, 0));
-    if (ArthurRightLeg) ArthurRightLeg->SetRelativeRotation(FRotator(LegPitch - LegRoll, 0, 0));
-    // The wing membrane's hind edge follows the legs: common leg pitch raises/
-    // lowers the reflex, roll deflects it ASYMMETRICALLY. The dynamic term is
-    // the NEGATION of the (inverted) leg travel, so the membrane keeps its
-    // original correct direction and now moves WITH the corrected legs (they
-    // were articulating opposite).
-    // The membrane hind edge is ATTACHED to the legs (pterosaur), so it follows
-    // the leg pivot rotation EXACTLY: the full waist->ankle lever arm converts
-    // the leg angle into the hind-edge Z displacement, same sign as the leg.
-    const float LegLengthCm = 135.f;
-    const float LeftReflex  = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch + LegRoll));
-    const float RightReflex = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch - LegRoll));
-    // The wing membrane's aeroelastic bend + twist come from the MATH core, not a
-    // C++ hack: read the per-strip shape once and let the membrane follow it. The
-    // solver already twists the arthurdactylus to ~140 deg at the tip under glide
-    // (free-twist single-finger wing), but the procedural membrane never reflected
-    // it — so the wing looked rigid despite the physics twisting hard.
+    // Two leg servos now articulate in TWO axes: pitch (both legs raise/lower
+    // together = elevator) + aileron (asymmetric = roll) plus YAW (sideways
+    // splay/spread) so the legs move outboard/parallel rather than crossing the
+    // body. A passive "membrane-follow" term rides the wing root twist so the
+    // legs flex with the membrane instead of holding rigid against it.
+    const float LegPitch = PitchInput * -40.f;   // up/down (was -30: more range)
+    const float LegRoll  = RollInput * 30.f;     // asymmetric (was 24)
+    const float LegYaw   = YawInput * -28.f;     // sideways articulation (NEW)
+    // Read the aeroelastic shape first so the legs can follow it.
     B2F_WingSection LeftShape[B2F_WING_STATIONS] = {};
     B2F_WingSection RightShape[B2F_WING_STATIONS] = {};
     const bool bHaveShape = MathBridge && MathBridge->ReadWingShape(LeftShape, RightShape);
-    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  ArthurLeftWingWeight,  LeftReflex,  bHaveShape ? LeftShape  : nullptr);
-    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, ArthurRightWingWeight, RightReflex, bHaveShape ? RightShape : nullptr);
+    // Passive membrane-follow: the leg hinge is glued to the membrane root, so
+    // when the membrane twists the leg tips tilt with it (small, damped band).
+    const float FollowTwist = bHaveShape
+        ? FMath::Clamp(float(RightShape[0].twist_elastic_rad) * 25.f, -18.f, 18.f)
+        : 0.f;
+    if (ArthurLeftLeg)  ArthurLeftLeg->SetRelativeRotation(FRotator(LegPitch + LegRoll + FollowTwist,  LegYaw, 0));
+    if (ArthurRightLeg) ArthurRightLeg->SetRelativeRotation(FRotator(LegPitch - LegRoll + FollowTwist, -LegYaw, 0));
+    // The membrane hind edge is ATTACHED to the legs (pterosaur): the full
+    // waist->ankle lever arm converts the leg angle into hind-edge Z, same sign.
+    const float LegLengthCm = 135.f;
+    const float LeftReflex  = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch + LegRoll));
+    const float RightReflex = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch - LegRoll));
+    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  &ArthurLeftWingWeight,  LeftReflex,  bHaveShape ? LeftShape  : nullptr);
+    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, &ArthurRightWingWeight, RightReflex, bHaveShape ? RightShape : nullptr);
+    // The arm foam pads ride the leading-edge spar, so they follow the SAME
+    // aeroelastic bend + twist as the membrane but carry no leg-reflex term.
+    UpdateArthurWingReflex(ArthurLeftArmFoam,  ArthurLeftArmFoamData,  nullptr, 0.f, bHaveShape ? LeftShape  : nullptr);
+    UpdateArthurWingReflex(ArthurRightArmFoam, ArthurRightArmFoamData, nullptr, 0.f, bHaveShape ? RightShape : nullptr);
 }
 
 void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
-                                                  const TArray<float>& Weight, float TotalReflexCm,
+                                                  const TArray<float>* Weight, float TotalReflexCm,
                                                   const B2F_WingSection* Shape)
 {
-    if (!Mesh || Weight.Num() != Data.Positions.Num())
+    if (!Mesh)
+        return;
+    if (Weight && Weight->Num() != Data.Positions.Num())
         return;
     // Arthurdactylus half-span in mesh cm (must match BuildArthur's ArthurHalfSpanCm).
     const float HalfSpanCm = 225.0f;
@@ -570,17 +573,28 @@ void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh
         {
             const double Geo  = SampleField(&B2F_WingSection::twist_geo_rad, V) - RootGeo;
             const double Elas = SampleField(&B2F_WingSection::twist_elastic_rad, V) - RootElastic;
-            Theta = Geo + Elas;   // physics already huge for arthur: no visual gain
+            // Taut (inelastic) membrane: the twist manifests as WASHOUT, not a rigid
+            // chord rotation. Past ~90 deg the chord would fold over the leading edge
+            // (the crescent-tip crease), so clamp to a fold-safe band. The physics
+            // value is still carried for the aerodynamics; this is visual only.
+            Theta = FMath::Clamp(Geo + Elas, -1.2, 1.2);
             const double RootRamp = FMath::Clamp(V / RootSpanFrac, 0.0, 1.0);
             BendCm = SampleField(&B2F_WingSection::bend_m, V) * 100.0 * RootRamp;  // m -> cm
         }
-        // Twist about the span (Y) axis, pivoting at the leading edge (X ~ 0):
-        // nose-up (+) raises the LE (X>0) and drops the TE (X<0) — the solver's
-        // "twist_*_rad nose-up +" convention. Bend adds the root-clamped vertical
-        // deflection; the leg reflex (Weight) rides on top.
-        const double S = FMath::Sin(Theta), C = FMath::Cos(Theta);
-        Positions[I].X = float(P.X * C - P.Z * S);
-        Positions[I].Z = float(P.X * S + P.Z * C + BendCm + TotalReflexCm * Weight[I]);
+        // Reflex/twist is a HINGE at the WAIST (mid root chord, X = -33 cm where
+        // the legs begin), NOT a chordwise twist from the leading edge. The arm
+        // (leading edge -> waist) is the rigid, unmovable strut held by the body;
+        // only the hind edge aft of the waist rotates about the waist crease. We
+        // weight the rotation by the chord fraction (0 at the waist -> 1 at the
+        // trailing edge) and pivot the rotation AT the waist, so the LE->waist
+        // region stays put and the membrane is free to curve/camber naturally.
+        const double WaistX = -33.0;   // waist hinge (mid root chord)
+        const double ChordW = FMath::Clamp((-P.X - 33.0) / 33.0, 0.0, 1.0);
+        const double Th = Theta * ChordW;
+        const double S = FMath::Sin(Th), C = FMath::Cos(Th);
+        const float ReflexTerm = Weight ? (TotalReflexCm * (*Weight)[I]) : 0.f;
+        Positions[I].X = float(WaistX + (P.X - WaistX) * C - P.Z * S);
+        Positions[I].Z = float((P.X - WaistX) * S + P.Z * C + BendCm + ReflexTerm);
     }
 
     // Recompute per-triangle normals, preserving each face's front/back sign
@@ -993,7 +1007,7 @@ void ABorn2FlapFlightPawn::BeginPlay()
     {
         int32 TestBirdModel = BirdModel;
         if (FParse::Value(FCommandLine::Get(), TEXT("B2FTestBirdModel="), TestBirdModel))
-            BirdModel = FMath::Clamp(TestBirdModel, 0, 11);
+            BirdModel = FMath::Clamp(TestBirdModel, 0, 12);
     }
     SelectBirdModel(BirdModel);   // applies the loaded mass + CG for this model
     // Sparse wind motes: a few tiny specks advected by the atmospheric field so
@@ -1681,7 +1695,8 @@ void ABorn2FlapFlightPawn::SweepWingColliders(float Dt)
             GearboxArticulatedLeftShoulder.Get(), GearboxArticulatedRightShoulder.Get(),
             DuneFrontLeftShoulder.Get(), DuneFrontRightShoulder.Get(),
             DuneBackLeftShoulder.Get(), DuneBackRightShoulder.Get(),
-            ArthurLeftShoulder.Get(), ArthurRightShoulder.Get() })
+            ArthurLeftShoulder.Get(), ArthurRightShoulder.Get(),
+            RavenstoneLeftShoulder.Get(), RavenstoneRightShoulder.Get() })
         if (Shoulder) CollectWings(Shoulder);
 
     // Root/tip of a wing in its own local space: UBorn2FlapWingMesh reports the
@@ -3370,11 +3385,22 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             }
             if (!FMath::IsNearlyZero(Turn))
                 PilotFacingYaw += Turn * TurnRate * Dt;
-            // The pilot walks along their own facing, not the camera's.
+            // Walk basis: in bird-follow mode W/S/Q/E move relative to the bird's
+            // current position (W toward the bird, S away, Q/E sideways), matching
+            // the avatar's bird-facing body. Otherwise the pilot walks along their
+            // own A/D-turned facing, not the camera's.
             if (!bFpvAirView)
             {
-                const FVector Dir = FRotator(0.f, PilotFacingYaw, 0.f).Vector() * WalkFwd +
-                                    FRotator(0.f, PilotFacingYaw + 90.f, 0.f).Vector() * WalkStr;
+                float WalkBasisYaw = PilotFacingYaw;
+                if (bAutoFollowBird && !bBirdHeld && !bBirdCarried)
+                {
+                    FVector ToBird = Body->GetComponentLocation() - GroundAnchor;
+                    ToBird.Z = 0.f;
+                    if (!ToBird.IsNearlyZero())
+                        WalkBasisYaw = ToBird.Rotation().Yaw;
+                }
+                const FVector Dir = FRotator(0.f, WalkBasisYaw, 0.f).Vector() * WalkFwd +
+                                    FRotator(0.f, WalkBasisYaw + 90.f, 0.f).Vector() * WalkStr;
                 if (!Dir.IsNearlyZero())
                     MoveWalker(Dir.GetSafeNormal() * (WalkSpeed * Dt));
             }
@@ -3683,6 +3709,8 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             RightShoulder->SetRelativeRotation(FRotator(MountPitch, 0, -FlapR));
             if(MembraneLeftShoulder) MembraneLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
             if(MembraneRightShoulder) MembraneRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
+            if(RavenstoneLeftShoulder) RavenstoneLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+            if(RavenstoneRightShoulder) RavenstoneRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
             if(ArticulatedKestrelLeftShoulder) ArticulatedKestrelLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
             if(ArticulatedKestrelRightShoulder) ArticulatedKestrelRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
             if(PterosaurLeftShoulder) PterosaurLeftShoulder->SetRelativeRotation(LeftShoulder->GetRelativeRotation());
@@ -4209,6 +4237,34 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             }
         }
     }
+    // Ground-rest hold. The fuselage collision body is a thin blade resting on a
+    // complex-as-simple triangle-collision mesh. That mesh SAMPLES the shore's
+    // smooth analytic sand at a coarse grid, so it sits up to ~12 cm BELOW the
+    // rendered surface wherever the fine Perlin relief bulges between vertices;
+    // on those bulges the blade settles deep under the visible sand (the "bird
+    // sinks into the sand / gets stuck" bug) and wedges into the triangle seams.
+    // Hold the body centre at the analytic surface + the visual belly offset
+    // (12 cm, matching GetAltitude's -0.12 m) whenever grounded, so the bird sits
+    // ON the rendered sand, looks right and can't get stuck. Skipped in flight
+    // (bFlying), over water, and anywhere the analytic surface is absent.
+    if (!bWaterborne && !bFlying && Mode && !Mode->IsWater(P.X, P.Y))
+    {
+        constexpr double RestOffsetCm = 12.0;
+        const double Sand = Mode->GroundHeight(P.X, P.Y);
+        const double Rest = Sand + RestOffsetCm;
+        const double Sink = Rest - P.Z;   // > 0 => body centre below rest height
+        if (Sink > 0.5)
+        {
+            FVector Lift = P;
+            Lift.Z = float(Rest);
+            Body->SetWorldLocation(Lift, false, nullptr, ETeleportType::TeleportPhysics);
+            FVector LV = Body->GetPhysicsLinearVelocity();
+            if (LV.Z < 0.0) LV.Z = 0.0;
+            Body->SetPhysicsLinearVelocity(LV);
+            if (Sink > 6.0)
+                UE_LOG(LogTemp, Warning, TEXT("SandRestHold: lifted %.1f cm at %s"), float(Sink), *P.ToString());
+        }
+    }
     if(Mode && Mode->IsCoastLevel() && P.Y>-3000 && P.X>90000)
     {
         if(P.X>96000)
@@ -4474,6 +4530,8 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     if(DuneBackRightShoulder)  DuneBackRightShoulder->SetRelativeRotation(DuneShoulderRotation(DuneBackMountAngleDeg, DuneBackArmAngleDeg, DuneBackServoPitchDeg, DuneBackWingPitchDeg, -BackRightFlap, 1.0f));
     if(ArthurLeftShoulder) ArthurLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
     if(ArthurRightShoulder) ArthurRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
+    if(RavenstoneLeftShoulder) RavenstoneLeftShoulder->SetRelativeRotation(FRotator(0,0,FlapL));
+    if(RavenstoneRightShoulder) RavenstoneRightShoulder->SetRelativeRotation(FRotator(0,0,-FlapR));
     UpdateArthur(DeltaSeconds);
     // Gearbox kestrel: wings flap on a fixed crank, elevons hold their V-angle.
     UpdateGearboxKestrel(DeltaSeconds);
@@ -4483,6 +4541,7 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
     if (MathBridge) MathBridge->ReadTailIncidence(TailPitch);
     if (RavenTailPivot) RavenTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
     if (PterosaurTailPivot) PterosaurTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
+    if (RavenstoneTailPivot) RavenstoneTailPivot->SetRelativeRotation(FRotator(TailPitch, 0, 0));
     if (BirdModel == 2 || BirdModel == 7)
     {
         USceneComponent* Fan = BirdModel == 2 ? MembraneTailPivot.Get() : ArticulatedKestrelTailPivot.Get();

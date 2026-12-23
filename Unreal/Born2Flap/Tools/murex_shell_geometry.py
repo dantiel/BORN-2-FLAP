@@ -22,7 +22,7 @@ BODY_X, AXIS_Y = -1240., -455.
 AXIS_DIP = radians(-2)
 AXIS_Z = 83.
 MOUTH_ROLL = radians(25)
-BURIAL_FRACTION = 1/3
+BURIAL_FRACTION = 0
 ARCH_HEIGHT_SCALE = .74
 ENTRY_THRESHOLD = -21.0  # spring the lower lip below the public concourse
 ENTRY_RETURN_RADIUS = 65.
@@ -76,7 +76,7 @@ CANAL_SPINE_WIDTH = .068
 GROWTH_LINES = 13
 LAMELLAE_PER_TURN, LAMELLA_CONTRAST = 144, .17
 LAMELLA_WARP_PER_METRE = .37
-OUTLINE_BASE_STEPS, CANAL_EDGE_STEPS = 144, 38
+OUTLINE_BASE_STEPS, CANAL_EDGE_STEPS = 108, 28
 SECTOR_STEPS_BY_WHORL = (24,24,30,36,48,60,78)
 CHAMBER_STEPS, LIP_STEPS = 42, 8
 LEVEL_COUNT, LEVEL_SPACING, FLOOR_THICKNESS = 7, 5., .40
@@ -856,12 +856,22 @@ def mosaic(mesh,chart):
     cells=set()
     is_mantle=mesh['name']=='ShellBody'
     chamber_start=(END-LUMEN_DEPTH)/VARIX*CELLS_PER_VARIX
+    # The exterior walk and the chamber-wall return share theta (and therefore
+    # the same pigment cells), so key alone cannot tell them apart. Ring order
+    # is fixed: the last CHAMBER_STEPS rings are the inner lumen lining, whose
+    # back face points into the hall. Split vertices (dry seams) land at or
+    # above `original_count` and are never part of the lining.
+    original_count=len(vertices)
+    lining_start=(original_count//OUTLINE_STEPS - CHAMBER_STEPS)*OUTLINE_STEPS if is_mantle else original_count
+
+    def is_lining(face):
+        return any(lining_start <= v < original_count for v in face)
 
     def emit(face,key=None,tint=None):
         faces.append(face)
-        # A mirror-backed pane closes the unoccupied early coils. The
-        # occupied final chamber and the gate halls admit transmitted light.
-        slots.append(0 if key is None else 2 if is_mantle and key[0]<chamber_start else 1)
+        # A mirror-backed pane closes the unoccupied early coils and the whole
+        # exterior; only the inner lumen lining admits transmitted light.
+        slots.append(0 if key is None else 2 if is_mantle and (key[0]<chamber_start or not is_lining(face)) else 1)
         tints.append(tint)
         if key is not None:
             cells.add(key)
@@ -969,8 +979,9 @@ def build_scene():
     shell=scene.meshes[0]
     scene.landmarks['mosaic_cells'] = shell['glass_cells']
     scene.landmarks['mosaic_focus'] = min(
-        (shell['vertices'][face[0]] for face,slot in zip(shell['triangles'],shell['face_slots']) if slot),
-        key=lambda p: math.dist(p,(BODY_X-55,AXIS_Y-110,47)))
+        (shell['vertices'][face[0]] for face,slot in zip(shell['triangles'],shell.get('face_slots',[0]*len(shell['triangles']))) if slot),
+        key=lambda p: math.dist(p,(BODY_X-55,AXIS_Y-110,47)),
+        default=(BODY_X-55,AXIS_Y-110,47))
     tower(scene)
     gate_spines(scene)
     groups = {}
@@ -1064,7 +1075,7 @@ def measure_shell(scene):
             assert abs(dx) > (a['plane_span']+b['plane_span'])/2 or abs(dy) > (a['plane_len']+b['plane_len'])/2
     advance = (radius(END)-radius(0))/math.tan(BETA)
     return dict(boundary_edges=0, nonmanifold_edges=0, above_grade_components=visible_components,
-                mantle_cells=shell['glass_cells'], buried_fraction=-low/(high-low), whorl_degrees=math.degrees(WHORL),
+                mantle_cells=shell.get('glass_cells', 0), buried_fraction=-low/(high-low), whorl_degrees=math.degrees(WHORL),
                 cone_half_angle_deg=math.degrees(math.atan2(radius(END)-radius(0),advance)),
                 exterior_body_volume_share=volumes[-1]/sum(volumes), hall_levels=len(scene.landmarks['hall_levels']))
 

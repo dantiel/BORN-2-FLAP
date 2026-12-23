@@ -61,9 +61,13 @@ void ABorn2FlapBayTerrain::BuildEastShore()
     auto* RocksA=Group(TEXT("/Game/Shiomori/EastShore/SM_CoastRockA"),true);
     auto* RocksB=Group(TEXT("/Game/Shiomori/EastShore/SM_CoastRockB"),true);
     auto* Stone=Group(TEXT("/Game/Nature/SM_Rock2"),true);
+    // Small wave-worn pebbles/boulders are purely cosmetic: no collision, so
+    // the thin fuselage box can never wedge between them on the strand (the
+    // "sinks in the sand and gets stuck" bug near the shore).
+    auto* Pebbles=Group(TEXT("/Game/Nature/SM_Rock2"),false);
     auto* Granite=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Shiomori/Materials/M_EastGranite"));
     if(Granite)Stone->SetMaterial(0,Granite);
-    auto* DarkStone=Group(TEXT("/Game/Nature/SM_Rock2"),true);
+    auto* DarkStone=Group(TEXT("/Game/Nature/SM_Rock2"),false);
     if(auto* Basalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Shiomori/Materials/M_EastBasalt")))DarkStone->SetMaterial(0,Basalt);
     auto* Shrub=Group(TEXT("/Game/Shiomori/EastShore/SM_CoastalShrub"));
     auto* Grass=Group(TEXT("/Game/Nature/SM_Grass1"));
@@ -120,7 +124,7 @@ void ABorn2FlapBayTerrain::BuildEastShore()
             const double X=CX+R.FRandRange(-400,400),Y=CY+R.FRandRange(-280,280);
             if(Born2FlapBay::Height(X,Y)<-80)continue;
             const double Size=R.FRandRange(110,320);
-            Place(Stone,X,Y,Size,true,Size*.19,R);
+            Place(Pebbles,X,Y,Size,true,Size*.19,R);
         }
     }
     for(int I=0;I<1900;++I)
@@ -128,7 +132,7 @@ void ABorn2FlapBayTerrain::BuildEastShore()
         const double X=R.FRandRange(56000,99000),Y=Born2FlapBay::EastShoreEdge(X)+R.FRandRange(-6800,1000);
         if(Born2FlapBay::EastShoreMask(X,Y)<.5 || Born2FlapBay::Height(X,Y)<-100)continue;
         const double Size=R.FRandRange(12,65);
-        Place(Stone,X,Y,Size,true,Size*.23,R);
+        Place(Pebbles,X,Y,Size,true,Size*.23,R);
     }
     // Salt-exposed edge: scattered stiff grasses and narrow-leaved shrubs.
     // More cover towards the woodland, no plants below the upper splash zone.

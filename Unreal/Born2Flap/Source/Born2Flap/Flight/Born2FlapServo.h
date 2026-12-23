@@ -13,9 +13,9 @@
 namespace born2flap::servo {
 
 // Servos tested for flapping (dantiel.github.io/OrniFlight servo-efficiency
-// table). Speed = 60 / s-per-60°; torque = kg·cm × 0.0980665 → N·m, then × 1.8
-// servo-power fidelity — the solver under-models a servo's effective authority,
-// so stall torque carries the ×1.8 to match measured flap authority. Backdrive
+// table). Speed = 60 / s-per-60°; torque = kg·cm × 0.0980665 → N·m, datasheet
+// verbatim — the ×1.8 "servo-power fidelity" boost is removed (it inflated the
+// PTK 7465 Plus to ~13 kg·cm and made the kestrel too buoyant). Backdrive
 // is not published on the table, so presets keep the simulator default (20).
 // A preset stores its nominal-voltage row (PTK 7465 Plus: 857°/s @ 7.4 V); the
 // full voltage curve incl. 8.4 V (983.6°/s) lives in MathCore Servo.hs.
@@ -33,7 +33,7 @@ struct FServoPreset
 static const FServoPreset Presets[] = {
     { TEXT("Blue Arrow AF D43S-6.0-MG"), 1500.f, 0.31f, 20.f, 6.0f, 4.8f, 6.0f },
     { TEXT("VOTIK PTK 7465 / 7465W MG"),   667.f, 1.01f, 20.f, 8.4f, 6.0f, 8.4f },
-    { TEXT("VOTIK PTK 7465 Plus"),         857.f, 1.32f, 20.f, 8.4f, 5.0f, 8.4f },
+    { TEXT("VOTIK PTK 7465 Plus"),         857.f, 0.735f, 20.f, 8.4f, 5.0f, 8.4f },
     { TEXT("Blue Arrow D0576HT-MG-HV"),   1000.f, 0.74f, 20.f, 7.4f, 6.0f, 8.4f },
     { TEXT("Inservos D0474HT-MG-HV"),      750.f, 0.63f, 20.f, 7.4f, 6.0f, 8.4f },
     { TEXT("KST MR320"),                   750.f, 0.97f, 20.f, 7.4f, 6.0f, 8.4f },

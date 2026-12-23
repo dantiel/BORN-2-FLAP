@@ -335,6 +335,21 @@ void ABorn2FlapGameMode::InitGame(const FString &MapName, const FString &Options
     bAirportLevel = Level.Equals(TEXT("Murex"), ESearchCase::IgnoreCase) || (Level.IsEmpty() && MapName.Contains(TEXT("MUREX")));
     bAirportBirdControl = bAirportLevel && (Activity.Equals(TEXT("AirportBirdControl"), ESearchCase::IgnoreCase) || FParse::Param(FCommandLine::Get(), TEXT("B2FAirportTest")));
     if (bVoidLevel || bDesertLevel || bAirportLevel) { bCoastLevel = false; bNatureLevel = false; }
+    // Arming a scenario at load also selects it in the in-level menu's SCENARIOS
+    // tab, so the pick reflects the running mode (free flight = 0) when the player
+    // re-opens the menu in-world.
+    if (bHarvestWatch || bAirportBirdControl)
+    {
+        const FString Active = bHarvestWatch ? TEXT("HarvestWatch") : TEXT("AirportBirdControl");
+        int32 OneBased = 0;
+        for (int32 I = 0; I < MenuScenarioCount; ++I)
+        {
+            if (FCString::Stricmp(MenuScenarios[I].World, *GetLevelId()) != 0) continue;
+            ++OneBased;
+            if (FCString::Stricmp(MenuScenarios[I].Activity, *Active) == 0)
+            { MenuSelectedScenario.Add(GetLevelId(), OneBased); break; }
+        }
+    }
     // Menu mode: a plain interactive boot into the minimal Entry map (no
     // explicit level) is the home screen, NOT a playable level. Nothing is
     // built and no bird spawns behind the menu — a real level only loads when
@@ -676,7 +691,7 @@ void ABorn2FlapGameMode::BeginPlay()
         // The saved aerodrome map carries all geometry and atmosphere. The bird-
         // control scenario adds its own flock + sector beacons at runtime.
         if (bAirportBirdControl)
-            World->SpawnActor<ABorn2FlapAirportBirdControl>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+            ScenarioActor = World->SpawnActor<ABorn2FlapAirportBirdControl>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
         Born2Flap::Loading::Report(0.40f, TEXT("READY AT MUREX"));
         // The loading UI is not visible in -game -unattended runs; the abslog
         // marker is what test-murex.ps1 keys on.
@@ -1060,6 +1075,63 @@ int32 ABorn2FlapGameMode::GetInitialPoiIndex() const
         if (POIs[I].Key == InitialPoiKey && POIs[I].Number == InitialPoiNumber)
             return I;
     return 0;
+}
+
+void ABorn2FlapGameMode::SetScenario(int32 ScenarioIndex)
+{
+    if (bMenuMode)
+        return;
+    const FString Level = GetLevelId();
+    // Resolve the picked scenario (0 = free flight) to its activity string.
+    FString Activity;
+    int32 At = 0;
+    for (int32 I = 0; I < MenuScenarioCount; ++I)
+    {
+        if (FCString::Stricmp(MenuScenarios[I].World, *Level) != 0)
+            continue;
+        if (At == ScenarioIndex - 1) { Activity = MenuScenarios[I].Activity; break; }
+        ++At;
+    }
+    const bool bNewHarvest = bCoastLevel && Activity.Equals(TEXT("HarvestWatch"), ESearchCase::IgnoreCase);
+    const bool bNewAirport = bAirportLevel && Activity.Equals(TEXT("AirportBirdControl"), ESearchCase::IgnoreCase);
+    if (bNewHarvest == bHarvestWatch && bNewAirport == bAirportBirdControl)
+        return;
+
+    bHarvestWatch = bNewHarvest;
+    bAirportBirdControl = bNewAirport;
+
+    // Airport: the bird-control actor exists only while its scenario is armed.
+    if (bAirportLevel)
+    {
+        if (ScenarioActor)
+        {
+            ScenarioActor->Destroy();
+            ScenarioActor = nullptr;
+        }
+        if (bAirportBirdControl)
+        {
+            FActorSpawnParameters Params;
+            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            ScenarioActor = GetWorld()->SpawnActor<ABorn2FlapAirportBirdControl>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+        }
+    }
+    // Coast: the harvest-watch flock is ambient scenery; switching mode only toggles
+    // scoring. Reset its round so a re-entered patrol starts fresh.
+    if (bCoastLevel && bHarvestWatch)
+        for (TActorIterator<ABorn2FlapHarvestWatch> It(GetWorld()); It; ++It)
+            It->ResetRound();
+
+    // Refresh the launch-point list (scenario launch entries appear only while
+    // armed) and re-place the bird at the new start.
+    PopulatePOIs();
+    InitialPoiKey = bHarvestWatch ? TEXT("Harvest Watch - field launch")
+                  : bAirportBirdControl ? TEXT("Airport Patrol - tower launch") : TEXT("");
+    InitialPoiNumber = 0;
+    if (ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0)))
+    {
+        Bird->RefreshPois();
+        Bird->SelectPoi(GetInitialPoiIndex());
+    }
 }
 
 void ABorn2FlapGameMode::Tick(float DeltaSeconds)
@@ -1993,7 +2065,7 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
             // saved (model × profile) snapshot — not just the mesh.
             born2flap::MenuSettingsFromPawn(Bird, BrainPreferences);
             born2flap::MenuSettingsSave(BrainPreferences);       // persist old model edits
-            BrainPreferences.BirdModel = FMath::Clamp(FMath::RoundToInt(Value), 0, 11);
+            BrainPreferences.BirdModel = FMath::Clamp(FMath::RoundToInt(Value), 0, 12);
             born2flap::MenuSettingsLoadModelProfile(BrainPreferences, BrainPreferences.BirdModel);
             born2flap::MenuSettingsToPawn(BrainPreferences, Bird);
             born2flap::MenuSettingsSave(BrainPreferences);
@@ -2429,9 +2501,14 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         }
         if (Action == TEXT("menu.allWorlds")) { if (!bMenuInLevel) { MenuWorldStage = 0; PendingDeleteWorld.Empty(); } return; }
         // Scenario pick on the SCENARIOS tab: 0 = free flight, 1+ = list index.
+        // In-level the pick also applies immediately (switching the running mode
+        // without a level travel); on the frontend it rides along with the FLY.
         if (Action == TEXT("menu.scenario"))
         {
-            MenuSelectedScenario.Add(MenuWorlds[MenuWorldIndex].Id, FMath::Max(0, FMath::RoundToInt(Value)));
+            const int32 Picked = FMath::Max(0, FMath::RoundToInt(Value));
+            MenuSelectedScenario.Add(MenuWorlds[MenuWorldIndex].Id, Picked);
+            if (bMenuInLevel)
+                SetScenario(Picked);
             return;
         }
         if (Action == TEXT("menu.quit")) { UKismetSystemLibrary::QuitGame(this, nullptr, EQuitPreference::Quit, false); return; }
@@ -2732,8 +2809,8 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         Root->SetBoolField(TEXT("profile_dirty"), born2flap::MenuSettingsProfileDirty(Settings, Settings.BirdModel));
         // The selected model's display name, so every desk tab can show it.
         {
-            const int32 M = FMath::Clamp(Settings.BirdModel, 0, 11);
-            Root->SetNumberField(TEXT("model_count"), 11);
+            const int32 M = FMath::Clamp(Settings.BirdModel, 0, 12);
+            Root->SetNumberField(TEXT("model_count"), 12);
             Root->SetStringField(TEXT("model_name"), born2flap::tuning::ModelName(M));
         }
         // Servo desk (SERVO/BATTERY tabs): the preset catalog + the current

@@ -1279,7 +1279,8 @@ prepareStructure side stroke phaseRate input table wp stations old =
       qb0 = stripBendM tip; qt0 = stripTwistAero tip
       vb0 = stripBendRateMS tip; vt0 = stripTwistRateRadS tip
       bendLimit = 0.30 * wsSpanM wp
-      twistLimit = radians 140
+      twistLimit = etTwistLimit table
+      twistSoftFrac = etTwistSoftFrac table
       position limit q v = clamp (-limit) limit (q + dt*v)
       -- Position and velocity describe the same motion. Limit the restoring
       -- spring through its force law, so a held deflection survives substeps.
@@ -1312,7 +1313,7 @@ prepareStructure side stroke phaseRate input table wp stations old =
             flapTwistLoad = etFlapTwistGain table * twistK * phaseRate
             ft=dotList twistShape (map resultSectionMoment rs) + flapTwistLoad
             rb=bendMass*(vb-vb0)+crossMass*(vt-vt0)+dt*(cb*vb+spring bendK (bendLimit/3) (position bendLimit qb0 vb)-fb)
-            rt=crossMass*(vb-vb0)+twistMass*(vt-vt0)+dt*(ct*vt+spring twistK (twistLimit/2) (position twistLimit qt0 vt)-ft)
+            rt=crossMass*(vb-vb0)+twistMass*(vt-vt0)+dt*(ct*vt+spring twistK (twistLimit*twistSoftFrac) (position twistLimit qt0 vt)-ft)
         in (stop bendLimit qb0 vb (rb/max 1e-12 bendMass),
             stop twistLimit qt0 vt (rt/max 1e-12 twistMass))
       finish r =

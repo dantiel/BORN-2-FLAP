@@ -1182,8 +1182,9 @@ main = do
               in mixLeftFlapDevDeg (fst (computeServoMixer True flapRc p state 1e-6))
             values=map at [0..499::Int]
         in maximum values-minimum values
-  let ampMax = strokeAmpMaxDeg defaultFirmwareParams
-      minTravel = 2 * ampMax - 1
+  -- The full stroke travel is now servo-speed-derived at the CURRENT cadence,
+  -- so the reference is the dwell-free (fer=0) arc, not a ceiling amplitude.
+  let minTravel = commandedTravel 0 - 1
   if all (\fer -> commandedTravel fer > minTravel) [0,50,100]
     then pure () else fail "full-throttle dwell must retain the full stroke travel rather than shrink the arc"
   putStrLn "MathCore properties passed"

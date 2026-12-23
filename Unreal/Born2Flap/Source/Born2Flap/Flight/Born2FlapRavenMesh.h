@@ -68,5 +68,20 @@ namespace Born2FlapRaven
                                  FMantaTailMeshData* OutLeftWingData=nullptr,
                                  FMantaTailMeshData* OutRightWingData=nullptr,
                                  TArray<float>* OutLeftWingWeight=nullptr,
-                                 TArray<float>* OutRightWingWeight=nullptr);
+                                 TArray<float>* OutRightWingWeight=nullptr,
+                                 UProceduralMeshComponent** OutLeftArmFoam=nullptr,
+                                 UProceduralMeshComponent** OutRightArmFoam=nullptr,
+                                 FMantaTailMeshData* OutLeftArmFoamData=nullptr,
+                                 FMantaTailMeshData* OutRightArmFoamData=nullptr);
+
+    // Builds the Ravenstone experimental airframe — the man-carrying ribbed
+    // membrane ornithopter from the Ravenstone works hangar: a wooden-spar
+    // fuselage with a seated pilot, one pair of cambered swept membrane wings on
+    // flapping shoulders, and a tail empennage (horizontal elevator + vertical
+    // fin). Shared source: the flyable model (design 12) and the hangar's static
+    // exhibits both call this builder; consumers scale it 8.5× to full size.
+    USceneComponent* BuildRavenstone(AActor* Owner, USceneComponent* Parent,
+                                     TObjectPtr<USceneComponent>& OutLeftShoulder,
+                                     TObjectPtr<USceneComponent>& OutRightShoulder,
+                                     TObjectPtr<USceneComponent>& OutTailPivot);
 }

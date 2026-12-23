@@ -13,7 +13,7 @@ const TArray<FBorn2FlapWeather>& Profiles()
     static const TArray<FBorn2FlapWeather> Values={
         {TEXT("sunny"),TEXT("Sunny"),3.0f,.65f,.65f,.08f,.001f,1.f},
         {TEXT("cloudy"),TEXT("Cloudy"),4.4f,1.1f,.20f,.72f,.004f,.45f},
-        {TEXT("rain"),TEXT("Gentle rain"),4.9f,1.25f,.05f,.92f,.009f,.28f,true},
+        {TEXT("rain"),TEXT("Gentle rain"),4.9f,1.25f,.05f,.92f,.009f,.45f,true},
         {TEXT("mist"),TEXT("Mist"),.9f,.22f,.02f,.35f,.10f,.45f},
         {TEXT("snow"),TEXT("Light snow"),2.3f,.65f,.02f,.85f,.015f,.40f,false,true},
         {TEXT("parhelion"),TEXT("Parhelion"),4.1f,.3f,.35f,.12f,.0008f,1.f,false,false,true}

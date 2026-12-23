@@ -118,7 +118,7 @@ NOISE_HLSL = ('float2 p=P.xy/Scale; float2 f=frac(p); p=floor(p);\n'
 # world-space aggregate grain for pavement so it tiles seamlessly across slabs.
 FBM_HLSL = ('float2 q = P.xy / Scale;\n'
             'float f = 0.0; float amp = 0.5; float2 s = q;\n'
-            'for (int i = 0; i < 3; i++) {\n'
+            'for (int i = 0; i < 4; i++) {\n'
             '    float2 g = floor(s); float2 fr = frac(s);\n'
             '    fr = fr * fr * (3.0 - 2.0 * fr);\n'
             '    float a = frac(sin(dot(g, float2(12.9898,78.233))) * 43758.5453);\n'
@@ -135,9 +135,22 @@ FBM_HLSL = ('float2 q = P.xy / Scale;\n'
 # Crisp world-space tile joints (dark lines) for concrete panels.
 JOINT_HLSL = ('float2 f = frac(P.xy / JointSize);\n'
               'float2 d = min(f, 1.0 - f);\n'
-              'float2 line = 1.0 - smoothstep(0.0, JointWidth, d);\n'
-              'float joint = 1.0 - max(line.x, line.y) * JointDepth;\n'
+              'float2 grid = 1.0 - smoothstep(0.0, JointWidth, d);\n'
+              'float joint = 1.0 - max(grid.x, grid.y) * JointDepth;\n'
               'return float3(joint, joint, joint);')
+
+
+# Discrete crushed-stone aggregate: one rounded pebble per grid cell with a
+# jittered centre and size. Reads as exposed aggregate, not smooth noise.
+SPECKLE_HLSL = ('float2 p = P.xy / Scale;\n'
+                'float2 id = floor(p);\n'
+                'float2 f = frac(p);\n'
+                'float2 rnd = frac(sin(id * float2(127.1, 311.7)) * 43758.5453);\n'
+                'float2 ctr = 0.32 + 0.36 * rnd;\n'
+                'float rad = 0.14 + 0.18 * frac(rnd.y * 7.31);\n'
+                'float d = length(f - ctr);\n'
+                'float peb = 1.0 - smoothstep(rad, rad + 0.06, d);\n'
+                'return float3(peb, peb, peb);')
 
 def material(name, tint, metal=0.0, rough=0.9, noise_scale=0.0, noise_amount=0.15,
              emissive=0.0, glass=False, translucent=False, opacity=1.0):
@@ -192,9 +205,11 @@ def material(name, tint, metal=0.0, rough=0.9, noise_scale=0.0, noise_amount=0.1
 
 
 def paved(name, tint, rough=0.9, grain_scale=300., grain_amt=0.25, metal=0.0,
-          macro_scale=0., macro_amt=0.0, joint_size=0., joint_depth=0.0):
-    """Procedural pavement: multi-octave aggregate grain, optional weathering
-    patches and tile joints, all world-space so seams tile across slabs."""
+          macro_scale=0., macro_amt=0.0, joint_size=0., joint_depth=0.0,
+          agg_tint=None, agg_amt=0.0, speckle_scale=0., stain_scale=0., stain_amt=0.0):
+    """Procedural pavement: multi-octave aggregate grain, optional exposed
+    aggregate, weathering stains and tile joints — all world-space so seams
+    tile across slabs."""
     path = ROOT + '/Materials/M_' + name
     mat = u.load_asset(path) if E.does_asset_exist(path) \
         else A.create_asset('M_' + name, ROOT + '/Materials', u.Material, u.MaterialFactoryNew())
@@ -207,6 +222,19 @@ def paved(name, tint, rough=0.9, grain_scale=300., grain_amt=0.25, metal=0.0,
     link(base, mul, 'A')
     link(grain, mul, 'B')
     base = mul
+    if agg_tint is not None:
+        # Exposed aggregate: discrete crushed-stone speckle blended toward a
+        # darker stone tone, so it reads as real pebbles rather than noise.
+        spk = custom(mat, SPECKLE_HLSL, {'P': expr(mat, 'WorldPosition'),
+                                         'Scale': scalar(mat, speckle_scale)})
+        amp = expr(mat, 'Multiply')
+        link(spk, amp, 'A')
+        link(scalar(mat, agg_amt), amp, 'B')
+        agg = expr(mat, 'LinearInterpolate')
+        link(base, agg, 'A')
+        link(color(mat, agg_tint), agg, 'B')
+        link(amp, agg, 'Alpha')
+        base = agg
     if macro_scale > 0:
         mac = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, macro_scale)})
         amp = expr(mat, 'Multiply')
@@ -219,6 +247,18 @@ def paved(name, tint, rough=0.9, grain_scale=300., grain_amt=0.25, metal=0.0,
         link(base, patch, 'A')
         link(bias, patch, 'B')
         base = patch
+    if stain_scale > 0:
+        # Large-scale weathering: water marks, tire tracks, sun-bleached patches.
+        st = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, stain_scale)})
+        dark = color(mat, (1.0 - stain_amt, 1.0 - stain_amt, 1.0 - stain_amt))
+        s_lerp = expr(mat, 'LinearInterpolate')
+        link(color(mat, (1.0, 1.0, 1.0)), s_lerp, 'A')
+        link(dark, s_lerp, 'B')
+        link(st, s_lerp, 'Alpha')
+        smul = expr(mat, 'Multiply')
+        link(base, smul, 'A')
+        link(s_lerp, smul, 'B')
+        base = smul
     if joint_size > 0:
         jt = custom(mat, JOINT_HLSL, {'P': expr(mat, 'WorldPosition'),
                                       'JointSize': scalar(mat, joint_size),
@@ -244,14 +284,22 @@ def real_grass():
     mat = u.load_asset(path) if E.does_asset_exist(path) \
         else A.create_asset('M_TerrainGrass', ROOT + '/Materials', u.Material, u.MaterialFactoryNew())
     M.delete_all_material_expressions(mat)
-    uv = texcoord(mat, 0.12, 0.12)
+    # Moderate tiling so actual blade detail shows (not the old 0.12 stretch).
+    uv = texcoord(mat, 3.0, 3.0)
     diffuse = texsample(mat, '/Game/Nature/T_CampusGrass_Diffuse', uv)
-    # Large-scale meadow variation: a world-space two-tone wash so the green
-    # wasteland is not one flat colour. Noise modulates between lush and dry.
-    mac = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, 5200.)})
-    amp = expr(mat, 'Multiply'); link(scalar(mat, 0.5), amp, 'A'); link(mac, amp, 'B')
-    bias = expr(mat, 'Add'); link(amp, bias, 'A'); link(scalar(mat, 0.72), bias, 'B')
-    patch = expr(mat, 'Multiply'); link(diffuse, patch, 'A'); link(bias, patch, 'B')
+    # World-space dry/lush wash: warm tan in dry patches, deep green in wet, so
+    # the field reads as varied meadow rather than one flat colour.
+    mac = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, 2600.)})
+    tone = expr(mat, 'LinearInterpolate')
+    link(color(mat, (0.62, 0.80, 0.38)), tone, 'A')   # lush: deepen green
+    link(color(mat, (1.04, 0.92, 0.60)), tone, 'B')   # dry: warm tan
+    link(mac, tone, 'Alpha')
+    tinted = expr(mat, 'Multiply'); link(diffuse, tinted, 'A'); link(tone, tinted, 'B')
+    # Fine world-space patch to break up visible texture tiling.
+    fine = custom(mat, NOISE_HLSL, {'P': expr(mat, 'WorldPosition'), 'Scale': scalar(mat, 380.)})
+    famp = expr(mat, 'Multiply'); link(fine, famp, 'A'); link(scalar(mat, 0.22), famp, 'B')
+    fbias = expr(mat, 'Add'); link(famp, fbias, 'A'); link(scalar(mat, 0.89), fbias, 'B')
+    patch = expr(mat, 'Multiply'); link(tinted, patch, 'A'); link(fbias, patch, 'B')
     out(patch, 'BASE_COLOR')
     out(texsample(mat, '/Game/Nature/T_CampusGrass_Rough', uv), 'ROUGHNESS')
     out(texsample(mat, '/Game/Nature/T_CampusGrass_nor_dx', uv, normal=True), 'NORMAL')
@@ -285,8 +333,10 @@ def park_grass():
 asphalt = paved('Asphalt', (0.16, 0.16, 0.17), rough=0.92, grain_scale=300., grain_amt=0.30,
                 macro_scale=3000., macro_amt=0.10)
 asphalt_dark = paved('AsphaltDark', (0.09, 0.09, 0.10), rough=0.95, grain_scale=300., grain_amt=0.24)
-concrete = paved('Concrete', (0.66, 0.66, 0.63), rough=0.85, grain_scale=220., grain_amt=0.16,
-                 macro_scale=4200., macro_amt=0.07, joint_size=600., joint_depth=0.35)
+concrete = paved('Concrete', (0.66, 0.66, 0.64), rough=0.72, grain_scale=48., grain_amt=0.14,
+                 agg_tint=(0.42, 0.41, 0.39), agg_amt=0.38, speckle_scale=16.,
+                 macro_scale=1900., macro_amt=0.035,
+                 joint_size=480., joint_depth=0.38)
 grass = real_grass()
 wetland = material('Wetland', (0.10, 0.15, 0.14), metal=0.15, rough=0.42)
 white_paint = material('WhitePaint', (0.86, 0.86, 0.84), rough=0.5, emissive=0.05)
@@ -404,14 +454,27 @@ def loft(name, rings, mat, caps=True, collision=True):
             tris.append((bot, i, (i + 1) % n))
     return mesh_core(name, verts, tris, mat, collision)
 
-def strip(name, x0, x1, profile, mat, collision=True):
-    """Sweep a (y,z) polyline along X from x0 to x1."""
+def strip(name, x0, x1, profile, mat, collision=True, thickness=0.0):
+    """Sweep a (y,z) polyline along X from x0 to x1; optional thickness extrudes
+    the ribbon upward into a solid strip (paint markings read as thin slabs)."""
     n = len(profile)
     verts = [(x0, y, z) for y, z in profile] + [(x1, y, z) for y, z in profile]
     tris = []
     for i in range(n - 1):
         a, b, c, d = i, i + 1, n + i, n + i + 1
         tris.extend([(a, b, c), (b, d, c)])
+    if thickness > 0:
+        base = len(verts)
+        verts += [(x0, y, z + thickness) for y, z in profile] + \
+                 [(x1, y, z + thickness) for y, z in profile]
+        for i in range(n - 1):
+            a, b, c, d = base + i, base + i + 1, base + n + i, base + n + i + 1
+            tris.extend([(a, c, b), (b, c, d)])
+        for yi, zi in (profile[0], profile[-1]):
+            k = len(verts)
+            verts += [(x0, yi, zi), (x1, yi, zi),
+                      (x1, yi, zi + thickness), (x0, yi, zi + thickness)]
+            tris.extend([(k, k + 1, k + 2), (k, k + 2, k + 3)])
     return mesh_core(name, verts, tris, mat, collision)
 
 def fan(name, z, pts, mat, collision=True):
@@ -529,6 +592,19 @@ FOLIAGE_MOSS_ROCKS = [
     '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock05',
     '/Game/Nature/rock_moss_set_01/rock_moss_set_01/StaticMeshes/rock_moss_set_01_rock06',
 ]
+FOLIAGE_SHRUBS = [
+    '/Game/Nature/fir_sapling_medium/fir_sapling_medium/StaticMeshes/fir_sapling_medium_a_LOD0',
+    '/Game/Nature/fir_sapling_medium/fir_sapling_medium/StaticMeshes/fir_sapling_medium_b_LOD0',
+    '/Game/Nature/fir_sapling_medium/fir_sapling_medium/StaticMeshes/fir_sapling_medium_c_LOD0',
+]
+FOLIAGE_TALL_GRASS = [
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_tall_a_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_tall_b_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_tall_c_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_large_a_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_large_b_LOD0',
+    '/Game/Nature/grass_medium_01/grass_medium_01/StaticMeshes/grass_medium_01_large_c_LOD0',
+]
 
 
 def in_basin(x, y):
@@ -612,9 +688,11 @@ def scatter_foliage():
 
     place('Tree', FOLIAGE_TREES, 700.0, 6000, 0.22, False, trunk=TRUNK_BROAD)
     place('Conifer', FOLIAGE_CONIFERS, 650.0, 7000, 0.12, False, trunk=TRUNK_CONIFER)
-    place('Fern', FOLIAGE_FERNS, 120.0, 2500, 0.35, False)
-    place('Tropical', FOLIAGE_TROPICAL, 150.0, 3000, 0.22, False)
-    place('GrassTuft', FOLIAGE_GRASS, 80.0, 2000, 0.75, False)
+    place('Shrub', FOLIAGE_SHRUBS, 170.0, 3000, 0.32, False)
+    place('Fern', FOLIAGE_FERNS, 120.0, 2500, 0.42, False)
+    place('Tropical', FOLIAGE_TROPICAL, 150.0, 3000, 0.24, False)
+    place('TallGrass', FOLIAGE_TALL_GRASS, 120.0, 2200, 0.60, False)
+    place('GrassTuft', FOLIAGE_GRASS, 80.0, 2000, 0.80, False)
     place('Rock', FOLIAGE_ROCKS, 140.0, 4000, 0.18, True)
     place('MossRock', FOLIAGE_MOSS_ROCKS, 160.0, 3500, 0.14, True)
 
@@ -769,17 +847,23 @@ def scatter_park_flora():
 # Polygon interiors of these rectangles are disjoint. The column of heights
 # is in cm; land, pavement and markings retain their order at the seams.
 CONNECTORS = (-130000, -40000, 40000, 123750)
+RUNWAY_Z = 8.0     # paved tops sit clear of the grass crest (grass_z max ~ -4)
+BLAST_Z = 6.0
+TAXI_Z = 10.0
+APRON_Z = 14.0
+PAD_Z = 16.0
+MARK_Z = 3.0       # paint markings float this far above their slab top
 PAVEMENT = [
-    ('RunwayStrip', -RUNWAY_HALF, RUNWAY_HALF, -3300, 3300, asphalt, 0.),
-    ('BlastWest', -168000, -RUNWAY_HALF, -3300, 3300, asphalt_dark, -.5),
-    ('BlastEast', RUNWAY_HALF, 168000, -3300, 3300, asphalt_dark, -.75),
-    ('TaxiSpine', -155000, 155000, -11500, -6500, asphalt, .4),
-    ('Apron', -150000, -50000, -44000, -11500, asphalt, 1.6),
+    ('RunwayStrip', -RUNWAY_HALF, RUNWAY_HALF, -3300, 3300, asphalt, RUNWAY_Z),
+    ('BlastWest', -168000, -RUNWAY_HALF, -3300, 3300, asphalt_dark, BLAST_Z),
+    ('BlastEast', RUNWAY_HALF, 168000, -3300, 3300, asphalt_dark, BLAST_Z - 1.0),
+    ('TaxiSpine', -155000, 155000, -11500, -6500, asphalt, TAXI_Z),
+    ('Apron', -150000, -50000, -44000, -11500, asphalt, APRON_Z),
 ]
 PAVEMENT.extend((f'TaxiConnector{i}', x-1250, x+1250, -6500, -3300,
-                 asphalt, .6 + .1*i) for i,x in enumerate(CONNECTORS))
+                 asphalt, TAXI_Z) for i,x in enumerate(CONNECTORS))
 PAVEMENT.extend((f'HangarPad{i}', x-5500, x+5500, -53000, -40000,
-                 concrete, 2.+.1*i) for i,x in enumerate((70000,91000,112000,133000)))
+                 concrete, PAD_Z) for i,x in enumerate((70000,91000,112000,133000)))
 
 
 def in_hard(x, y):
@@ -812,18 +896,43 @@ for ti in range(8):
                 tris.extend([(k, k + 1, k + 51), (k + 1, k + 52, k + 51)])
         actor('grass %d %d' % (ti, tj), mesh_core('Grass_%d_%d' % (ti, tj), verts, tris, grass))
 
-def slab(name, x0, x1, y0, y1, mat, z=0.0, cell=1000.0):
+def slab(name, x0, x1, y0, y1, mat, z=0.0, cell=1000.0, thickness=60.0):
+    """Axis-aligned paved slab with real thickness: a top face at z, a bottom
+    face sunk below the grass floor (so edges never expose a void), and four
+    side walls. Reads as a solid build-up, not a floating decal."""
     nx = int(math.ceil((x1 - x0) / cell))
     ny = int(math.ceil((y1 - y0) / cell))
+    zb = z - thickness
     verts = []
     tris = []
+    top = []
     for j in range(ny + 1):
         for i in range(nx + 1):
+            top.append(len(verts))
             verts.append((x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny, z))
+    bot = []
+    for j in range(ny + 1):
+        for i in range(nx + 1):
+            bot.append(len(verts))
+            verts.append((x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny, zb))
+    def idx(arr, i, j):
+        return arr[j * (nx + 1) + i]
     for j in range(ny):
         for i in range(nx):
-            k = j * (nx + 1) + i
-            tris.extend([(k, k + 1, k + nx + 1), (k + 1, k + nx + 2, k + nx + 1)])
+            a, b, c, d = idx(top, i, j), idx(top, i + 1, j), idx(top, i, j + 1), idx(top, i + 1, j + 1)
+            tris.extend([(a, b, c), (b, d, c)])
+    for j in range(ny):
+        for i in range(nx):
+            a, b, c, d = idx(bot, i, j), idx(bot, i + 1, j), idx(bot, i, j + 1), idx(bot, i + 1, j + 1)
+            tris.extend([(a, c, b), (b, c, d)])
+    def wall(p0, p1, p2, p3):
+        k = len(verts)
+        verts.extend([p0, p1, p2, p3])
+        tris.extend([(k, k + 1, k + 2), (k, k + 2, k + 3)])
+    wall((x1, y0, zb), (x1, y1, zb), (x1, y1, z), (x1, y0, z))
+    wall((x0, y1, zb), (x0, y0, zb), (x0, y0, z), (x0, y1, z))
+    wall((x0, y1, zb), (x1, y1, zb), (x1, y1, z), (x0, y1, z))
+    wall((x1, y0, zb), (x0, y0, zb), (x0, y0, z), (x1, y0, z))
     return actor(name, mesh_core(name, verts, tris, mat))
 
 for name,x0,x1,y0,y1,mat,z in PAVEMENT:
@@ -850,52 +959,52 @@ batch('Beam', beam_mat, collision=False)
 
 # Centerline dashes every 30 m.
 for x in range(-159000, 159000, 3000):
-    inst('WhitePaint', (x, 0, 2), (450, 45, 2))
+    inst('WhitePaint', (x, 0, RUNWAY_Z + MARK_Z), (450, 45, 2))
 # Continuous edge lines.
 for sign in (-1, 1):
     actor('edge line %d' % sign,
-          strip('EdgeLine%d' % sign, -RUNWAY_HALF, RUNWAY_HALF, [(sign * 2900, 1.5), (sign * 2930, 1.5)], white_paint, collision=False),
+          strip('EdgeLine%d' % sign, -RUNWAY_HALF, RUNWAY_HALF, [(sign * 2900, RUNWAY_Z + MARK_Z), (sign * 2930, RUNWAY_Z + MARK_Z)], white_paint, collision=False, thickness=2.0),
           collision=False)
 # Threshold bars at both ends.
 for sgn in (-1, 1):
     for i in range(8):
-        inst('WhitePaint', (sgn * (158500 - i * 500), 1300 if i % 2 else -1300, 2), (180, 2600, 2))
+        inst('WhitePaint', (sgn * (158500 - i * 500), 1300 if i % 2 else -1300, RUNWAY_Z + MARK_Z), (180, 2600, 2))
 # Aiming-point bars 300 m inside each threshold.
 for sgn in (-1, 1):
     for sy in (-1550, 1550):
-        inst('WhitePaint', (sgn * 132250, sy, 2), (4500, 900, 2))
+        inst('WhitePaint', (sgn * 132250, sy, RUNWAY_Z + MARK_Z), (4500, 900, 2))
 # Taxiway centerlines.
 for x in range(-152000, 152000, 3000):
-    inst('YellowPaint', (x, -9000, 2), (300, 30, 2))
+    inst('YellowPaint', (x, -9000, TAXI_Z + MARK_Z), (300, 30, 2))
 for cx in (-130000, -40000, 40000, 123750):
     for dy in (-5500, -4500):
-        inst('YellowPaint', (cx, dy, 2), (300, 30, 2))
+        inst('YellowPaint', (cx, dy, TAXI_Z + MARK_Z), (300, 30, 2))
 
 # Touchdown zone: six bar pairs every 18.3 m inside each aiming point.
 for sgn in (-1, 1):
     for k in range(1, 7):
         x = sgn * (132250 - k * 1830)
         for sy in (-1550, 1550):
-            inst('WhitePaint', (x, sy, 2), (2250, 180, 2))
+            inst('WhitePaint', (x, sy, RUNWAY_Z + MARK_Z), (2250, 180, 2))
 # Hold-short double lines where each taxi connector meets the runway.
 for cx in CONNECTORS:
     for dy in (-3750, -3600):
-        inst('YellowPaint', (cx, dy, 2), (2600, 20, 2))
+        inst('YellowPaint', (cx, dy, TAXI_Z + MARK_Z), (2600, 20, 2))
 # Taxiway edge lines along the spine.
 for yedge in (-11460, -6540):
     actor('taxi edge %d' % yedge,
-          strip('TaxiEdge%d' % yedge, -155000, 155000, [(yedge, 1.5), (yedge + 40, 1.5)], yellow_paint, collision=False),
+          strip('TaxiEdge%d' % yedge, -155000, 155000, [(yedge, TAXI_Z + MARK_Z), (yedge + 40, TAXI_Z + MARK_Z)], yellow_paint, collision=False, thickness=2.0),
           collision=False)
 
 # Edge lights: amber posts along both edges, green/red at the thresholds.
 for x in range(-162000, 162001, 6000):
     for sy in (-3100, 3100):
-        inst('Steel', (x, sy, 0), (14, 14, 70))
-        inst('Amber', (x, sy, 77), (18, 18, 14))
+        inst('Steel', (x, sy, RUNWAY_Z), (14, 14, 70))
+        inst('Amber', (x, sy, RUNWAY_Z + 77), (18, 18, 14))
 for sgn, mat_kind in ((-1, 'Green'), (1, 'Red')):
     for sy in (-3100, 3100):
-        inst('Steel', (sgn * 162000, sy, 0), (14, 14, 70))
-        inst(mat_kind, (sgn * 162000, sy, 77), (18, 18, 14))
+        inst('Steel', (sgn * 162000, sy, RUNWAY_Z), (14, 14, 70))
+        inst(mat_kind, (sgn * 162000, sy, RUNWAY_Z + 77), (18, 18, 14))
 
 # Perimeter safety fence at the core edge.
 for y in (-195000, 195000):
@@ -967,7 +1076,7 @@ def shell_porcelain():
 
 
 def abalone_glass(backed=False):
-    mat = material('AbaloneMirror' if backed else 'AbaloneGlass',GLASS_LAGOON,rough=.14,metal=.62)
+    mat = material('AbaloneMirror' if backed else 'AbaloneGlass',GLASS_LAGOON,rough=.14,metal=(.22 if backed else .62))
     if not backed:
         mat.set_editor_property('blend_mode',u.BlendMode.BLEND_TRANSLUCENT)
         mat.set_editor_property('translucency_lighting_mode',

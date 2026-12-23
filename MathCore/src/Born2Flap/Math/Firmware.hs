@@ -31,6 +31,7 @@ module Born2Flap.Math.Firmware
     , GearboxMix(..)
     , computeGearboxMixer
     , strokeAmpMaxDeg
+    , strokeAmpMaxDegAt
     , glideAileronMaxDeg
     ) where
 
@@ -160,7 +161,7 @@ mechanicalMaxStrokeDeg, freqMinHz, servoSpeedMsDefault, servoSpeedMargin :: Doub
 mechanicalMaxStrokeDeg = 70
 freqMinHz = 0.5
 servoSpeedMsDefault = 40
-servoSpeedMargin = 0.85
+servoSpeedMargin = 0.95
 
 ferocityMin, ferocityMax, differentialMax :: Double
 ferocityMin = 0
@@ -174,7 +175,7 @@ skewMax = 100
 skewRateGain, skewRateLpfTau, rollRateGain :: Double
 skewRateGain = 10
 skewRateLpfTau = 0.10
-rollRateGain = 0.10
+rollRateGain = 0.105
 
 anchorGainDefault, cadenceGainDefault :: Double
 anchorGainDefault = 0
@@ -279,14 +280,20 @@ wingTwistAuthorityDeg = 5
 servoDegPerSec :: FirmwareParams -> Double
 servoDegPerSec params = 60000 / max 1 (fwServoSpeedMs params)
 
--- Full-throttle stroke amplitude [deg]: the largest amplitude the selected
--- servo can still trace at the base frequency ceiling (before the speed
--- modifier is applied). Derived from servo speed, never a tuning field.
+-- Full-throttle stroke amplitude [deg] at a given cadence: the largest
+-- amplitude the selected servo can still trace at @freqHz@, derived from servo
+-- speed only (servoSpeedMargin * servoDegPerSec / (2*pi*freq)), bounded by the
+-- mechanical linkage — never a tuning field. A slower cadence traces a deeper
+-- stroke, so amplitude and cadence trade against each other at the servo limit.
+strokeAmpMaxDegAt :: FirmwareParams -> Double -> Double
+strokeAmpMaxDegAt params freqHz =
+  min mechanicalMaxStrokeDeg
+       (servoSpeedMargin * servoDegPerSec params / max 1e-6 (2*pi * freqHz))
+
+-- | Amplitude at the frequency ceiling (@fwFlapBaseFreqDh@). Kept as the
+-- full-travel reference for the property suite.
 strokeAmpMaxDeg :: FirmwareParams -> Double
-strokeAmpMaxDeg params =
-  let baseFreqHz = fwFlapBaseFreqDh params * 0.1
-  in min mechanicalMaxStrokeDeg
-       (servoSpeedMargin * servoDegPerSec params / max 1e-6 (2*pi * baseFreqHz))
+strokeAmpMaxDeg params = strokeAmpMaxDegAt params (fwFlapBaseFreqDh params * 0.1)
 
 -- ── Firmware state (persistent across mixer ticks) ─────────────────
 
@@ -488,14 +495,11 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
       freqThrottle = let u = 1 - throttlePct in 1 - u * u * u * u
       freq01 = orniThrottleFrequencyCommand speedMod01 freqThrottle coupling
       speedFactor = 0.5 + speedMod01  -- 0.5x..1.5x base frequency
-      -- Keep commanded travel independent of actuator speed. The complete
-      -- waveform below determines the speed-limited cadence instead.
-      servoSpeedDegS = servoDegPerSec params
-      -- servoSpeedMargin (top-level) reserves a fraction of the no-load rate so
-      -- the full geometric stroke stays trackable under aero load instead of
-      -- back-driving the servo every downstroke.
-      -- Apply the actuator ceiling once, to the actual shaped arc below.
-      -- A full-travel ceiling here would waste speed at partial throttle.
+      -- Stroke amplitude is derived from the servo's speed at the CURRENT
+      -- cadence (servoSpeedMargin * servoDegPerSec / (2*pi*freq)), bounded only
+      -- by the mechanical linkage. servoSpeedMargin reserves only a small
+      -- fraction of the no-load rate: servo ornithopters excel at near-full
+      -- throttle, so we let the stroke use ~all of the rated speed.
       freqMax = fwFlapBaseFreqDh params * 0.1 * speedFactor
       requestedHz = freqMinHz + freq01 * (freqMax - freqMinHz)
       cadenceTarget = freqHz * 6.283185307
@@ -547,12 +551,12 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
       returnSkewEff = profReturnSkew prof + thrustCentreShift thrust + throttleRateBoost
 
       -- Throttle commands travel (coupled mode: throttle owns the stroke arc,
-      -- the speed modifier owns frequency only). Dwell/ferocity must not
-      -- silently shrink that travel: their peak-rate cost limits cadence below
-      -- instead. The speedFactor (mouse wheel) must NOT scale amplitude here —
-      -- that made the wheel grow/shrink the stroke in coupled mode, which is
-      -- the throttle's job; the wheel should only fine-tune the cadence.
-      ampMaxDeg = strokeAmpMaxDeg params
+      -- the speed modifier owns frequency only). Amplitude is the servo's full
+      -- traceable arc at the current cadence, so dwell/ferocity shaping must
+      -- not shrink it. The speedFactor (mouse wheel) must NOT scale amplitude
+      -- here — that made the wheel grow/shrink the stroke in coupled mode,
+      -- which is the throttle's job; the wheel should only fine-tune cadence.
+      ampMaxDeg = strokeAmpMaxDegAt params requestedHz
       amplitude = clamp 0 ampMaxDeg (ampMaxDeg * throttlePct)
 
       -- Aileron + aileron-rate → opposite stroke/return timing skew. Rudder
@@ -604,23 +608,12 @@ flappingBranch coupled prof aileronNorm elevatorNorm rc params state dt =
       commonCentre = clamp commonLow commonHigh (-elevatorCmd - flapCentreTrim)
       centreL = commonCentre - differential
       centreR = commonCentre + differential
-      -- Servo-honest frequency ceiling: the peak rate of a full sinusoidal
-      -- stroke at this amplitude must not exceed the no-load servo rate.
-      -- Ferocity (dwell/shape) deliberately does NOT enter this ceiling — a
-      -- snapped stroke simply makes the servo lag on the transition (rounding
-      -- the dwell), which is the correct physical inefficiency; it must not
-      -- collapse the commanded cadence. The old wavePeakDerivativeBound blew up
-      -- as dwell→1 at 100% ferocity (1/(1-d) → ∞) and starved the servo to a
-      -- near-stop — the "servo becomes unable to drive the wing" bug.
-      --
-      -- The ceiling uses the BASE commanded amplitude, NOT max(L,R): aileron/
-      -- rudder amplitude differentials (±0.4) otherwise inflated one wing and
-      -- dragged the SHARED oscillator cadence down every time the pilot
-      -- steered (the "flap slows down when turning" artefact). A differential
-      -- wing may briefly saturate its own servo at the peak — the physically
-      -- correct, local consequence — but must not slow the whole stroke.
-      peakRatePerHz = 2*pi * amplitude   -- deg/s per Hz (sine peak, base stroke)
-      freqHz = min requestedHz (servoSpeedMargin*servoSpeedDegS / max 1e-6 peakRatePerHz)
+      -- Amplitude is already derived from the current cadence (servo speed /
+      -- (2*pi*freq)), so the base stroke is traceable by construction and the
+      -- cadence needs no further clamp. A yaw/aileron differential wing may
+      -- still saturate its own servo at the peak — the physically correct,
+      -- local consequence — but must not slow the whole shared stroke.
+      freqHz = requestedHz
 
       -- Oscillator advance → phase, then shaped wave pulse.
       (phase, nextOsc) = advanceOscillator cadenceTarget (fwKGainMod state) (fwAnchorGain params) dt

@@ -35,7 +35,7 @@ module Born2Flap
 
         FLIGHT_PROFILES = %w[CRUISE THERMAL AEROBATIC CALM].freeze
 
-        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated bird.dune bird.arthurdactylus].freeze
+        BIRD_KEYS = %w[bird.ravencrow bird.prototype bird.kestrel bird.turtle bird.kestrel_light bird.pterosaur bird.manta bird.articulated_kestrel bird.gearbox_kestrel bird.gearbox_articulated bird.dune bird.arthurdactylus bird.ravenstone_airframe].freeze
 
         # Per-model capability configuration — the SINGLE source of truth for what
         # each silhouette exposes (no scattered id lists like `[8,9,11]`). The
@@ -52,7 +52,8 @@ module Born2Flap
           8  => { gearbox: true },
           9  => { gearbox: true, articulation: true },
           10 => { fourwing: true },
-          11 => { gearbox: true }
+          11 => { gearbox: true },
+          12 => {}
         }.freeze
 
         # Dossier for the selected craft, in BIRD_KEYS order. Mirrors the native
@@ -69,7 +70,8 @@ module Born2Flap
           { name: "GEARBOX KESTREL",     role: "one-motor crank",  span: "1.10 m", mass: "50 g" },
           { name: "GEARBOX ARTICULATED", role: "crank + wrist fold", span: "1.10 m", mass: "50 g" },
           { name: "DUNE", role: "four-wing dragonfly", span: "0.84 m", mass: "100 g" },
-          { name: "ARTHURDACTYLUS", role: "giant gearbox ornithopter", span: "4.50 m", mass: "2.0 kg" }
+          { name: "ARTHURDACTYLUS", role: "giant gearbox ornithopter", span: "4.50 m", mass: "2.0 kg" },
+          { name: "RAVENSTONE AIRFRAME", role: "experimental ribbed membrane", span: "1.24 m", mass: "50 g" }
         ].freeze
 
         def self.craft_info_text(index)

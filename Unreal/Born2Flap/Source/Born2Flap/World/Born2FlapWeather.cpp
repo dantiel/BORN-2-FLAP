@@ -140,7 +140,7 @@ void ABorn2FlapWeather::Apply()
     // to clamp down hard — which darkened the sky and left the fog to white-out the
     // distance on its own. A lower fill keeps the ground readable without forcing
     // the adaptation to fight it.
-    const float AmbientFill=16.0f+7.0f*LowSun+8.0f*Cloudy;
+    const float AmbientFill=12.0f+6.0f*LowSun+6.0f*Cloudy;
     const float SunScale=0.13f;
     const float SunIntensity=D.Lux*W.Sunlight*Ssn.SunLux*SunScale;
     // Wider base penumbra (softer edges in full sun) + a cloud-scaled spread.
@@ -170,6 +170,11 @@ void ABorn2FlapWeather::Apply()
             Sun->SetMobility(EComponentMobility::Movable);
             Sun->SetWorldRotation(SunRotation);
             Sun->SetIntensity(SunIntensity);
+            // The authored sun may be in blackbody temperature mode, which
+            // overrides LightColor with a ~6500K white and is why the warm
+            // season tint never showed (the "colourless light" complaint).
+            // Force explicit colour so the desert gold actually lands.
+            Sun->SetUseTemperature(false);
             Sun->SetLightColor(LightColor);
             Sun->SetLightSourceSoftAngle(SoftAngle);
             ++SunCount;
@@ -209,7 +214,7 @@ void ABorn2FlapWeather::Apply()
             // old .45/.52/.60 haze was still luminous enough that a distant temple
             // or ridge converged on a washed-out sheet. A darker blue-grey keeps
             // distance modelled (cooler, receding) instead of bleached.
-            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.05f,.08f,.15f) : (Level==TEXT("Yunsha") && Conditions.Season==TEXT("dry") ? FLinearColor(.20f,.15f,.09f) : FLinearColor(.07f,.10f,.16f)));
+            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.05f,.08f,.15f) : (Level==TEXT("Yunsha") ? FLinearColor(.16f,.13f,.09f) : FLinearColor(.07f,.10f,.16f)));
             Fog->SetVolumetricFog(true);
             // No FogMaxOpacity cap: a cap freezes the fade at one opacity and reads
             // as a hard "threshold" band beyond which everything stays uniformly
@@ -228,8 +233,21 @@ void ABorn2FlapWeather::Apply()
         {
             if(Air->ComponentHasTag(TEXT("B2FAtmosScaled"))) continue;
             Air->ComponentTags.Add(TEXT("B2FAtmosScaled"));
-            Air->RayleighScattering=Air->RayleighScattering*1.35f;
-            Air->MieScattering=Air->MieScattering*0.30f;
+            // Yunsha keeps more Mie (warm horizon glow) and more Rayleigh
+            // (brighter blue overhead) than the coastal levels: the desert sky
+            // needs its golden rim, and the earlier 0.30 Mie cut left it dark
+            // and colourless. Other levels keep the proven de-hazed balance.
+            Air->RayleighScattering=Air->RayleighScattering*(Level==TEXT("Yunsha")?1.5f:1.5f);
+            Air->MieScattering=Air->MieScattering*(Level==TEXT("Yunsha")?0.36f:0.28f);
+            // The remaining "distance too bright / washed out" is the aerial-
+            // perspective in-scatter: the photometric sun (~17k lux) pumps a huge
+            // amount of wavelength-flat Mie light along the view ray, so distant
+            // ridges/temples converge on a bright white sheet even when the sky
+            // and near-field are correct. Cutting MieScattering further would
+            // starve the sky's warm horizon glow, so instead absorb the in-scatter
+            // (raise MieAbsorption): far geometry recedes darker/hazier without
+            // touching the sky or the close-up light.
+            Air->MieAbsorption=Air->MieAbsorption*4.0f;
         }
         // The authored cloud props must not survive a clear-weather selection.
         if(It->GetName().Contains(TEXT("Cloud")) && *It!=this)
@@ -257,7 +275,7 @@ void ABorn2FlapWeather::Apply()
     }
     auto& S=PostProcess->Settings;
     const auto* Range=IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange"));
-    const float EV=Born2FlapWeather::Exposure(Conditions)-(Level==TEXT("Yunsha") && !D.Night ? .3f : 0.f);
+    const float EV=Born2FlapWeather::Exposure(Conditions)-(Level==TEXT("Yunsha") && !D.Night ? .1f : 0.f);
     // A hard min=max pin turns any light deficit into straight underexposure:
     // the staged monsoon morning rendered ~3 stops dark, and a rainy sunset
     // (sun near the horizon, rain clouds) can sit 4-5 stops below its table
@@ -303,7 +321,7 @@ void ABorn2FlapWeather::Apply()
         // bright ground no longer forces auto-exposure to clamp the whole frame
         // dark) and the fog inscatter is darkened (so this lift no longer washes
         // the distance white). The mid-tone band still does the bulk of the work.
-        S.AutoExposureBias=0.6f;
+        S.AutoExposureBias=(Level==TEXT("Yunsha")?0.7f:0.5f);
     }
     // TEMP DIAGNOSTIC (black-water): expose the adaptation window so the
     // live game log reveals where the histogram actually lands.
@@ -321,7 +339,7 @@ void ABorn2FlapWeather::Apply()
     // auto-exposure had to darken the whole frame — which is why the sky looked
     // too dark while the distance still blew out. A lower floor keeps the sky
     // bright and the temple interior balanced.
-    S.IndirectLightingIntensity=D.Night?3.4f:(Level==TEXT("Yunsha")?2.2f:1.8f);
+    S.IndirectLightingIntensity=D.Night?3.4f:(Level==TEXT("Yunsha")?1.6f:1.2f);
     // Lumen skylight leaking is a POST-PROCESS setting, not the r.Lumen.SkylightLeaking
     // CVar (that CVar does not exist — the graphics ladder writes a no-op). It is the
     // "sky light seeps into every occluded pocket" ambient floor: canyon walls, rock
@@ -330,6 +348,14 @@ void ABorn2FlapWeather::Apply()
     // keeps a small one so moonlit moods stay dark.
     S.bOverride_LumenSkylightLeaking=true;
     S.LumenSkylightLeaking=D.Night?0.005f:(Level==TEXT("Yunsha")?0.013f:0.009f);
+    // Restore the colour the over-bright ambient fill was bleaching out of the
+    // ground: a gentle saturation lift (plus a whisper of contrast) puts the
+    // copper/autumn and coastal tones back into the sunlit scene without
+    // re-brightening it, so the sky stays bright and the ground stays modelled.
+    S.bOverride_ColorSaturation=true;
+    S.ColorSaturation=FVector4(1.15f,1.15f,1.15f,1.f);
+    S.bOverride_ColorContrast=true;
+    S.ColorContrast=FVector4(1.04f,1.04f,1.04f,1.f);
     S.WeightedBlendables.Array.Reset();
     if(W.Parhelion && !D.Night)
     {
@@ -383,8 +409,8 @@ void ABorn2FlapWeather::Apply()
         // is 0..1 (sunny .08, cloudy .72, rain .92, mist .35, snow .85). UE 5.8
         // kept the legacy name -- there is NO "Layout_GlobalCoverage" parameter,
         // so the old Layout_* guess was a silent no-op that left the sky bare.
-        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),FMath::Lerp(-.15f,1.f,W.Cloud));
-        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),2.0f+3.0f*W.Cloud);
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),FMath::Lerp(-.2f,1.15f,W.Cloud));
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),2.5f+4.0f*W.Cloud);
         // Finer cloud field: Layout_CloudGlobalScale is the world-space tile size
         // (km) of the global cloud pattern — the engine samples uv = world/scale.
         // The engine default (~100 km) reads as a few huge, coarse blobs; 6 km
@@ -395,14 +421,15 @@ void ABorn2FlapWeather::Apply()
         // A dense stratocumulus deck + thin altostratus; heavy cloud/rain/snow
         // thickens into nimbostratus. Albedo stays bright so the deck reads as a
         // solid sea from above rather than a faint nebula.
-        const float Sc=FMath::Clamp(.55f+W.Cloud,0.f,1.f);
-        const float As=FMath::Clamp(W.Cloud*.50f,0.f,1.f);
+        const float Sc=FMath::Clamp(.6f+W.Cloud*.6f,0.f,1.f);
+        const float As=FMath::Clamp(W.Cloud*.55f,0.f,1.f);
+        const float Ci=FMath::Clamp(.18f+W.Cloud*.22f,0.f,1.f);
         const float Nb=(W.Rain||W.Snow)?FMath::Clamp(W.Cloud,0.f,1.f):FMath::Clamp((W.Cloud-.55f)*2.f,0.f,1.f);
-        CloudMaterial->SetVectorParameterValue(TEXT("Layout_CloudType"),FLinearColor(Sc,As,0.f,Nb));
+        CloudMaterial->SetVectorParameterValue(TEXT("Layout_CloudType"),FLinearColor(Sc,As,Ci,Nb));
         CloudMaterial->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"),FLinearColor(1.f,1.f,1.f,1.f));
         // Wind drift along the level's prevailing heading, scaled by weather wind.
         const float Hdg=FMath::DegreesToRadians(Born2FlapWeather::DefaultWindDirection(Level));
-        const float Drift=W.WindSpeed*.015f;
+        const float Drift=W.WindSpeed*.03f;
         CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),
             FLinearColor(FMath::Cos(Hdg)*Drift,FMath::Sin(Hdg)*Drift,0.f,1.f));
         Clouds->SetMaterial(CloudMaterial);
@@ -426,11 +453,11 @@ void ABorn2FlapWeather::Apply()
         else
         {
             Clouds->SetLayerBottomAltitude(W.Rain || W.Snow ? .6f : 1.5f);
-            Clouds->SetLayerHeight(W.Rain || W.Snow ? 2.5f : 1.5f);
+            Clouds->SetLayerHeight(W.Rain || W.Snow ? 2.5f : 2.2f);
         }
         // Sunny still shows a few orographic wisps (the Yunsha mask), so show
         // whenever any cloud is present rather than past a hard threshold.
-        Clouds->SetVisibility(W.Cloud>.04f);
+        Clouds->SetVisibility(W.Cloud>.3f);
     }
     Precipitation->ClearInstances();
     // HIGH/EPIC: GPU-Niagara drives rain/snow. LOW/MEDIUM (or a missing system
@@ -614,7 +641,7 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
         ? W.Thermals*S.WindThermalScale*ThermalScale*(D.Night ? .02 : (D.Id==TEXT("noon") ? 1. : .45))
         : 0.0;
     const FVector Flow=Born2FlapWeather::Wind(Level,Conditions,GetActorLocation(),Time);
-    if(CloudMaterial) CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),FLinearColor(Flow.X*.1,Flow.Y*.1,.5f,.333f));
+    if(CloudMaterial) CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),FLinearColor(Flow.X*.18f,Flow.Y*.18f,.6f,.5f));
     // Yunsha's dust/mirage/stars drift and shimmer with the same live wind the
     // flight physics and foliage sway already sample. SkyWind.w carries time.
     if(YunshaSkyMaterial) YunshaSkyMaterial->SetVectorParameterValue(TEXT("SkyWind"),FLinearColor(Flow.X,Flow.Y,Flow.Z,(float)Time));

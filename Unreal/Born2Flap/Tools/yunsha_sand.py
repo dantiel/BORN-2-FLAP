@@ -30,11 +30,12 @@ struct SandRelief {
 SandRelief relief;
 
 struct DesertRelief {
-    // The same seasonal wind-mix as GroundHeight: two transverse-wind regimes
-    // blended by a slow sine, so ripple crests rotate with the dune field.
+    // The prevailing heading matches GroundHeight and the GPU wind field (35 deg):
+    // two transverse-wind regimes blended by a slow sine, so ripple crests rotate
+    // with the same wind that sculpted the dunes. cos35=0.8192, sin35=0.5736.
     float2 wind(float2 p) {
         float m = smoothstep(-0.6, 0.6, sin(p.x * 0.000013 - p.y * 0.000009));
-        return normalize(lerp(float2(0.85, 0.53), float2(-0.46, 0.89), m));
+        return normalize(lerp(float2(0.8192, 0.5736), float2(-0.5736, 0.8192), m));
     }
     // ONE coherent height field: wind-aligned ripple + broad regional
     // undulation. Ripples are domain-warped only once (aperiodic, no moire).

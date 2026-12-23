@@ -282,6 +282,10 @@ void ABorn2FlapAvatar::LoadPerson(int32 Index)
     AnimCatch    = LoadAnim(TEXT("Catch"));
     AnimStand    = LoadAnim(TEXT("Standing"));
     AnimStrafe   = LoadAnim(TEXT("StrafeRight"));
+    AnimStrafeLeft     = LoadAnim(TEXT("StrafeLeft"));
+    AnimJogStrafeLeft  = LoadAnim(TEXT("JogStrafeLeft"));
+    AnimJogStrafeRight = LoadAnim(TEXT("JogStrafeRight"));
+    AnimJogDiag        = LoadAnim(TEXT("JogDiag"));
     AnimWalkBack = LoadAnim(TEXT("WalkBackward"));
 
     ResolveSkeleton();
@@ -396,7 +400,9 @@ void ABorn2FlapAvatar::Tick(float DeltaSeconds)
     const bool bMoving = Speed > 12.f;
 
     // Pick the locomotion clip and loop it. Lateral-dominant motion uses the
-    // strafe gait (the avatar orbits the bird), backward motion walks backward.
+    // strafe gait — left/right by sign, jogging side-step while running — and
+    // running diagonal uses the jog diagonal clip; backward walks backward.
+    const bool bRunning = Speed > 260.f;
     UAnimSequence* Target = nullptr;
     float NativeSpeed = 1.f;
     if (bThrowing || bThrowWindup)
@@ -413,17 +419,36 @@ void ABorn2FlapAvatar::Tick(float DeltaSeconds)
     }
     else if (AbsStr > AbsFwd * 1.5f)
     {
-        Target = AnimStrafe ? AnimStrafe : AnimWalk;
-        // Strafe/back cadence ride the person's walk stride proportionally so
-        // a short-stepped character also side-steps and back-steps short.
-        NativeSpeed = PersonWalkNative * (StrafeNativeSpeed / WalkNativeSpeed);
+        // Lateral-dominant: side-step right/left; jog side-step while running.
+        if (bRunning)
+        {
+            Target = (Str >= 0.f ? AnimJogStrafeRight : AnimJogStrafeLeft);
+            if (!Target)
+                Target = (Str >= 0.f ? AnimStrafe : AnimStrafeLeft);
+            NativeSpeed = PersonRunNative * (StrafeNativeSpeed / WalkNativeSpeed);
+        }
+        else
+        {
+            Target = (Str >= 0.f ? AnimStrafe : AnimStrafeLeft);
+            // Strafe/back cadence ride the person's walk stride proportionally so
+            // a short-stepped character also side-steps and back-steps short.
+            NativeSpeed = PersonWalkNative * (StrafeNativeSpeed / WalkNativeSpeed);
+        }
+        if (!Target)
+            Target = AnimStrafe ? AnimStrafe : AnimWalk;
     }
     else if (Fwd < -12.f)
     {
         Target = AnimWalkBack ? AnimWalkBack : AnimWalk;
         NativeSpeed = PersonWalkNative * (WalkBackNativeSpeed / WalkNativeSpeed);
     }
-    else if (Speed > 260.f)
+    else if (bRunning && AbsStr > AbsFwd * 0.35f)
+    {
+        // Running diagonally: forward with a meaningful lateral component.
+        Target = AnimJogDiag ? AnimJogDiag : AnimRun;
+        NativeSpeed = PersonRunNative;
+    }
+    else if (bRunning)
     {
         Target = AnimRun;
         NativeSpeed = PersonRunNative;

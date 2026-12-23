@@ -1,4 +1,5 @@
 #include "World/Born2FlapValley.h"
+#include "Flight/Born2FlapRavenMesh.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Components/PointLightComponent.h"
@@ -149,49 +150,36 @@ void ABorn2FlapValley::BuildWorkshop()
     Label(A+FVector(0,820,522),TEXT("02  /  EXPERIMENTAL AIRFRAMES"),29);
     Bench(A+FVector(-650,-650,10));
 
-    // Bespoke ribbed membrane airframes. Each wing has camber, a swept tip,
-    // scalloped trailing edge and a visible wooden spar; these are static exhibits.
+    // The experimental ribbed-membrane airframes are static exhibits of the same
+    // source the player flies (Born2FlapRaven::BuildRavenstone, model 12): a
+    // wooden-spar fuselage, cambered/swept membrane wings and a ruddervator tail.
+    // The flyable build is a ~1.2 m ornithopter; the hangar scales it up ~8.5× so
+    // the museum pieces keep their original half-span (~5.4 m at Scale 1).
+    const double RavenstoneExhibitScale=8.5;
     auto Aircraft=[&](FVector Origin,double Scale,bool Suspended)
     {
-        auto AP=[&](FVector V){return Origin+V*Scale;};
-        Rod(AP(FVector(-240,0,0)),AP(FVector(210,0,0)),5*Scale,TEXT("Timber"));
-        Rod(AP(FVector(-130,-26,-18)),AP(FVector(120,26,15)),3*Scale,TEXT("Timber"));
-        Box(AP(FVector(0,0,-15)),FVector(100,42,50)*Scale,TEXT("Teal"),false);
-        auto* Mem=NewObject<UProceduralMeshComponent>(this,NAME_None,RF_Transactional);
-        Mem->ComponentTags.Add(TEXT("RavenGenerated"));Mem->SetupAttachment(RootComponent);
-        Mem->SetMobility(EComponentMobility::Static);Mem->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        AddInstanceComponent(Mem);Mem->RegisterComponent();
-        TArray<FVector> V,N;TArray<FVector2D> UV;TArray<int32> T;
-        for(int S:{-1,1})for(int Rib=0;Rib<=16;++Rib)
-        {
-            const double U=Rib/16.,Y=S*(30+510*U),Lead=105-210*U*U;
-            const double Chord=240*(1-.79*U),Z=25+60*FMath::Sin(U*PI*.8);
-            for(int J=0;J<=6;++J)
-            {
-                const double F=J/6.;V.Add(P(AP(FVector(Lead-Chord*F,Y,Z+24*FMath::Sin(F*PI)*(1-U)))));
-                N.Add(FVector::UpVector);UV.Add(FVector2D(U,F));
-            }
-            if(Rib%2==0)Rod(AP(FVector(Lead,Y,Z+2)),AP(FVector(Lead-Chord,Y,Z+2)),1.8*Scale,TEXT("Timber"));
-        }
-        for(int S=0;S<2;++S)for(int I=0;I<16;++I)for(int J=0;J<6;++J)
-        {
-            const int B=S*119+I*7+J;
-            for(int K:{B,B+7,B+1,B+1,B+7,B+8,B+1,B+7,B,B+8,B+7,B+1})T.Add(K);
-        }
-        TArray<FLinearColor> Colors;TArray<FProcMeshTangent> Tangents;
-        Mem->CreateMeshSection_LinearColor(0,V,T,N,UV,Colors,Tangents,false);
-        Mem->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Ravenstonefield/Materials/M_Bone")));
-        for(int S:{-1,1})
-        {
-            Rod(AP(FVector(105,S*30,25)),AP(FVector(-105,S*540,60)),4*Scale,TEXT("Timber"));
-            Rod(AP(FVector(40,0,-70)),AP(FVector(-45,S*330,72)),.8*Scale,TEXT("Rust"));
-            Box(AP(FVector(-230,S*60,8)),FVector(100,130,4)*Scale,TEXT("Bone"),false,FRotator(0,S*18,0));
-        }
+        const double S=Scale*RavenstoneExhibitScale;
+        auto* Stand=NewObject<USceneComponent>(this,NAME_None,RF_Transactional);
+        Stand->ComponentTags.Add(TEXT("RavenGenerated"));Stand->SetupAttachment(RootComponent);
+        Stand->SetMobility(EComponentMobility::Static);
+        Stand->SetRelativeLocationAndRotation(P(Origin),Rot);
+        Stand->SetRelativeScale3D(FVector(S,S,S));
+        AddInstanceComponent(Stand);Stand->RegisterComponent();
+        TObjectPtr<USceneComponent> L,R,Tail;
+        Born2FlapRaven::BuildRavenstone(this,Stand,L,R,Tail);
+        // Static exhibit pose: a gentle, symmetrical lift around the real hinges.
+        if(L)L->SetRelativeRotation(FRotator(12.f,0.f,0.f));
+        if(R)R->SetRelativeRotation(FRotator(-12.f,0.f,0.f));
+        if(Tail)Tail->SetRelativeRotation(FRotator(-4.f,0.f,0.f));
         if(Suspended)
-            for(int S:{-1,1})Rod(AP(FVector(0,S*240,75)),AP(FVector(0,S*240,600)),.7,TEXT("Rust"));
+            for(int Side:{-1,1})
+                Rod(Origin+FVector(0,Side*62*S,5*S),Origin+FVector(0,Side*62*S,600),.7,TEXT("Rust"));
         else
-            for(int S:{-1,1})
-            {Box(AP(FVector(S*130,0,-125)),FVector(16,220,12)*Scale,TEXT("Rust"),false);Rod(AP(FVector(S*130,0,-125)),AP(FVector(S*130,0,-15)),5,TEXT("Rust"));}
+            for(int Side:{-1,1})
+            {
+                Box(Origin+FVector(Side*20*S,0,-125),FVector(16,220,12)*S,TEXT("Rust"),false);
+                Rod(Origin+FVector(Side*20*S,0,-125),Origin+FVector(Side*20*S,0,-8*S),5,TEXT("Rust"));
+            }
     };
     Aircraft(FVector(350,50,540),1,true);
     Aircraft(A+FVector(-50,0,165),1.15,false);

@@ -128,7 +128,7 @@ void ABorn2FlapFlightPawn::LoadFlightPreferences()
     // level's default silhouette" (BeginPlay falls back on DefaultBirdModel()).
     int32 SavedModel = -1;
     Config.GetInt(TEXT("Flight"),TEXT("BirdModel"),SavedModel);
-    BirdModel = (SavedModel >= 0 && SavedModel <= 11) ? SavedModel : -1;
+    BirdModel = (SavedModel >= 0 && SavedModel <= 12) ? SavedModel : -1;
 }
 void ABorn2FlapFlightPawn::SaveTuningPreference(ETuningField Field)
 {
@@ -285,6 +285,18 @@ void ABorn2FlapFlightPawn::ClosePoiOverlay()
     { PC->bShowMouseCursor=false; PC->SetInputMode(FInputModeGameOnly()); PC->FlushPressedKeys(); }
     Desktop.mouseRoll=Desktop.mousePitch=Desktop.mouseYaw=0;
 }
+void ABorn2FlapFlightPawn::RefreshPois()
+{
+    if (const ABorn2FlapGameMode* Mode = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode()))
+    {
+        if (!Mode->GetPOIs().IsEmpty())
+        {
+            POIs = Mode->GetPOIs();
+            SelectedPoi = FMath::Clamp(Mode->GetInitialPoiIndex(), 0, POIs.Num() - 1);
+        }
+    }
+}
+
 void ABorn2FlapFlightPawn::SelectPoi(int32 Index)
 {
     if(POIs.IsEmpty()) return;

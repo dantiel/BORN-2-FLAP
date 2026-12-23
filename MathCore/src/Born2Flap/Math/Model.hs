@@ -93,10 +93,15 @@ kestrelModel :: WingModel
 kestrelModel = mkWingModel "kestrel" kestrelMembraneWing flightSpars 0.050
   where
     -- Common Kestrel membrane calibration. Retain the rod geometry and mass.
+    -- Aeroelasticity trimmed -23.5% total (stiffer bend); wingtwist trimmed
+    -- a further -13% (1.515 x 1/0.87 = 1.741) on request.
+    -- Re-softened ~9% twice (x0.91 each): bend 1.379->1.255->1.142,
+    -- twist 1.741->1.584->1.441. Damping eased (1.10 -> 0.90) to let a touch
+    -- more flutter/liveliness through while staying clear of multistable divergence.
     flightSpars = kestrelSpars
-      { siBendScale = 1.09 * siBendScale kestrelSpars
-      , siTwistScale = 1.09 * siTwistScale kestrelSpars
-      , siDampingRatio = 1.10 * siDampingRatio kestrelSpars }
+      { siBendScale = 1.142 * siBendScale kestrelSpars
+      , siTwistScale = 1.441 * siTwistScale kestrelSpars
+      , siDampingRatio = 0.90 * siDampingRatio kestrelSpars }
 
 
 -- Matches the current native KestrelMeshScale and KestrelScale. Shoulder
@@ -235,17 +240,17 @@ mantaUnitM = mantaGeometryScale / 371.73
 -- (holds surface tension) and 2.5× the modal damping ratio (less flutter).
 mantaSpars :: SparInventory
 mantaSpars = kestrelSpars
-  { siBendScale    = 0.8     -- REAL fin whips hard: thin carbon rods + the 13°
-                             -- flap-hinge mount mean the outboard membrane bends
-                             -- several cm under flap loads (owner flies it on
-                             -- Blue Arrow D43S micro servos, it flexes a lot)
-  , siTwistScale   = 0.8     -- owner: MUCH more twist (fin read as bending "parallel")
-                             -- The diagonal + wing-base braces stop at 20%/12.5%
-                             -- span, so the mid/outboard fin carries only
-                             -- membrane GJ + main-spar torsion and washes out
-                             -- freely under the nose-down pitching moment; the
-                             -- NEW root reflex spar holds the root in reflex
-                             -- while the outboard stays soft (see mantaSparList)
+  { siBendScale    = 0.4867  -- ~22% softer than the prior 0.624 (more aeroelastic):
+                             -- thin carbon rods + the 13° flap-hinge mount mean
+                             -- the outboard membrane whips harder under flap loads
+                             -- (owner flies it on Blue Arrow D43S micro servos)
+  , siTwistScale   = 0.4867  -- ~22% softer torsion → deeper, freer wash-out. The
+                             -- diagonal + wing-base braces stop at 20%/12.5% span,
+                             -- so the mid/outboard fin carries only membrane GJ +
+                             -- main-spar torsion and washes out freely under the
+                             -- nose-down pitching moment; the root reflex spar
+                             -- holds the root in reflex while the outboard stays
+                             -- soft (see mantaSparList)
   , siMembraneGJ   = 2.0e-2  -- foam holds surface tension ~2× the film baseline
   , siDampingRatio = 0.05    -- closed-cell foam: damped recoil, flutter-resistant
   , siSpars        = mantaSparList
@@ -533,9 +538,13 @@ arthurWing = defaultBirdWing
           -- full-neutral over the root->waist region and ENDS in a break at the
           -- waist (~40% span); outboard the hind edge is held only at the
           -- knee/ankle and twists freely.
-          reflexBlend = max 0 (1 - f / 0.40)
+          -- Inboard tail reflex (kept), but SMOOTHSTEP-faded to zero at the waist:
+          -- the old linear `max 0 (1 - f/0.40)` has a slope discontinuity at the
+          -- waist line, which read as a crease in the rendered membrane. A
+          -- taut membrane cannot kink, so the reflex must taper with C1 continuity.
+          reflexBlend = let t = max 0 (min 1 (1 - f / 0.40)) in t * t * (3 - 2 * t)
           profile = profile0
-            { spReflex = max (spReflex profile0) (2.0 * reflexBlend)
+            { spReflex = max (spReflex profile0) (0.9 * reflexBlend)
             , spRestCamber = freedom * spRestCamber profile0
             , spMembraneK = freedom * spMembraneK profile0
             , spCamberCap = freedom * spCamberCap profile0 }
@@ -544,12 +553,12 @@ arthurWing = defaultBirdWing
 -- | Arthurdactylus spar inventory (very soft, membrane-like giant wing).
 arthurSpars :: SparInventory
 arthurSpars = kestrelSpars
-  { siBendScale = 1.7e-4   -- near-free bending
-  , siTwistScale = 3e-8    -- 3x more: single-finger wing, nothing resists torsion
-  , siMembraneGJ = 1.5e-9  -- 3x more: fully free membrane torsion
-  , siDampingRatio = 0.07 -- membrane damping: damp the free-TE twist limit cycle (anti-bounce)
-  , siRootRigidFrac = 0.40  -- attached at the WAIST: inboard section rigid, no twist
-  , siRootRigidGain = 200   -- inboard ~200x stiffer -> unmovable built-in reflex
+  { siBendScale = 0.5      -- stiffen bending hard: near-free bending was producing outwash (was 1.7e-4)
+  , siTwistScale = 2.0     -- rebalanced: 15.0 was stiff but left the Laplace tension coupling tiny -> each station twisted independently -> spanwise crease + glitch. Lower here, raise siMembraneGJ (stiffens torsion AND restores tension diffusion).
+  , siMembraneGJ = 0.5     -- strong tension coupling: taut smooth membrane (was 6.0e-2, which left neighbour coupling ~1/15 of the grounding -> locally-grounded twist field = tip->base crease)
+  , siDampingRatio = 0.07  -- membrane damping: damp the free-TE twist limit cycle (anti-bounce)
+  , siRootRigidFrac = 0.0   -- no inbuilt rigid section: inboard twists as a free hinge from the hip (root stays body-clamped)
+  , siRootRigidGain = 1.0   -- reflex is an ATTACHMENT (hinge), not an unmovable built-in amount
   , siSpars = arthurSparList
   }
 

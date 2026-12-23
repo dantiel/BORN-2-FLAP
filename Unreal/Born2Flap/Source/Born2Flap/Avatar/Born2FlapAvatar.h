@@ -123,7 +123,11 @@ private:
     UPROPERTY() UAnimSequence* AnimThrow = nullptr;
     UPROPERTY() UAnimSequence* AnimCatch = nullptr;
     UPROPERTY() UAnimSequence* AnimStand = nullptr;     // relaxed idle stance
-    UPROPERTY() UAnimSequence* AnimStrafe = nullptr;    // sideways gait
+    UPROPERTY() UAnimSequence* AnimStrafe = nullptr;    // sideways gait (right)
+    UPROPERTY() UAnimSequence* AnimStrafeLeft = nullptr;      // left side-step
+    UPROPERTY() UAnimSequence* AnimJogStrafeLeft = nullptr;   // running left side-step
+    UPROPERTY() UAnimSequence* AnimJogStrafeRight = nullptr;  // running right side-step
+    UPROPERTY() UAnimSequence* AnimJogDiag = nullptr;         // running diagonal
     UPROPERTY() UAnimSequence* AnimWalkBack = nullptr;  // backward gait
     UAnimSequence* CurrentAnim = nullptr;               // active clip alias
     UPROPERTY() class UBorn2FlapFootsteps* Footsteps = nullptr;

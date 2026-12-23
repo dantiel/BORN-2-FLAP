@@ -45,6 +45,9 @@ module Born2Flap.Math.Structure
     -- * Cantilever beam integration
   , integrateFlapBeam
   , integrateTwist
+    -- * Tension-membrane twist (unbraced wing)
+  , solveTridiagonal
+  , membraneTwistShape
     -- * Rate-independent wing elasticity table
   , WingElasticTable(..)
   , mkWingElasticTable
@@ -328,6 +331,8 @@ data WingElasticTable = WingElasticTable
   , etCb          :: !Double     -- ^ bend modal damping coefficient
   , etCt          :: !Double     -- ^ twist modal damping coefficient
   , etFlapTwistGain :: !Double   -- ^ free-trailing-edge flap-twist lag [s] (0 = braced TE)
+  , etTwistLimit  :: !Double     -- ^ hard twist cap [rad]
+  , etTwistSoftFrac :: !Double   -- ^ soft-range fraction of the hard cap (hardening onset)
   } deriving stock (Eq, Show)
 
 -- | Build the elasticity table from the spar inventory and the resampled
@@ -345,7 +350,9 @@ mkWingElasticTable inv refMass rho chords spanM n =
       bendStiffness = map (sparBendEISpanwise inv) fracs
       twistStiffness = map (sparTwistGJSpanwise inv) fracs
       (unitBend, unitSlope) = integrateFlapBeam weights bendStiffness dr
-      unitTwist = integrateTwist weights twistStiffness dr
+      unitTwist = if null (braceSpars inv)
+                     then membraneTwistShape inv weights
+                     else integrateTwist weights twistStiffness dr
       bendCompliance = max 1e-12 (last unitBend)
       twistCompliance = max 1e-12 (last unitTwist)
       bendShape = map (/ bendCompliance) unitBend
@@ -372,8 +379,16 @@ mkWingElasticTable inv refMass rho chords spanM n =
       -- chordwise spar, so this coupling is suppressed. Gain is a lag [s]; 0
       -- disables it.
       flapTwistGain = if null (braceSpars inv) then 0.02 else 0.0
+      -- Per-model twist cap. A braced wing (kestrel, raven, dune …) has its
+      -- trailing edge restrained by the chordwise/diagonal spar, so it twists
+      -- only a few degrees and its hardening wall sits low (90° cap, 1/8 soft
+      -- range) — the original global behaviour. An unbraced single-finger wing
+      -- (arthurdactylus) has nothing resisting torsion, so it is allowed to
+      -- twist to a large angle before a much further-out hardening wall engages.
+      (twistLimitRad, twistSoftFrac) =
+        if null (braceSpars inv) then (140 * pi / 180, 0.5) else (90 * pi / 180, 0.125)
   in WingElasticTable dr bendShape slopeShape twistShape weights bendK twistK
-       bendMass twistMass crossMass cb ct flapTwistGain
+       bendMass twistMass crossMass cb ct flapTwistGain twistLimitRad twistSoftFrac
 
 -- | Cantilever (clamped root) out-of-plane bending under a distributed load.
 -- Given per-station vertical forces @fz@ (root → tip, [N]) and bending
@@ -413,6 +428,61 @@ integrateTwist torques stiffnesses dr
             [ torqueAt i / max 1.0e-12 (stiffnesses !! i) | i <- [0 .. n - 1] ]
           twists = scanl (\phi rate -> phi + rate * dr) 0 twistRates
       in take n twists
+
+-- | Thomas algorithm for a tridiagonal system. @lower@/@diag@/@upper@/@rhs@
+-- are length-@n@ arrays (the conventional layout: @lower !! 0@ and
+-- @upper !! (n-1)@ are unused). Returns the solution, or @[]@ on a degenerate
+-- pivot.
+solveTridiagonal :: [Double] -> [Double] -> [Double] -> [Double] -> [Double]
+solveTridiagonal lower diag upper rhs
+  | null diag = []
+  | otherwise = backSub (n - 1) 0 []
+  where
+    n = length diag
+    (cpArr, dpArr) =
+      let go i prevCp prevDp cps dps
+            | i >= n = (reverse cps, reverse dps)
+            | i == 0 =
+                let denom = diag !! 0
+                    cp0 = (upper !! 0) / denom
+                    dp0 = (rhs !! 0) / denom
+                in go 1 cp0 dp0 (cp0 : cps) (dp0 : dps)
+            | otherwise =
+                let denom = (diag !! i) - (lower !! i) * prevCp
+                    cpI = (if i == n - 1 then 0 else upper !! i) / denom
+                    dpI = ((rhs !! i) - (lower !! i) * prevDp) / denom
+                in go (i + 1) cpI dpI (cpI : cps) (dpI : dps)
+      in go 0 0 0 [] []
+    backSub i xNext acc
+      | i < 0 = acc
+      | otherwise = backSub (i - 1) xI (xI : acc)
+          where xI = (dpArr !! i) - (cpArr !! i) * xNext
+
+-- | Tension-membrane twist mode shape for an UNBRACED wing (pterosaur /
+-- arthurdactylus). A taut membrane couples every station to its neighbours by
+-- spanwise tension, so the trailing-edge twist obeys a discrete Laplace
+-- equation along the span -- each point pulls on the next -- instead of a
+-- cantilever's one-way torque accumulation. Root is the body attachment
+-- (theta_0 = 0); the tip is a free edge (theta_n = theta_{n-1}, no tension
+-- force across it); local chordwise torsional stiffness (LE rod + membrane
+-- baseline) grounds each station. A hinge deflection (leg reflex) therefore
+-- DIFFUSES smoothly to the tip through the tension, rather than a fixed reflex
+-- baked into the section. Returns the un-normalized twist field (tip = last).
+membraneTwistShape :: SparInventory -> [Double] -> [Double]
+membraneTwistShape inv weights =
+  let n = length weights
+      tension = siMembraneGJ inv   -- spanwise tension coupling (N*m^2)
+      frac i = (fromIntegral i + 0.5) / fromIntegral n
+      gj i = sparTwistGJSpanwise inv (frac i)
+      -- Unknowns theta_1..theta_{n-1} (theta_0 = 0 fixed at the body).
+      m = n - 1
+      diag = [ 2 * tension + gj (j + 1) | j <- [0 .. m - 2] ]
+             ++ [ tension + gj m ]
+      lower = 0 : replicate (m - 1) (-tension)
+      upper = replicate (m - 1) (-tension) ++ [0]
+      rhs = [ weights !! (j + 1) | j <- [0 .. m - 1] ]
+      thetaTail = solveTridiagonal lower diag upper rhs
+  in 0 : thetaTail
 
 -- | First-order relaxation of a deflection toward a target (unconditionally
 -- stable: for @dt <= 0@ holds, for @tau <= 0@ snaps to target).

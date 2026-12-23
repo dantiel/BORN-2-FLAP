@@ -100,7 +100,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // wrist spring is a passive visual/kinematic joint on top of the same model.
     // The Dune ornithopter (10) flies the four-wing dragonfly model (physics id 7),
     // two wing pairs (front + back) on four distinct mount points, no tail.
-    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9) ? 2 : (BirdModel==10) ? 7 : (BirdModel==11) ? 8 : BirdModel; }
+    int32 PhysicsBirdModel() const { return (BirdModel==5 || BirdModel==7 || BirdModel==8 || BirdModel==9 || BirdModel==12) ? 2 : (BirdModel==10) ? 7 : (BirdModel==11) ? 8 : BirdModel; }
     bool IsPterosaur() const { return BirdModel==5; }
     UFUNCTION(BlueprintCallable, Category="Wing")
     void SetWingPaint(UTexture2D* Texture);
@@ -262,6 +262,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         case 3:  return 90.f;    // neon turtle: nose +43 -> hind-fin tip -46
         case 6:  return 95.f;    // aether manta: nose +17 -> tail tip -78 (SVG fuselage+tail membrane)
         case 11: return 210.f;   // arthurdactylus: giant 4.5 m gearbox ornithopter
+        case 12: return 918.f;   // ravenstone airframe: man-carrying ~10.8 m span (8.5× source, nose +30 -> tail fan -78)
         default: return 182.f;   // ravencrow: beak +70 -> tail tip -112
         }
     }
@@ -296,6 +297,9 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     float GetLatchedThrottle() const { return LatchedThrottle; }
     // Teleport to a point of interest from the F8 overlay (resets flight state).
     void SelectPoi(int32 Index);
+    // Re-read the GameMode's authoritative POI list (a scenario switch may have
+    // added/removed the scenario launch point) and adopt its resolved start index.
+    void RefreshPois();
     // F8 "points of interest" overlay (lightweight in-flight teleport selector).
     void OpenPoiOverlay();
     void ClosePoiOverlay();
@@ -406,7 +410,21 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     FMantaTailMeshData ArthurRightWingData;
     TArray<float> ArthurLeftWingWeight;   // per-vertex reflex weight (matches Data.Positions)
     TArray<float> ArthurRightWingWeight;
+    // Arm foam pads (leading-edge spar) — procedural meshes + undeformed geometry,
+    // bent/twisted each frame with the wing membrane's aeroelastic shape (no leg
+    // reflex term, since the arm foam rides the leading edge the legs don't move).
+    UPROPERTY() UProceduralMeshComponent* ArthurLeftArmFoam = nullptr;
+    UPROPERTY() UProceduralMeshComponent* ArthurRightArmFoam = nullptr;
+    FMantaTailMeshData ArthurLeftArmFoamData;
+    FMantaTailMeshData ArthurRightArmFoamData;
     float ArthurReflexLiftCm = 18.f;      // static inboard TE rise baked into the base geometry
+    // Ravenstone experimental airframe (model 12): the ribbed membrane ornithopter
+    // from the Ravenstone works hangar — a wooden-spar fuselage, one pair of
+    // cambered/swept membrane wings on flapping shoulders, and a ruddervator tail.
+    UPROPERTY() TObjectPtr<USceneComponent> RavenstoneRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> RavenstoneLeftShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> RavenstoneRightShoulder;
+    UPROPERTY() TObjectPtr<USceneComponent> RavenstoneTailPivot;
     // Chained whip segments of the manta tail (root -> tip), driven per-frame.
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> MantaTailSegments;
     // Flexible tail: the procedural membrane mesh plus its undeformed geometry,
@@ -834,7 +852,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // follows leg pitch (common) and roll (differential). Rebuilds the section
     // positions/normals in place via UpdateMeshSection_LinearColor.
     void UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
-                                const TArray<float>& Weight, float TotalReflexCm,
+                                const TArray<float>* Weight, float TotalReflexCm,
                                 const B2F_WingSection* Shape);
     void ApplyPropulsion();                  // swap servo pair <-> gearbox crank on the math context
     void ApplyArticulation();                // enable the wrist fold + set its spring on the math context

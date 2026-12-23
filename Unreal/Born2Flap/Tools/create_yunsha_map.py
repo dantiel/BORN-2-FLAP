@@ -244,7 +244,7 @@ def lake_water_material():
     mat.set_editor_property('refraction_method',u.RefractionMode.RM_NONE)
     p=expr(mat,'WorldPosition');sd=expr(mat,'SceneDepth');pd=expr(mat,'PixelDepth')
     view=expr(mat,'CameraVectorWS')
-    fr=expr(mat,'Fresnel',exponent=0.9,base_reflect_fraction=0.42);t=expr(mat,'Time')
+    fr=expr(mat,'Fresnel',exponent=0.9,base_reflect_fraction=0.62);t=expr(mat,'Time')
     wind=expr(mat,'CollectionParameter',collection=mpc,parameter_name='Wind')
     bc=custom(mat,'''float d=max(SceneDepth-PixelDepth,0.0);
  float3 shallow=float3(0.06,0.52,0.50);
@@ -255,24 +255,24 @@ def lake_water_material():
  float3 R=reflect(V,float3(0,0,1));
  float3 sky=lerp(float3(0.98,0.86,0.60),float3(0.26,0.58,1.00),saturate(R.z*3.2));
  float refl=Fresnel;refl=refl*refl*(3.0-2.0*refl);
- col=lerp(col,sky,refl*0.92);
+ col=lerp(col,sky,refl*0.97);
  col+=shallow*0.05*(0.6+0.4*sin(Time*0.35+P.x*0.0004));
  return col;''',{'SceneDepth':sd,'PixelDepth':pd,'Fresnel':fr,'View':view,'Time':t,'P':p})
     out(bc,'BASE_COLOR')
     opc=custom1(mat,'''float d=max(SceneDepth-PixelDepth,0.0);
  return clamp(0.72+0.28*(1.0-exp(-d*0.0016)),0.0,1.0);''',{'SceneDepth':sd,'PixelDepth':pd})
     out(opc,'OPACITY')
-    nrm=custom(mat,_RIPPLE_DECL+'''float amp=0.22+0.78*clamp(spd/45.0,0.0,1.0);
- float e=3.0;
- float h0=amp*(0.55*sin(Pw.x*0.16+tt)+0.38*sin(Pw.x*0.075-tt*0.6)+0.30*sin(Pw.y*0.12+tt*0.5)+0.20*sin((Pw.x+Pw.y)*0.055+tt*0.8)+0.12*sin(Pw.y*0.31-tt*1.3));
- float hx=amp*(0.55*sin((Pw.x+e)*0.16+tt)+0.38*sin((Pw.x+e)*0.075-tt*0.6)+0.30*sin(Pw.y*0.12+tt*0.5)+0.20*sin(((Pw.x+e)+Pw.y)*0.055+tt*0.8)+0.12*sin(Pw.y*0.31-tt*1.3));
- float hy=amp*(0.55*sin(Pw.x*0.16+tt)+0.38*sin(Pw.x*0.075-tt*0.6)+0.30*sin((Pw.y+e)*0.12+tt*0.5)+0.20*sin((Pw.x+(Pw.y+e))*0.055+tt*0.8)+0.12*sin((Pw.y+e)*0.31-tt*1.3));
- float gx=(hx-h0)/e;float gy=(hy-h0)/e;float s=1.6;
- return normalize(float3(-(gx*W.x+gy*(-W.y))*s,-(gx*W.y+gy*W.x)*s,1.0));''',{'P':p,'Time':t,'Wind':wind})
+    nrm=custom(mat,_RIPPLE_DECL+'''float amp=0.5+1.5*clamp(spd/45.0,0.0,1.0);
+  float e=3.0;
+  float h0=amp*(0.55*sin(Pw.x*0.028+tt*0.55)+0.40*sin(Pw.x*0.046-tt*0.42)+0.35*sin(Pw.y*0.038+tt*0.50)+0.24*sin((Pw.x+Pw.y)*0.022+tt*0.34)+0.14*sin(Pw.y*0.080-tt*0.90));
+  float hx=amp*(0.55*sin((Pw.x+e)*0.028+tt*0.55)+0.40*sin((Pw.x+e)*0.046-tt*0.42)+0.35*sin(Pw.y*0.038+tt*0.50)+0.24*sin(((Pw.x+e)+Pw.y)*0.022+tt*0.34)+0.14*sin(Pw.y*0.080-tt*0.90));
+  float hy=amp*(0.55*sin(Pw.x*0.028+tt*0.55)+0.40*sin(Pw.x*0.046-tt*0.42)+0.35*sin((Pw.y+e)*0.038+tt*0.50)+0.24*sin((Pw.x+(Pw.y+e))*0.022+tt*0.34)+0.14*sin((Pw.y+e)*0.080-tt*0.90));
+  float gx=(hx-h0)/e;float gy=(hy-h0)/e;float s=2.4;
+  return normalize(float3(-(gx*W.x+gy*(-W.y))*s,-(gx*W.y+gy*W.x)*s,1.0));''',{'P':p,'Time':t,'Wind':wind})
     out(nrm,'NORMAL')
-    wpo=custom(mat,_RIPPLE_DECL+'''float amp=0.22+0.78*clamp(spd/45.0,0.0,1.0);
- float h=amp*(0.55*sin(Pw.x*0.16+tt)+0.38*sin(Pw.x*0.075-tt*0.6)+0.30*sin(Pw.y*0.12+tt*0.5)+0.20*sin((Pw.x+Pw.y)*0.055+tt*0.8)+0.12*sin(Pw.y*0.31-tt*1.3));
- return float3(0.0,0.0,h*0.5);''',{'P':p,'Time':t,'Wind':wind})
+    wpo=custom(mat,_RIPPLE_DECL+'''float amp=0.5+1.5*clamp(spd/45.0,0.0,1.0);
+  float h=amp*(0.55*sin(Pw.x*0.028+tt*0.55)+0.40*sin(Pw.x*0.046-tt*0.42)+0.35*sin(Pw.y*0.038+tt*0.50)+0.24*sin((Pw.x+Pw.y)*0.022+tt*0.34)+0.14*sin(Pw.y*0.080-tt*0.90));
+  return float3(0.0,0.0,h*1.3);''',{'P':p,'Time':t,'Wind':wind})
     out(wpo,'WORLD_POSITION_OFFSET')
     out(scalar(mat,0.03),'ROUGHNESS');out(scalar(mat,1.0),'SPECULAR');out(scalar(mat,0.0),'METALLIC')
     M.recompile_material(mat);assert E.save_loaded_asset(mat)
@@ -411,6 +411,18 @@ for ring in range(4):
 skirt=actor('Distant sand sea',mesh('DistantSandSea',verts,tris,sand,False),collision=False)
 skirt.static_mesh_component.set_editor_property('affect_distance_field_lighting',False)
 skirt.static_mesh_component.set_cast_shadow(False)
+
+# UE 5.9 migration: the 36 dune tiles (recompute_normals + MikkTSpace) plus the
+# distant sand-sea skirt leave pending render/mesh work. Flush it synchronously
+# BEFORE the water-surface marching squares + Lunya mesh build, so the cumulative
+# GC/render race that used to hit material('LilyPetal') cannot fire here — the
+# denser dune field made this boundary the new crash point.
+try:
+   u.SystemLibrary.flush_rendering_commands()
+except Exception:
+   pass
+u.SystemLibrary.collect_garbage()
+u.log('YUNSHA_GC_FLUSH after dune sea')
 
 # Water follows the actual terrain zero-contour. Marching-squares on the ground
 # field traces the smooth shoreline (ground == 0) instead of stair-stepping a
@@ -621,6 +633,17 @@ def build_reed_meshes():
     # arrowhead (Sagittaria) is a tuft of broad sagittate leaves with a white
     # flower spike. Realistic GLB replacements are picked up by
     # import_yunsha_flora.py when present (WaterLily / Pickerelweed / Arrowhead).
+    # UE 5.9 migration: the reed meshes (recompute_normals + MikkTSpace) leave
+    # pending render/mesh work; a full synchronous GC here (instead of letting
+    # the incremental hash-table compaction run mid-material-recompile) stops
+    # the hard native crash that used to hit material('LilyPetal') right after
+    # this point.
+    try:
+        u.SystemLibrary.flush_rendering_commands()
+    except Exception:
+        pass
+    u.SystemLibrary.collect_garbage()
+    u.log('YUNSHA_GC_FLUSH before water-plant materials')
     lily_pad_mat=material('LilyPad',(.11,.42,.24))
     lily_pet_mat=material('LilyPetal',(.97,.95,.90))
     lily_pet_mat.set_editor_property('two_sided',True)

@@ -655,16 +655,26 @@ int32 UBorn2FlapMeshPartition::SetVariantDataLayersInitialRuntimeState(UWorld* I
 		}
 		const FString ShortName = Instance->GetDataLayerShortName();
 		EDataLayerRuntimeState LayerTarget = TargetState;
-		if (bLoaded && ShortName.Contains(TEXT("LowEnd")))
+		if (bLoaded)
 		{
-			LayerTarget = EDataLayerRuntimeState::Unloaded;   // desktop renders the high-end variant
+			if (ShortName.Contains(TEXT("LowEnd")))
+			{
+				LayerTarget = EDataLayerRuntimeState::Unloaded;   // desktop renders the high-end variant
+			}
+			else if (ShortName.Contains(TEXT("RenderData")))
+			{
+				// Render variants must be ACTIVATED (loaded AND visible). The
+				// engine enum comment is explicit: Loaded = "loaded but not
+				// visible", which streams the terrain but never draws it.
+				LayerTarget = EDataLayerRuntimeState::Activated;
+			}
 		}
 		if (Instance->GetInitialRuntimeState() != LayerTarget)
 		{
 			Instance->SetInitialRuntimeState(LayerTarget);
 			UE_LOG(LogB2FMeshPartition, Log, TEXT("SetVariantDataLayersInitialRuntimeState: %s -> %s"),
 				*ShortName,
-				LayerTarget == EDataLayerRuntimeState::Loaded ? TEXT("Loaded") : TEXT("Unloaded"));
+				*StaticEnum<EDataLayerRuntimeState>()->GetNameStringByValue(static_cast<int64>(LayerTarget)));
 			++Count;
 		}
 	}

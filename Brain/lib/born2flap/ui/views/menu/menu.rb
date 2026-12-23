@@ -49,8 +49,9 @@ module Born2Flap
                 scenario_index = (world[:scenario_index] || 0).to_i
                 picked = scenario_index.between?(1, scenarios.size) ? scenarios[scenario_index - 1] : nil
                 # In-level the menu is the loaded world's parameter desk: the
-                # bottom button becomes APPLY CHANGES and the travel-only tabs
-                # (launch point / scenarios) are dropped.
+                # bottom button becomes APPLY CHANGES and only the launch-point
+                # tab is dropped (it is a travel-time pick). The SCENARIOS tab
+                # stays, and picking a scenario applies it immediately in-world.
                 fly_label = if apply_mode
                               I18n.t('menu.apply_changes', lang: lang)
                             elsif picked
@@ -63,8 +64,11 @@ module Born2Flap
                               I18n.t('menu.weather_time', lang: lang)]
                 unless apply_mode
                   menu_pages << I18n.t('menu.launch_point', lang: lang)
-                  menu_pages << I18n.t('menu.scenarios', lang: lang) unless scenarios.empty?
                 end
+                menu_pages << I18n.t('menu.scenarios', lang: lang) unless scenarios.empty?
+                # The scenarios tab's positional index shifts when the launch-point
+                # tab is dropped in-level (3 on the frontend, 2 in-level).
+                scenario_page = apply_mode ? 2 : 3
 
                 # Picker cards: every world carries its artwork key, a one-line
                 # brief and its DLC state. DLC worlds that are not downloaded yet
@@ -129,6 +133,7 @@ module Born2Flap
                   # Scenario tab + FLY-button title (follows the pick).
                   scenarios: scenarios,
                   scenario_index: scenario_index,
+                  scenario_page: scenario_page,
                   fly_label: fly_label,
                   menu_pages: menu_pages,
                   apply_mode: apply_mode,

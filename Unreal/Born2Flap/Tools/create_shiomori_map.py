@@ -1965,24 +1965,47 @@ for j, x in enumerate(range(-40000, 41000, 10000)):
             part('Bench leg', (x + dx, -2740 + dy, 326), (14, 28, 45), 'Sterile')
     part('Wayfinding kiosk', (x + 480, -2900, 420), (55, 45, 240), 'Sterile')
     part('Kiosk face', (x + 480, -2875, 444), (44, 4, 135), 'Cloud', collision=False)
-# Sterile white buildings behind the promenade; the yard and industrial accents
-# (vents, tanks) keep a muted, grey-yellowed concrete tone.
-for j, x in enumerate(range(-43000, 44000, 6500)):
-    # The campus (repurposed hotel + hangar) replaces the west-side warehouses;
-    # skip that band so the bulky hotel stands clear of the old sheds.
-    if -37500 < x < -26500:
-        continue
-    w = rng.uniform(4200, 5600)
-    h = rng.uniform(850, 1700)
-    y = -8500 - rng.uniform(0, 2500)
-    part('Quiet warehouse %02d' % j, (x, y, 295 + h / 2), (w, 4600, h + 10), 'Sterile')
-    part('Warehouse pale roof', (x, y, 310 + h), (w + 120, 4780, 60), 'Sterile')
-    for dx in (-w * .32, 0, w * .32):
-        part('Warehouse loading door', (x + dx, y + 2310, 580), (760, 20, 550), 'Window')
-    part('Rooftop ventilation', (x + 600, y, 420 + h), (650, 500, 240), 'Industry')
-    if j % 3 == 0:
-        for dx in (0, 600):
-            part('Utility tank', (x + dx, y - 3100, 895), (460, 460, 1210), 'Industry', 'Cylinder')
+# Modular apartment blocks replace the sterile warehouses behind the promenade.
+# The imported residential block (SM_ApartmentBlock, ~20.6 m square, ~16.7 m
+# tall) is placed at varied scale/rotation so the waterfront reads as a lived-in
+# neighbourhood rather than an industrial yard. The campus (repurposed hotel +
+# hangar) band stays clear of these blocks.
+_apartment_mesh = u.load_asset('/Game/Shiomori/Meshes/SM_ApartmentBlock')
+if _apartment_mesh:
+    _apt_b = _apartment_mesh.get_bounds()
+    _apt_base = _apt_b.origin.z - _apt_b.box_extent.z  # local z of the lowest point
+
+    def place_apartment(label, x, y, ground_z, yaw, scale):
+        global count
+        a = u.EditorLevelLibrary.spawn_actor_from_class(
+            u.StaticMeshActor, u.Vector(x, y, ground_z - _apt_base * scale),
+            u.Rotator(pitch=0.0, yaw=yaw, roll=0.0))
+        a.set_actor_label(label)
+        a.set_editor_property('tags', [label])
+        c = a.static_mesh_component
+        c.set_static_mesh(_apartment_mesh)
+        c.set_collision_profile_name('BlockAll')
+        a.set_actor_scale3d(u.Vector(scale, scale, scale))
+        count += 1
+        return a
+
+    for j, x in enumerate(range(-43000, 44000, 6500)):
+        # The campus (repurposed hotel + hangar) replaces the west-side blocks;
+        # skip that band so the bulky hotel stands clear of the apartments.
+        if -37500 < x < -26500:
+            continue
+        y = -8500 - rng.uniform(0, 2200)
+        scale = rng.uniform(0.85, 1.3)
+        yaw = 180.0 if j % 4 == 2 else 0.0
+        place_apartment('Modular apartment %02d' % j, x, y, 295.0, yaw, scale)
+        # A second, smaller block behind some slots keeps the row from reading
+        # as one repeated stamp.
+        if j % 3 == 0:
+            place_apartment('Modular apartment %02d annex' % j,
+                            x + rng.uniform(-1400, 1400), y - 3600, 295.0,
+                            rng.uniform(0.0, 360.0), scale * rng.uniform(0.7, 0.9))
+else:
+    u.log_warning('SHIOMORI_APARTMENTS: SM_ApartmentBlock missing; skipping apartment row')
 # Natural woodland hinterland between the fields and the distant mountains: a
 # soft meadow-to-forest gradient that fills the flat ground instead of the old
 # green hill "blobs". Broadleaf and fir stand in loose groves with grass between.

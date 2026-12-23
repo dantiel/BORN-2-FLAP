@@ -479,19 +479,17 @@ advanceServoVehicle totalMass hostInertia coupled rc params servo battery model 
           wingMass = referenceWingMassKg
           wingInertia = wmFlapInertiaWet model
           originVelocity rates = addVec bodyVel (crossVec (addVec bodyRates (scaleVec (-1) rates)) cg)
-          -- Couple the two pilot axes through the actual shoulder and warp
-          -- linkages. Desktop can put the same request on both axes. Preserve
-          -- that request once and allow opposite sticks to cross-control.
+          -- Keep the two pilot axes SEPARATE: yaw owns the rudder + amplitude-
+          -- differential path, roll owns the aileron/twist path. RC channels
+          -- must not cross-control each other (yaw must not bank, roll must
+          -- not yaw).
           rollStick = crsfToNorm (rcAileron rc)
           yawStick = crsfToNorm (rcRudder rc)
           rollScale = profAileronScale (fwProfile params) / 100
-          yawScale = profRudderAmplitudeDiff (fwProfile params) / 100
-          combine a b | a * b > 0 = signum a * max (abs a) (abs b)
-                      | otherwise = a + b
           -- Keep full linkage travel and soften small corrections near center.
           linkage slope inputStick = inputStick * (slope + (1-slope) * inputStick * inputStick)
           yawTravel = linkage 0.72 yawStick
-          bankStick = combine (linkage 0.80 rollStick) (0.75 * yawScale * yawTravel)
+          bankStick = linkage 0.80 rollStick
           coordinatedRc = if fixedFan
             -- Preserve the actual rudder channel. A banked trajectory changes the
             -- two wings' local velocities through omega cross r without commanding
@@ -1157,6 +1155,13 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
           -- Ruddervator wake sampling: the (actuated) tail still feels the
           -- wing's one-step-lagged wake at its mean arm (sampled in the
           -- combined batch above), subtracted uniformly.
+          -- Panel normal perpendicular to the span (side*cos cant, sin cant).
+          -- The up-pointing normal is (-sin cant, cos cant) on the right and
+          -- (+sin cant, cos cant) on the left, i.e. -side*sin cant. The old
+          -- +side*sin cant was NOT perpendicular to the span (it is the wrong
+          -- chirality), which flipped the lateral force: for an anhedral tail
+          -- (cant < 0, tips down) it produced ADVERSE yaw (opposing roll) and
+          -- read the tail as dihedral. Pitch (cos cant) is unchanged.
           gearboxSideFields panelBodyRates deltaVelocity side =
             let normal = Vec3 0 (-side * sin cant) (cos cant)
                 armAt xPos radius = Vec3 xPos (side * radius * cos cant) (radius * sin cant)
@@ -1164,7 +1169,7 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
                 stabArm = armAt (-0.72) 0.09
                 stabField = ruddervatorField 0.0121 (radians tailMount) stabArm normal (flowAt stabArm)
                 elevArm = armAt (-0.98) 0.15
-                elevField = ruddervatorField 0.0121 (radians (gearboxTailIncidence - side * elevonDifferential)) elevArm normal (flowAt elevArm)
+                elevField = ruddervatorField 0.0121 (radians (gearboxTailIncidence + side * elevonDifferential)) elevArm normal (flowAt elevArm)
             in [stabField, elevField]
           gearboxTailFields rates deltaVelocity = concatMap (gearboxSideFields rates deltaVelocity) [-1,1]
           -- Arthurdactylus (no tail): the LEGS are the reflex control — they

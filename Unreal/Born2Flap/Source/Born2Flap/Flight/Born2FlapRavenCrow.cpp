@@ -1014,7 +1014,11 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
                                              FMantaTailMeshData* OutLeftWingData,
                                              FMantaTailMeshData* OutRightWingData,
                                              TArray<float>* OutLeftWingWeight,
-                                             TArray<float>* OutRightWingWeight)
+                                             TArray<float>* OutRightWingWeight,
+                                             UProceduralMeshComponent** OutLeftArmFoam,
+                                             UProceduralMeshComponent** OutRightArmFoam,
+                                             FMantaTailMeshData* OutLeftArmFoamData,
+                                             FMantaTailMeshData* OutRightArmFoamData)
 {
     if (!Owner || !Parent)
         return nullptr;
@@ -1025,6 +1029,10 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     if (OutRightWingData) *OutRightWingData = FMantaTailMeshData();
     if (OutLeftWingWeight) OutLeftWingWeight->Reset();
     if (OutRightWingWeight) OutRightWingWeight->Reset();
+    if (OutLeftArmFoam) *OutLeftArmFoam = nullptr;
+    if (OutRightArmFoam) *OutRightArmFoam = nullptr;
+    if (OutLeftArmFoamData) *OutLeftArmFoamData = FMantaTailMeshData();
+    if (OutRightArmFoamData) *OutRightArmFoamData = FMantaTailMeshData();
     auto Node = [&](FName Name, USceneComponent* P, FVector Position)
     {
         auto* C = NewObject<USceneComponent>(Owner, *FString::Printf(TEXT("%s_11"), *Name.ToString()));
@@ -1076,23 +1084,23 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     // halfWidth }. Sampled + normalised off the two profiles exactly like the head
     // loft below, replacing the old Fold approximation.
     static const FVector4 ArthurBodyStn[] = {
-        FVector4(-125.0f, -3.50f, -3.50f,  0.00f),
-        FVector4(-116.2f, -3.24f, -3.56f,  0.82f),
-        FVector4(-107.5f, -2.98f, -3.62f,  1.65f),
-        FVector4( -98.8f, -2.72f, -3.69f,  2.47f),
-        FVector4( -90.0f, -2.46f, -3.75f,  3.30f),
-        FVector4( -81.2f, -2.19f, -3.81f,  4.12f),
-        FVector4( -72.5f, -1.83f, -3.87f,  4.92f),
-        FVector4( -63.8f,  0.25f, -3.93f,  5.51f),
-        FVector4( -55.0f,  2.34f, -4.18f,  6.10f),
-        FVector4( -46.2f,  3.87f, -4.45f,  6.69f),
-        FVector4( -37.5f,  4.87f, -4.73f,  7.28f),
-        FVector4( -28.8f,  5.87f, -4.86f,  7.87f),
-        FVector4( -20.0f,  6.41f, -4.94f,  8.46f),
-        FVector4( -11.2f,  6.73f, -4.96f,  8.63f),
-        FVector4(  -2.5f,  6.95f, -4.76f,  6.95f),
-        FVector4(   6.2f,  6.57f, -2.82f,  5.02f),
-        FVector4(  15.0f,  5.86f,  5.86f,  0.00f),
+        FVector4(-45.0f,  0.00f,  0.00f,  0.00f),
+        FVector4(-41.3f,  0.50f, -0.50f,  0.93f),
+        FVector4(-37.6f,  1.00f, -1.00f,  1.87f),
+        FVector4(-33.7f,  1.50f, -1.50f,  2.80f),
+        FVector4(-30.0f,  2.00f, -2.00f,  3.75f),
+        FVector4(-26.3f,  2.30f, -2.50f,  4.68f),
+        FVector4(-22.4f,  2.60f, -3.00f,  5.59f),
+        FVector4(-18.7f,  2.80f, -3.50f,  6.26f),
+        FVector4(-15.0f,  3.20f, -4.20f,  6.93f),
+        FVector4(-11.3f,  3.60f, -4.80f,  7.60f),
+        FVector4( -7.6f,  4.00f, -5.40f,  8.27f),
+        FVector4( -3.7f,  4.40f, -5.90f,  8.94f),
+        FVector4(  0.0f,  4.70f, -6.20f,  9.61f),
+        FVector4(  3.7f,  4.80f, -6.40f,  9.80f),
+        FVector4(  7.6f,  4.50f, -6.00f,  7.89f),
+        FVector4( 11.3f,  3.50f, -4.50f,  5.70f),
+        FVector4( 15.0f,  2.00f,  2.00f,  0.00f),
     };
 
     // Foam pad outlines in wing-local coords (chord X, span Y), sampled off the
@@ -1122,17 +1130,33 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     const float ReflexLift = 18.0f;   // cm of TE rise at the root (STATIC inboard reflex)
     const float ArthurWaistCm = 90.0f;      // waist attachment = 40% of the 225 cm half-span
     const float ArthurHalfSpanCm = 225.0f;  // half-span
+    // Single shared waist anchor + C1 smoothstep: a taut membrane cannot kink, so
+    // every reflex field (static inboard + leg outboard) must meet the waist with
+    // no slope discontinuity — the old hard `max(0,..)`/`gate` step is what read as
+    // the tip->shoulder crease.
+    auto Smooth01 = [](float t) { t = FMath::Clamp(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    // Inboard tail reflex: 1 at the root -> 0 at the waist (smooth).
+    auto InboardReflex = [&](float SpanY) { return Smooth01(1.0f - FMath::Abs(SpanY) / ArthurWaistCm); };
+    // Outboard leg reflex: 0 at the waist -> 1 at the tip (smooth).
+    auto OutboardReflex = [&](float SpanY) { return Smooth01((FMath::Abs(SpanY) - ArthurWaistCm) / (ArthurHalfSpanCm - ArthurWaistCm)); };
+    // Chordwise reflex hinge: the reflex is a FLAP hinged at the WAIST (mid of
+    // the root chord, X = -33 cm = where the legs begin), NOT a chordwise warp
+    // rising from the leading edge. Everything from the leading edge (X > 0) back
+    // to the waist stays FIXED/flat; only the hind edge aft of the waist rises to
+    // full reflex at the trailing edge — placing the reflex CREASE at the waist.
+    auto ChordFrac = [](float X) { return FMath::Clamp((-X - 33.0f) / 33.0f, 0.0f, 1.0f); };
     auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name,
-                         UProceduralMeshComponent** OutMesh, FMantaTailMeshData* OutData, TArray<float>* OutWeight)
+                         UProceduralMeshComponent** OutMesh, FMantaTailMeshData* OutData, TArray<float>* OutWeight,
+                         UProceduralMeshComponent** OutArmFoam, FMantaTailMeshData* OutArmFoamData)
     {
         TArray<FVector> Outline;
         Outline.Reserve(UE_ARRAY_COUNT(ArthurMembrane));
         for (const FVector2D& P : ArthurMembrane)
         {
-            float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ArthurWaistCm));  // static: root->waist only
+            float reflexSpan = InboardReflex(P.Y);  // static: root->waist, smooth (no kink)
             // Chord fraction: leading edge (X>0) -> 0, trailing edge (X<0) -> 1,
             // normalised by the root chord (~66 cm membrane chord).
-            float chordFrac = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+            float chordFrac = ChordFrac(P.X);
             float z = ReflexLift * reflexSpan * chordFrac;
             Outline.Add(FVector(P.X, Side * P.Y, z));
         }
@@ -1165,17 +1189,15 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
             OutWeight->Reserve(Wing.V.Num());
             for (const FVector& P : Wing.V)
             {
-                // Second (leg) reflex: concentrated at the WAIST where the leg grips
-                // the free hind edge, tapering toward the tip — it forms the whole
-                // outboard hind edge up to the wing tips, strongest at the waist.
-                const float s = FMath::Clamp((FMath::Abs(P.Y) - ArthurWaistCm) / (ArthurHalfSpanCm - ArthurWaistCm), 0.0f, 1.0f);
-                // Gate: the second (leg) reflex is ZERO inboard of the waist — the
-                // waist is the unmovable attachment, so the legs must NOT bend the
-                // inboard/leading-edge region. Strongest AT the waist, fading to
-                // 0.5 at the tip; it forms only the outboard hind edge.
-                const float gate = (FMath::Abs(P.Y) < ArthurWaistCm) ? 0.0f : 1.0f;
-                const float reflexSpan = gate * s;   // lever-arm fraction: 0 at waist pivot -> 1 at ankle/tip
-                const float chordFrac = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+                // Second (leg) reflex: the legs hinge at the WAIST (span ±6 cm,
+                // chord -33 cm), so the leg-driven reflex peaks where
+                // the legs actually pull — at the root — and fades to zero at the
+                // waist (the taut, unmovable membrane attachment). The old
+                // OutboardReflex (waist->tip) put the leg reflex on the wing tip,
+                // where the legs never touch, so the hind edge never followed the
+                // legs (and the inboard base never flexed).
+                const float reflexSpan = InboardReflex(P.Y);
+                const float chordFrac = ChordFrac(P.X);
                 OutWeight->Add(reflexSpan * chordFrac);
             }
         }
@@ -1185,12 +1207,13 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
         // (trailing-edge root). Each pad follows the membrane's static reflex (z per
         // vertex), offset +Thickness on top and -Thickness below, with a rim wall so
         // it reads as a 3D slab rather than a flat decal.
-        auto BuildFoamPad = [&](const FVector2D* Outline, int32 Count, float Thickness, FName PadName)
+        auto BuildFoamPad = [&](const FVector2D* Outline, int32 Count, float Thickness, FName PadName,
+                                FMantaTailMeshData* OutData) -> UProceduralMeshComponent*
         {
             auto ReflexZ = [&](const FVector2D& P) -> float
             {
-                const float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ArthurWaistCm));
-                const float chordFrac  = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+                float reflexSpan = InboardReflex(P.Y);  // static: root->waist, smooth (no kink)
+                const float chordFrac = ChordFrac(P.X);
                 return ReflexLift * reflexSpan * chordFrac;
             };
             FShardMesh Pad;
@@ -1217,9 +1240,22 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
                 Pad.Tri(Top[I], Top[J], Bot[J], Foam * .85f);
                 Pad.Tri(Top[I], Bot[J], Bot[I], Foam * .85f);
             }
-            Pad.Install(Owner, Shoulder, PadName);
+            UProceduralMeshComponent* PM = Pad.Install(Owner, Shoulder, PadName);
+            // Capture the undeformed geometry (static reflex + foam thickness) so
+            // the pawn can bend/twist the pad with the wing membrane each frame.
+            if (OutData)
+            {
+                OutData->Positions = Pad.V;
+                OutData->Triangles = Pad.T;
+                OutData->Normals   = Pad.N;
+                OutData->UV        = Pad.UV;
+                OutData->Colors    = Pad.C;
+            }
+            return PM;
         };
-        BuildFoamPad(ArthurArmFoam,  UE_ARRAY_COUNT(ArthurArmFoam),  1.2f, *FString::Printf(TEXT("ArthurArmFoam%d"),  Side));
+        if (OutArmFoam)
+            *OutArmFoam = BuildFoamPad(ArthurArmFoam, UE_ARRAY_COUNT(ArthurArmFoam), 1.2f,
+                                       *FString::Printf(TEXT("ArthurArmFoam%d"), Side), OutArmFoamData);
         // The LEGS foam pad is no longer built here on the shoulder: it is the
         // ACTUATED second-reflex surface, so it is built after the leg pivots
         // exist and parented to them (with an embedded carbon spar) — see below.
@@ -1339,7 +1375,7 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     // per-frame by ABorn2FlapFlightPawn::UpdateArthurWingReflex.
     for (int Side : {-1, 1})
     {
-        auto* Leg = Node(*FString::Printf(TEXT("ArthurLeg%d"), Side), ArthurRoot, FVector(-30.f, Side * 8.f, -6.f));
+        auto* Leg = Node(*FString::Printf(TEXT("ArthurLeg%d"), Side), ArthurRoot, FVector(-33.f, Side * 6.f, 0.f));
         if (Side < 0) OutLeftLeg = Leg; else OutRightLeg = Leg;
     }
 
@@ -1348,7 +1384,7 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     // rod along its hind rail. The slab is PARENTED TO THE LEG PIVOT, so it rotates
     // with the stick (pitch common / roll asymmetric) — it is the physical reflex
     // surface, not a static decal. Re-based from the shoulder frame into the leg
-    // pivot's frame (shoulder @ (0,±5,16), leg @ (-30,±8,-6)) so it stays glued to
+    // pivot's frame (shoulder @ (0,±10,16), leg @ (-33,±6,0)) so it stays glued to
     // the same membrane position while now hinging on the leg.
     for (int Side : {-1, 1})
     {
@@ -1357,8 +1393,8 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
         const float Thickness = 1.2f;
         auto ReflexZLeg = [&](const FVector2D& P) -> float
         {
-            const float reflexSpan = FMath::Max(0.0f, 1.0f - (P.Y / ArthurWaistCm));
-            const float chordFrac  = FMath::Clamp(-P.X / 66.0f, 0.0f, 1.0f);
+            const float reflexSpan = InboardReflex(P.Y);
+            const float chordFrac = ChordFrac(P.X);
             return ReflexLift * reflexSpan * chordFrac;
         };
         const int32 Count = UE_ARRAY_COUNT(ArthurLegsFoam);
@@ -1368,7 +1404,7 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
         Top.Reserve(Count); Bot.Reserve(Count); Flat.Reserve(Count);
         for (int32 I = 0; I < Count; ++I)
         {
-            const FVector P(ArthurLegsFoam[I].X + 30.f, Side * (ArthurLegsFoam[I].Y - 3.f), ReflexZLeg(ArthurLegsFoam[I]) + 22.f);
+            const FVector P(ArthurLegsFoam[I].X + 33.f, Side * (ArthurLegsFoam[I].Y + 4.f), ReflexZLeg(ArthurLegsFoam[I]) + 16.f);
             Top.Add(FVector(P.X, P.Y, P.Z + Thickness));
             Bot.Add(FVector(P.X, P.Y, P.Z - Thickness));
             Flat.Add(FVector(P.X, P.Y, 0.f));
@@ -1391,8 +1427,8 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
         // "foam + carbon" leg reads as a real strut, not just a soft pad.
         const FLinearColor Carbon(.055f, .055f, .065f);
         const int32 RailA = 1, RailB = 12;
-        const FVector CA(ArthurLegsFoam[RailA].X + 30.f, Side * (ArthurLegsFoam[RailA].Y - 3.f), ReflexZLeg(ArthurLegsFoam[RailA]) + 22.f);
-        const FVector CB(ArthurLegsFoam[RailB].X + 30.f, Side * (ArthurLegsFoam[RailB].Y - 3.f), ReflexZLeg(ArthurLegsFoam[RailB]) + 22.f);
+        const FVector CA(ArthurLegsFoam[RailA].X + 33.f, Side * (ArthurLegsFoam[RailA].Y + 4.f), ReflexZLeg(ArthurLegsFoam[RailA]) + 16.f);
+        const FVector CB(ArthurLegsFoam[RailB].X + 33.f, Side * (ArthurLegsFoam[RailB].Y + 4.f), ReflexZLeg(ArthurLegsFoam[RailB]) + 16.f);
         const FVector UP(0.f, 0.f, 0.8f);
         Pad.Tri(CA, CB, CB + UP, Carbon);
         Pad.Tri(CA, CB + UP, CA + UP, Carbon);
@@ -1402,14 +1438,139 @@ USceneComponent* Born2FlapRaven::BuildArthur(AActor* Owner, USceneComponent* Par
     // ---- Wings on flapping shoulders (root at the body origin, +16 cm up). ----
     for (int Side : {-1, 1})
     {
-        auto* Shoulder = Node(*FString::Printf(TEXT("ArthurShoulder%d"), Side), ArthurRoot, FVector(0.f, Side * 5.f, 16.f));
+        auto* Shoulder = Node(*FString::Printf(TEXT("ArthurShoulder%d"), Side), ArthurRoot, FVector(0.f, Side * 10.f, 16.f));
         if (Side < 0) OutLeftShoulder = Shoulder; else OutRightShoulder = Shoulder;
         UProceduralMeshComponent** Mesh = (Side < 0) ? OutLeftWing : OutRightWing;
         FMantaTailMeshData* Data = (Side < 0) ? OutLeftWingData : OutRightWingData;
         TArray<float>* Weight = (Side < 0) ? OutLeftWingWeight : OutRightWingWeight;
-        BuildWing(Shoulder, Side, *FString::Printf(TEXT("ArthurWing%d"), Side), Mesh, Data, Weight);
+        UProceduralMeshComponent** ArmFoamMesh = (Side < 0) ? OutLeftArmFoam : OutRightArmFoam;
+        FMantaTailMeshData* ArmFoamMeshData = (Side < 0) ? OutLeftArmFoamData : OutRightArmFoamData;
+        BuildWing(Shoulder, Side, *FString::Printf(TEXT("ArthurWing%d"), Side), Mesh, Data, Weight, ArmFoamMesh, ArmFoamMeshData);
     }
     return ArthurRoot;
+}
+
+USceneComponent* Born2FlapRaven::BuildRavenstone(AActor* Owner, USceneComponent* Parent,
+                                                 TObjectPtr<USceneComponent>& OutLeftShoulder,
+                                                 TObjectPtr<USceneComponent>& OutRightShoulder,
+                                                 TObjectPtr<USceneComponent>& OutTailPivot)
+{
+    if (!Owner || !Parent)
+        return nullptr;
+    OutLeftShoulder = OutRightShoulder = OutTailPivot = nullptr;
+    auto Node = [&](FName Name, USceneComponent* P, FVector Position)
+    {
+        auto* C = NewObject<USceneComponent>(Owner, *FString::Printf(TEXT("%s_12"), *Name.ToString()));
+        Owner->AddInstanceComponent(C); C->SetupAttachment(P); C->SetRelativeLocation(Position); C->RegisterComponent();
+        return C;
+    };
+    auto* RavenstoneRoot = Node(TEXT("Ravenstone"), Parent, FVector::ZeroVector);
+
+    // Tail plane pivots here (nose +x, tail -x) so the elevator trim is visible.
+    auto* TailPivot = Node(TEXT("TailPivot"), RavenstoneRoot, FVector(-45.f, 0.f, 0.f));
+    OutTailPivot = TailPivot;
+
+    const FLinearColor Teal(.05f, .38f, .42f), TealDark(.03f, .24f, .27f);
+    const FLinearColor Bone(.72f, .55f, .31f), BoneDark(.45f, .32f, .15f);
+    const FLinearColor Timber(.34f, .22f, .11f), TimberDark(.20f, .12f, .05f);
+
+    // ---- Fuselage: a teal membrane body over a wooden keel spar. ----
+    FShardMesh Body; Body.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Teal");
+    Body.Fold({28,0,0},{8,7,4},{-14,0,5},{8,-7,4},5,Teal);        // nose pod
+    Body.Fold({6,0,5},{4,6,3},{-20,0,3},{4,-6,3},2,TealDark);     // mid body
+    Body.Fold({-18,0,3},{-12,4,1},{-46,0,-2},{-12,-4,1},1,Teal);  // aft taper
+    Body.Tri({28,0,0},{14,0,9},{22,0,3},TealDark);                // dorsal crest
+    Body.Install(Owner, RavenstoneRoot, TEXT("RavenstoneBody"));
+
+    FShardMesh Keel; Keel.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Timber");
+    Keel.Tri({30,0,-2},{30,0,1},{-50,0,-2},Timber);
+    Keel.Tri({30,0,1},{-50,0,1},{-50,0,-2},TimberDark);
+    Keel.Install(Owner, RavenstoneRoot, TEXT("RavenstoneKeel"));
+
+    // ---- Pilot (bemannt): a seated aviator at the wing-root controls. ----
+    const FLinearColor Suit(.22f,.30f,.33f), SuitDark(.13f,.19f,.21f);
+    const FLinearColor Skin(.82f,.62f,.48f);
+    {
+        FShardMesh Pilot; Pilot.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Amber");
+        Pilot.Fold({6,-3.5f,4},{6,3.5f,4},{11,-3,13},{11,3,13},1,Suit);   // torso
+        Pilot.Fold({7,-2.5f,6},{5,-4,5},{2,-5,8},{4,-3,8},1,SuitDark);    // left arm -> lever
+        Pilot.Fold({7,2.5f,6},{5,4,5},{2,5,8},{4,3,8},1,SuitDark);        // right arm -> lever
+        Pilot.Install(Owner, RavenstoneRoot, TEXT("RavenstonePilotSuit"));
+    }
+    {
+        FShardMesh Head; Head.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Bone");
+        Head.Fold({9,-2,12},{9,2,12},{13,-2,13},{13,2,13},4,Skin);         // head
+        Head.Install(Owner, RavenstoneRoot, TEXT("RavenstonePilotHead"));
+    }
+
+    // ---- Tail: horizontal elevator (Höhenruder) + vertical fin/rudder. ----
+    // The elevator fan hinges on the tail pivot; its leading edge sits AT the
+    // pivot (local 0) so the physics tail incidence deflects it cleanly.
+    FShardMesh Tail; Tail.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Bone");
+    Tail.Fold({0,0,0},{-7,6,0},{-33,0,1},{-7,-6,0},1,Bone);
+    Tail.Tri({-7,6,0},{-13,3,1},{-33,0,1},BoneDark);
+    Tail.Tri({-7,-6,0},{-33,0,1},{-13,-3,1},BoneDark);
+    Tail.Install(Owner, TailPivot, TEXT("RavenstoneElevator"));
+
+    // Vertical fin + rudder (static): a dorsal shard for yaw stability.
+    FShardMesh Fin; Fin.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Bone");
+    Fin.Tri({-46,0,1},{-74,0,1},{-58,0,13},BoneDark);
+    Fin.Tri({-58,0,13},{-74,0,1},{-66,0,5},Bone);
+    Fin.Install(Owner, RavenstoneRoot, TEXT("RavenstoneFin"));
+
+    // ---- Wings: cambered, swept ribbed membrane + wooden leading-edge spar. ----
+    auto BuildWing = [&](USceneComponent* Shoulder, int32 Side, FName Name)
+    {
+        const int32 NR = 9, NC = 5;   // ribs × chord stations
+        TArray<TArray<FVector>> G; G.SetNum(NR);
+        for (int r = 0; r < NR; ++r)
+        {
+            const double U = double(r) / (NR - 1);                 // 0 root .. 1 tip
+            const double Y = 6.0 + 56.0 * U;                       // half-span 6..62 cm
+            const double Lead = 12.0 - 24.0 * U * U;               // LE sweeps aft (+12 -> -12)
+            const double Chord = 26.0 * (1.0 - 0.79 * U);          // root 26 -> tip 5.5 cm
+            const double Zbase = 3.0 + 6.0 * FMath::Sin(U * PI * 0.8);  // dihedral + camber arch
+            G[r].SetNum(NC);
+            for (int c = 0; c < NC; ++c)
+            {
+                const double F = double(c) / (NC - 1);
+                const double X = Lead - Chord * F;
+                const double Z = Zbase + 6.0 * FMath::Sin(F * PI) * (1.0 - U);  // scalloped TE
+                G[r][c] = FVector(X, Side * Y, Z);
+            }
+        }
+        FShardMesh Wing; Wing.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Bone");
+        for (int r = 0; r + 1 < NR; ++r)
+            for (int c = 0; c + 1 < NC; ++c)
+            {
+                const FVector A = G[r][c], B = G[r+1][c], D = G[r+1][c+1], E = G[r][c+1];
+                const FLinearColor Col = FMath::Lerp(Bone, BoneDark, double(c) / (NC - 1));
+                Wing.Tri(A, B, D, Col);
+                Wing.Tri(A, D, E, Col);
+            }
+        Wing.Install(Owner, Shoulder, Name);
+
+        // Visible wooden leading-edge spar riding just above the membrane.
+        FShardMesh Spar; Spar.MaterialPath = TEXT("/Game/Ravenstonefield/Materials/M_Timber");
+        for (int r = 0; r + 1 < NR; ++r)
+        {
+            const FVector A(G[r][0].X, G[r][0].Y, G[r][0].Z + 0.8f);
+            const FVector B(G[r+1][0].X, G[r+1][0].Y, G[r+1][0].Z + 0.8f);
+            const FVector A2(G[r][0].X - 1.4f, G[r][0].Y, G[r][0].Z + 0.2f);
+            const FVector B2(G[r+1][0].X - 1.4f, G[r+1][0].Y, G[r+1][0].Z + 0.2f);
+            Spar.Tri(A, B, B2, Timber);
+            Spar.Tri(A, B2, A2, TimberDark);
+        }
+        Spar.Install(Owner, Shoulder, *FString::Printf(TEXT("%sSpar"), *Name.ToString()));
+    };
+
+    for (int Side : {-1, 1})
+    {
+        auto* Shoulder = Node(*FString::Printf(TEXT("RavenstoneShoulder%d"), Side), RavenstoneRoot, FVector(0.f, Side * 5.f, 5.f));
+        if (Side < 0) OutLeftShoulder = Shoulder; else OutRightShoulder = Shoulder;
+        BuildWing(Shoulder, Side, *FString::Printf(TEXT("RavenstoneWing%d"), Side));
+    }
+    return RavenstoneRoot;
 }
 
 void ABorn2FlapFlightPawn::BuildRavenCrow()
@@ -1428,12 +1589,18 @@ void ABorn2FlapFlightPawn::BuildRavenCrow()
     DuneRoot = Born2FlapRaven::BuildDune(this, VisualRoot, DuneFrontLeftShoulder, DuneFrontRightShoulder, DuneBackLeftShoulder, DuneBackRightShoulder);
     ArthurRoot = Born2FlapRaven::BuildArthur(this, VisualRoot, ArthurLeftShoulder, ArthurRightShoulder, ArthurNeckPivot, ArthurLeftLeg, ArthurRightLeg,
                                              &ArthurLeftWing, &ArthurRightWing, &ArthurLeftWingData, &ArthurRightWingData,
-                                             &ArthurLeftWingWeight, &ArthurRightWingWeight);
+                                             &ArthurLeftWingWeight, &ArthurRightWingWeight,
+                                             &ArthurLeftArmFoam, &ArthurRightArmFoam, &ArthurLeftArmFoamData, &ArthurRightArmFoamData);
+    RavenstoneRoot = Born2FlapRaven::BuildRavenstone(this, VisualRoot, RavenstoneLeftShoulder, RavenstoneRightShoulder, RavenstoneTailPivot);
+    // The Ravenstone is a man-carrying ornithopter; the hangar exhibits render
+    // this same shared source at 8.5×, so the flyable silhouette matches that
+    // full size (half-span ~5.4 m) instead of the 1.2 m kestrel-scale build.
+    if (RavenstoneRoot) RavenstoneRoot->SetRelativeScale3D(FVector(8.5f, 8.5f, 8.5f));
 }
 
 void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
 {
-    BirdModel = FMath::Clamp(Index, 0, 11);
+    BirdModel = FMath::Clamp(Index, 0, 12);
     // Belt-and-suspenders: the silhouettes are runtime-created components
     // (NewObject + AddInstanceComponent), which can miss one render-state path.
     // Set BOTH visibility flags and propagate to children, then reveal exactly
@@ -1455,7 +1622,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
     ApplyRoot(GearboxArticulatedRoot, BirdModel == 9);
     ApplyRoot(DuneRoot, BirdModel == 10);
     ApplyRoot(ArthurRoot, BirdModel == 11);
-    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s gbxartic=%s dune=%s arthur=%s"),
+    ApplyRoot(RavenstoneRoot, BirdModel == 12);
+    UE_LOG(LogTemp, Display, TEXT("SelectBirdModel model=%d roots: prototype=%s raven=%s membrane=%s pterosaur=%s turtle=%s manta=%s artic=%s gearbox=%s gbxartic=%s dune=%s arthur=%s ravenstone=%s"),
         BirdModel,
         PrototypeRoot ? TEXT("ok") : TEXT("NULL"),
         RavenRoot ? TEXT("ok") : TEXT("NULL"),
@@ -1467,7 +1635,8 @@ void ABorn2FlapFlightPawn::SelectBirdModel(int32 Index)
         GearboxKestrelRoot ? TEXT("ok") : TEXT("NULL"),
         GearboxArticulatedRoot ? TEXT("ok") : TEXT("NULL"),
         DuneRoot ? TEXT("ok") : TEXT("NULL"),
-        ArthurRoot ? TEXT("ok") : TEXT("NULL"));
+        ArthurRoot ? TEXT("ok") : TEXT("NULL"),
+        RavenstoneRoot ? TEXT("ok") : TEXT("NULL"));
     // Reset the wrist-spring state so a freshly selected articulated kestrel
     // starts with its hand wings straight (no residual droop from another bird).
     LeftWristArticulationDeg = RightWristArticulationDeg = 0.f;

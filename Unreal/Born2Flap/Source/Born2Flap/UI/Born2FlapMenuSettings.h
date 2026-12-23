@@ -14,26 +14,37 @@
 
 class ABorn2FlapFlightPawn;
 enum class ETuningField : uint8;
+namespace born2flap { namespace tuning { struct FGearboxDefaults; } }
 
 namespace born2flap {
 
-// A profile's flight-character defaults. Mirrors born2flap::tuning::FProfilePreset
-// but is self-contained so this header need not include Born2FlapTuning.h (which
-// itself pulls in the flight pawn). Built-in profiles use the hard-coded presets
-// in Born2FlapTuning.h; user profiles persist a copy of these ten values.
-struct FProfileCharacter
+// A flight profile is a FULL flight-desk snapshot: the whole firmware tuning
+// (B2F_TuningConfig incl. body mass), the CG offset, the gearbox drive knobs,
+// the articulated-wing mechanism and the split-elevon mixer. Every value a
+// profile can configure lives here, so switching profiles swaps the entire desk
+// (weight, tail angle, CG, cadence, servo, battery, gearbox, …) in one shot.
+// Control authority (aileron/elevator/yaw scale) stays GLOBAL — it is pilot
+// preference, not bird-specific.
+struct FProfileSnapshot
 {
+    B2F_TuningConfig Tuning{};   // full firmware (body_mass_kg is the weight)
     float CgOffsetMm = 0.f;
-    float FlapBaseFreqDhz = 32.f;
-    float StrokeFerocity = 50.f;
-    float ReturnFerocity = 50.f;
-    float GlideAngleDeg = -4.f;
-    float FlapCentreDeg = 0.f;
-    float TailElevatorAngleDeg = -2.3f;
-    float BatteryCapacityAh = 1.3f;
-    float BatteryCRating = 30.f;
-    float BatteryBurstCRating = 60.f;
-    float BodyMassKg = 0.f;   // 0 = inherit the model's default weight
+    // Articulated-kestrel wrist-hinge mechanism.
+    float ShoulderLeverArmMm = 0.f;
+    float HandWingLeverArmMm = 17.5f;
+    float WristSpringSoftness = 50.f;
+    float LeftWingCamberBiasPercent = 0.25f;
+    float RightWingCamberBiasPercent = 0.25f;
+    // Gearbox drive (motor + crank + tail V).
+    int32 GearboxMotorIndex = 1;
+    float GearboxGearRatioValue = 8.f;
+    float GearboxFlapAmplitudeDeg = 30.f;
+    float GearboxFlapDihedralDeg = 0.f;
+    float GearboxElevonAngleDeg = -32.f;
+    // Split-elevon V-tail mixer.
+    float TailAileronMixValue = 40.f;
+    float TailElevatorMixValue = 55.f;
+    float TailRudderMixValue = 100.f;
 };
 
 // One model's flight-profile registry: the display names, their flight
@@ -43,7 +54,7 @@ struct FProfileCharacter
 struct FModelProfileList
 {
     TArray<FString> Names;
-    TArray<FProfileCharacter> Chars;
+    TArray<FProfileSnapshot> Snaps;
     int32 Selected = 0;
 };
 
@@ -208,7 +219,7 @@ FString MenuSettingsModelTuningSection(int32 Model);
 // ── Per-model flight profiles ──────────────────────────────────────────────
 // Every silhouette owns its OWN registry (names + characters + selected index).
 // ModelProfiles is indexed by model 0..FlightModelCount-1.
-constexpr int32 FlightModelCount = 12;
+constexpr int32 FlightModelCount = 13;
 
 // The per-model profile registry (auto-seeded with the built-ins on first use).
 FModelProfileList& MenuSettingsProfiles(FMenuSettings& S, int32 Model);
@@ -220,12 +231,14 @@ int32 MenuSettingsSelectedProfile(const FMenuSettings& S, int32 Model);
 void MenuSettingsSelectProfile(FMenuSettings& S, int32 Model, int32 Profile);
 // INI section holding one model × one profile's tuned snapshot.
 FString MenuSettingsProfileSection(int32 Model, int32 Profile);
-// The flight character for a profile index (built-in or persisted custom).
-FProfileCharacter MenuSettingsProfileCharacter(const FMenuSettings& S, int32 Model, int32 Profile);
-// Factory defaults + profile character = the reset target for (model, profile).
-void MenuSettingsProfileDefaults(const FMenuSettings& S, int32 Model, int32 Profile,
-                                 B2F_TuningConfig& OutTuning, float& OutMassKg, float& OutCgMm);
-// True when the current (model, profile) snapshot differs from its defaults.
+// The full flight-desk snapshot for a profile index (built-in or custom).
+FProfileSnapshot MenuSettingsProfileSnapshot(const FMenuSettings& S, int32 Model, int32 Profile);
+// The model's factory baseline as a full snapshot (its FModelSpec materialized).
+FProfileSnapshot MenuSettingsModelBaselineSnapshot(int32 Model);
+// Copy a full snapshot into the working desk (Tuning + mass + CG + gearbox +
+// mechanism + mixer). This is what "switch profile" does.
+void MenuSettingsApplySnapshot(FMenuSettings& S, const FProfileSnapshot& Snap);
+// True when the current (model, profile) desk differs from its stored snapshot.
 bool MenuSettingsProfileDirty(const FMenuSettings& S, int32 Model);
 // Add a new (named) profile seeded from SourceProfile; returns its index.
 int32 MenuSettingsAddProfile(FMenuSettings& S, int32 Model, const FString& Name, int32 SourceProfile);
