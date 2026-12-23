@@ -13,6 +13,7 @@ import qualified Born2Flap.Math.WingGeometry as G
 import Control.Monad (forM_)
 import Data.Array.ST (runSTUArray, newArray, readArray, writeArray)
 import Data.Array.Unboxed ((!))
+import Data.List (foldl')
 
 type Matrix = [[Double]]
 type Pose = (Double,Double,Double)

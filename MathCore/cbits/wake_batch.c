@@ -26,6 +26,7 @@
  * applied at write-back.
  * ------------------------------------------------------------------------- */
 #include <stdint.h>
+#include <stddef.h>
 #include <math.h>
 
 #if defined(__AVX2__)
