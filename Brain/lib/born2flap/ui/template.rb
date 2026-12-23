@@ -291,6 +291,12 @@ module Born2Flap
           @lang
         end
 
+        # Mobile/touch predicate for `- if is_mobile?` in .umghaml templates.
+        # The telemetry key is `is_mobile`; this gives the idiomatic query form.
+        def is_mobile?
+          @locals[:is_mobile] ? true : false
+        end
+
         def [](key)
           @locals[key]
         end

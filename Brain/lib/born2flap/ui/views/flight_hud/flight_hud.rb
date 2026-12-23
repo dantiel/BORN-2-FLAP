@@ -16,6 +16,7 @@ module Born2Flap
       class FlightHud < ViewController
         view :cockpit, template: "cockpit.umghaml", theme: "cockpit.umgss"
         view :minimal, template: "minimal.umghaml"
+        view :actions, template: "actions.umghaml"
 
         # Ruby sugar: resolve locals for each endpoint, with defaults so
         # `render` works without telemetry (the static "ready" HUD).
@@ -25,6 +26,15 @@ module Born2Flap
 
         def minimal_locals(locals = {})
           telemetry(locals)
+        end
+
+        # Mobile-only touch affordances (action bar + throttle lever). The view
+        # itself is also gated on `is_mobile?` so a desktop render is a no-op.
+        def actions_locals(locals = {})
+          telemetry(locals).merge(
+            throttle_raw: (locals[:latched_throttle] || 0.0).to_f,
+            throttle_align: (locals[:mobile_throttle_stick] == 1) ? 'right' : 'left'
+          )
         end
 
         private
@@ -76,7 +86,11 @@ module Born2Flap
             zoom_toast_text: locals[:zoom_toast_text] || "",
             zoom_toast_alpha: (locals[:zoom_toast_alpha] || 0.0).to_f,
             entry_toast_text: locals[:entry_toast_text] || "",
-            entry_toast_alpha: (locals[:entry_toast_alpha] || 0.0).to_f
+            entry_toast_alpha: (locals[:entry_toast_alpha] || 0.0).to_f,
+            # Passed through for `- if is_mobile?` gating and the throttle lever's
+            # corner (throttle stick side), both resolved on the actions view.
+            is_mobile: locals[:is_mobile] ? true : false,
+            mobile_throttle_stick: (locals[:mobile_throttle_stick] || 0).to_i
           }
         end
       end

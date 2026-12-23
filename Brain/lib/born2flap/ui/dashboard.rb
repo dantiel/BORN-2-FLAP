@@ -58,6 +58,9 @@ module Born2Flap
             children << menu_frame(telemetry)
           else
             children << Views::FlightHud.render(:cockpit, telemetry) if telemetry[:hud] != false
+            # Mobile touch affordances (action bar + throttle lever). The view
+            # self-gates on `is_mobile?`, but skip the render entirely on desktop.
+            children << Views::FlightHud.render(:actions, telemetry) if telemetry[:is_mobile] && telemetry[:hud] != false
             children << Views::Radio.render(:panel, telemetry) if telemetry[:radio_visible] != false && telemetry[:hud] != false
             children << Views::Channels.render(:panel, telemetry) if telemetry[:channels] && telemetry[:hud] != false
             children << Views::Rc.render(:panel, telemetry) if telemetry[:rc]

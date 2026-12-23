@@ -50,7 +50,9 @@ module Born2Flap
         scroll:   { umg: "ScrollBox",      html: ["div", "scroll"],   rn: "ScrollView" },
         scrollbox:{ umg: "ScrollBox",      html: ["div", "scrollbox"], rn: "ScrollView" },
         gauge:    { umg: "Gauge",          html: ["div", "gauge"],    rn: "View" },
-        spacer:   { umg: "Spacer",         html: ["div", "spacer"],   rn: "View" }
+        spacer:   { umg: "Spacer",         html: ["div", "spacer"],   rn: "View" },
+        iconbutton: { umg: "IconButton",   html: ["button", "iconbutton"], rn: "TouchableOpacity" },
+        throttle:   { umg: "Throttle",     html: ["input", "throttle"],   rn: "Slider" }
       }.freeze
 
       module_function

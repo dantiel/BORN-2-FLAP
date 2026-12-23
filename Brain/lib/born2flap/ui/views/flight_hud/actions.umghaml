@@ -1,0 +1,14 @@
+%Overlay{}
+  - if is_mobile?
+    %Overlay{ align: "right", valign: "top", margin: 24 }
+      %VBox{ spacing: 6 }
+        %Banner{ text: "#{camera_label}", tone: "dim", size: "s" }
+        %HBox{ spacing: 8 }
+          %IconButton{ icon: "glyph:launch", label: "THROW", action: "flight.throw", tone: "good" }
+          %IconButton{ icon: "glyph:pin", label: "POI", action: "ui.poi", tone: "info" }
+          %IconButton{ icon: "glyph:camera", label: "CAM", action: "flight.perspective", tone: "info" }
+          %IconButton{ icon: "glyph:menu", label: "MENU", action: "ui.menu", tone: "ghost" }
+          %IconButton{ icon: "glyph:eye", action: "ui.hide", tone: "ghost" }
+    %Overlay{ align: "#{throttle_align}", valign: "bottom", margin: 24 }
+      %SizeBox{ width: 72, height: 320 }
+        %Throttle{ action: "flight.throttle", value: #{throttle_raw} }

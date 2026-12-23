@@ -1641,6 +1641,50 @@ void ABorn2FlapGameMode::HandleBrainAction(const FString& Action, float Value, c
         born2flap::MenuSettingsSave(BrainPreferences);
         return;
     }
+    // IN-FLIGHT HUD action bar (mobile): THROW / POI / CAM / MENU / HIDE plus
+    // the bottom-zero latched throttle lever — ported from the deprecated
+    // ABorn2FlapFlightHUD so the Ruby cockpit owns these touch affordances.
+    {
+        auto* HudBird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
+        if (Action == TEXT("flight.throw"))
+        {
+            if (HudBird)
+            {
+                if (HudBird->IsFlying()) HudBird->TryHandcatch();
+                else HudBird->RequestHandLaunch();
+            }
+            return;
+        }
+        if (Action == TEXT("flight.throttle"))
+        {
+            if (HudBird) HudBird->SetLatchedThrottle(Value);
+            return;
+        }
+        if (Action == TEXT("ui.poi"))
+        {
+            if (HudBird)
+            {
+                if (HudBird->IsPoiOverlayOpen()) HudBird->ClosePoiOverlay();
+                else HudBird->OpenPoiOverlay();
+            }
+            return;
+        }
+        if (Action == TEXT("flight.perspective"))
+        {
+            if (HudBird) HudBird->CycleCamera();
+            return;
+        }
+        if (Action == TEXT("ui.hide"))
+        {
+            if (HudBird) HudBird->ToggleUIHidden();
+            return;
+        }
+        if (Action == TEXT("ui.menu"))
+        {
+            ShowMainMenu(true);
+            return;
+        }
+    }
     // WEATHER VISUALS — intensity sliders for the rain-wetness and foliage-
     // wind material responses. Applied live: the weather actor multiplies the
     // MPC_Weather values by these cached multipliers on its next tick, so the
@@ -2646,6 +2690,14 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
 {
     TSharedPtr<FJsonObject> Root = MakeShareable(new FJsonObject());
 
+    // Mobile/touch flag — the Ruby Brain gates the touch-only HUD affordances
+    // (action bar + throttle lever) behind `- if is_mobile?` in .umghaml.
+#if PLATFORM_IOS || PLATFORM_ANDROID
+    Root->SetBoolField(TEXT("is_mobile"), true);
+#else
+    Root->SetBoolField(TEXT("is_mobile"), false);
+#endif
+
     ABorn2FlapFlightPawn* Bird = Cast<ABorn2FlapFlightPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
     // F7 suspends all visual telemetry, including open panels. Keep routing and
     // input acknowledgement alive; the next snapshot restores the current UI.
@@ -2664,6 +2716,9 @@ FString ABorn2FlapGameMode::BuildBrainTelemetry() const
         Root->SetNumberField(TEXT("speed"), Bird->GetSpeed());
         Root->SetNumberField(TEXT("battery"), Bird->GetBattery() * 100.0);
         Root->SetNumberField(TEXT("throttle"), Bird->GetEffort());
+        // Latched lever value (0..1) — the mobile Throttle widget's rest state,
+        // decoupled from the ramped effort the INSTRUMENTS gauge reads.
+        Root->SetNumberField(TEXT("latched_throttle"), Bird->GetLatchedThrottle());
         // Flap cadence (commanded, servo-capped) — rounds to 0.1 Hz so the
         // INSTRUMENTS readout only refreshes on a perceptible beat-rate shift.
         Root->SetNumberField(TEXT("flap_hz"), FMath::RoundToFloat((float)Bird->GetFlapHz() * 10.f) / 10.f);
