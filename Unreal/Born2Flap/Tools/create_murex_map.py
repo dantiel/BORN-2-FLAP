@@ -19,11 +19,7 @@ import unreal as u
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from murex_shell_geometry import (
-    build_scene, MATERIAL_HINTS, CHALK, NACRE, OCHRE, BODY_X, AXIS_Y, AXIS_Z,
-    GLASS_CLOUD_METRES, GLASS_LAGOON, GLASS_OPAL,
-    GLASS_VIOLET, GLASS_AMBER, AXIS_DIP, LAMELLAE_PER_TURN, LAMELLA_CONTRAST, LAMELLA_WARP_PER_METRE,
-)
+from murex_shell_geometry import build_scene, TOWER_BASE, TOWER_DECK, GALLERY
 from project_guard import require_project
 require_project()
 
@@ -700,7 +696,7 @@ def scatter_foliage():
     park_kinds = FOLIAGE_TREES + FOLIAGE_CONIFERS[:1]
     park_batches = [foliage_batch('ParkTree%d' % i, p, False) for i, p in enumerate(park_kinds)]
     park_scales = [foliage_scale(p, 850.0) for p in park_kinds]
-    for (px, py, h, variant) in shell_scene.landmarks['park_trees']:
+    for (px, py, h, variant) in shell_scene.landmarks.get('park_trees', ()):
         k = variant % len(park_kinds)
         park_batches[k].add_instance(u.Transform(
             location=u.Vector(px * 100.0, py * 100.0, 30.0),
@@ -831,7 +827,7 @@ def scatter_park_flora():
     # A deliberate flower bed ringing the sculpture plinth.
     for k in range(30):
         a = k * math.tau / 30 + frng.uniform(-0.1, 0.1)
-        r = (shell_scene.landmarks['sculpture_radius']+1.)*100 + frng.uniform(0.0, 140.0)
+        r = (shell_scene.landmarks.get('sculpture_radius', 0)+1.)*100 + frng.uniform(0.0, 140.0)
         x, y = sx + r * math.cos(a), sy + r * math.sin(a)
         if promenade_dist(x, y) < 1500.0:
             continue
@@ -1115,44 +1111,21 @@ def abalone_glass(backed=False):
     return mat
 
 
-shell_materials['AbaloneGlass'] = abalone_glass()
-shell_materials['AbaloneMirror'] = abalone_glass(backed=True)
-shell_materials['ModelPatina'] = material('ModelPatina',(.085,.29,.26),metal=.78,rough=.24)
-shell_materials['ShellPorcelain'] = shell_porcelain()
 shell_scene = build_scene()
 for item in shell_scene.meshes:
-    sm = mesh_core(item['name'], [tuple(v*100 for v in p) for p in item['verts']],
-                   item['tris'], shell_materials[item['material']], item['collision'],
-                   uvs=item.get('pigment_uvs'),
-                   additional=[shell_materials[m] for m in item.get('material_slots',())[1:]],
-                   face_slots=item.get('face_slots'),face_tints=item.get('face_tints'))
+    sm = mesh_core(item['name'], [tuple(v*100 for v in p) for p in item['vertices']],
+                   item['triangles'], shell_materials[item['material']], item['collision'])
     actor(item['name'], sm, collision=item['collision'], tags=item['tags'])
-    replica = shell_scene.replica
-    if item['name'] in replica['meshes']:
-        scale_factor = replica['scale']
-        mini = actor('Scale model '+item['name'],sm,
-                     p=tuple(v*100 for v in replica['offset']),scale=(scale_factor,)*3,
-                     collision=False,tags=('MurexSculpture','Mini'+item['name']))
-        # Every miniature part references the original static mesh (including
-        # its hubs and tower). Patinated glazing reads distinctly in the bronze.
-        for slot, key in enumerate(item.get('material_slots',(item['material'],))):
-            mini.static_mesh_component.set_material(slot,shell_materials[
-                'ModelPatina' if key in ('AbaloneGlass','AbaloneMirror','Glazing','AircraftGlass') else 'SculptureBronze'])
 for item in shell_scene.instances:
-    kind = 'Shell_'+item['kind']
+    kind = 'Shell_' + item['kind']
     if kind not in BATCHES:
-        shape = 'Sphere' if item['kind'].startswith('TreeLeaf') else 'Cylinder' if item['kind']=='TreeTrunk' else 'Cube'
-        batch(kind, shell_materials[item['kind']], collision=item['kind'] not in ('AmberSoft','YellowPaint','Red'), shape=shape)
-    rotation = u.MathLibrary.find_look_at_rotation(u.Vector(), u.Vector(*item['direction'])) if 'direction' in item else u.Rotator(yaw=item['yaw'])
+        shape = ('Sphere' if item['kind'].startswith('TreeLeaf')
+                 else 'Cylinder' if item['kind'] == 'TreeTrunk' else 'Cube')
+        batch(kind, shell_materials[item['kind']],
+              collision=item['kind'] not in ('AmberSoft', 'YellowPaint', 'Red'), shape=shape)
+    rotation = (u.MathLibrary.find_look_at_rotation(u.Vector(), u.Vector(*item['direction']))
+                if 'direction' in item else u.Rotator(yaw=item['yaw']))
     inst(kind, tuple(v*100 for v in item['position']), tuple(v*100 for v in item['size']), rotation)
-
-batch('ModelFittings',shell_materials['SculptureBronze'],collision=False)
-for item in shell_scene.replica['fittings']:
-    s = shell_scene.replica['scale']
-    p = tuple(100*(off+s*v) for off,v in zip(shell_scene.replica['offset'],item['position']))
-    rot = (u.MathLibrary.find_look_at_rotation(u.Vector(),u.Vector(*item['direction']))
-           if 'direction' in item else u.Rotator(yaw=item['yaw']))
-    inst('ModelFittings',p,tuple(s*100*v for v in item['size']),rot)
 
 # The terminal name and gate labels are architectural signs, not HUD overlays.
 def sign(label, text, position, size=200, yaw=-90):
@@ -1298,10 +1271,10 @@ def cm(point):
     return tuple(value*100 for value in point)
 
 
-gx,gy,gz = landmarks['gate_6']
+gx,gy,gz = shell_scene.gates[-1]['tip']
 overview = (-1192,-430,46)
-sx,sy,sz = landmarks['sculpture']
-fx,fy,fz = landmarks['mosaic_focus']
+sx,sy,sz = landmarks['tower_deck']
+fx,fy,fz = landmarks['gallery']
 views = [(cm(p),cm(target)) for p,target in (
     ((-1090,-746,158), overview),
     ((ex+34,ey-151,ez+39), (ex+2,ey,ez+40)),
