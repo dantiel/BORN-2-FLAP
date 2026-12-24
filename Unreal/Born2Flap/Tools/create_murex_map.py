@@ -19,7 +19,12 @@ import unreal as u
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from murex_shell_geometry import build_scene, TOWER_BASE, TOWER_DECK, GALLERY
+from murex_shell_geometry import (
+    build_scene, MATERIAL_HINTS, CHALK, NACRE, OCHRE, BODY_X, AXIS_Y, AXIS_Z,
+    GLASS_CLOUD_METRES, GLASS_BRONZE, GLASS_PLATINUM, GLASS_OPAL, GLASS_VIOLET, GLASS_AMBER,
+    AXIS_DIP, LAMELLAE_PER_TURN, LAMELLA_CONTRAST, LAMELLA_WARP_PER_METRE,
+    TOWER_BASE, TOWER_DECK, GALLERY,
+)
 from project_guard import require_project
 require_project()
 
@@ -1072,15 +1077,20 @@ def shell_porcelain():
 
 
 def abalone_glass(backed=False):
-    mat = material('AbaloneMirror' if backed else 'AbaloneGlass',GLASS_LAGOON,rough=.14,metal=(.22 if backed else .62))
+    mat = material('AbaloneMirror' if backed else 'AbaloneGlass', GLASS_PLATINUM,
+                   rough=(.16 if backed else .12), metal=(.85 if backed else .68))
     if not backed:
-        mat.set_editor_property('blend_mode',u.BlendMode.BLEND_TRANSLUCENT)
+        mat.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
         mat.set_editor_property('translucency_lighting_mode',
                                 u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
-    facing = expr(mat,'Fresnel',exponent=1.5,base_reflect_fraction=.05)
-    args = {'P':expr(mat,'WorldPosition'), 'Angle':facing,'Coating':texcoord(mat),
-            'Scale':scalar(mat,GLASS_CLOUD_METRES), 'Lagoon':color(mat,GLASS_LAGOON),
-            'Opal':color(mat,GLASS_OPAL), 'Violet':color(mat,GLASS_VIOLET), 'Honey':color(mat,GLASS_AMBER)}
+    facing = expr(mat, 'Fresnel', exponent=1.5, base_reflect_fraction=.05)
+    # Bronze -> platinum -> opal -> violet -> amber: a five-stop metallic nacre
+    # ramp. The per-pane Coating UV (face_tints) shifts each pane's phase.
+    args = {'P': expr(mat, 'WorldPosition'), 'Angle': facing, 'Coating': texcoord(mat),
+            'Scale': scalar(mat, GLASS_CLOUD_METRES),
+            'Bronze': color(mat, GLASS_BRONZE), 'Platinum': color(mat, GLASS_PLATINUM),
+            'Opal': color(mat, GLASS_OPAL), 'Violet': color(mat, GLASS_VIOLET),
+            'Amber': color(mat, GLASS_AMBER)}
     film = custom(mat, """
         float3 q=P.xyz*0.01/Scale;
         float3 w=q+0.58*sin(q.yzx*1.72+sin(q.zxy*1.17));
@@ -1088,33 +1098,42 @@ def abalone_glass(backed=False):
                 +0.15*sin(4.13*w.z+w.x)+0.06*sin(8.27*w.x-w.y);
         float2 coat=Coating.xy;
         if(any(coat<0.0)||any(coat>1.0)) coat=float2(0.5+0.40*n,0.5);
-        float phase=frac(coat.x+0.032*n+Angle*(0.14+0.13*coat.y))*4.0;
+        float phase=frac(coat.x+0.032*n+Angle*(0.14+0.13*coat.y))*5.0;
         float t=smoothstep(0.0,1.0,frac(phase));
-        float3 hue=phase<1.0 ? lerp(Lagoon,Opal,t) :
-                   phase<2.0 ? lerp(Opal,Violet,t) :
-                   phase<3.0 ? lerp(Violet,Honey,t) : lerp(Honey,Lagoon,t);
+        float3 hue=phase<1.0 ? lerp(Bronze,Platinum,t) :
+                   phase<2.0 ? lerp(Platinum,Opal,t) :
+                   phase<3.0 ? lerp(Opal,Violet,t) :
+                   phase<4.0 ? lerp(Violet,Amber,t) : lerp(Amber,Bronze,t);
         return hue*(0.71+0.43*coat.y);
-        """,args)
-    out(film,'BASE_COLOR')
+        """, args)
+    out(film, 'BASE_COLOR')
     # A small transmitted colour keeps the interference visible on the shaded
-    # park side; the sky and sun supply the specular component.
-    glow=expr(mat,'Multiply')
-    link(film,glow,'A')
-    link(scalar(mat,.12),glow,'B')
-    out(glow,'EMISSIVE_COLOR')
-    out(scalar(mat,.80),'SPECULAR')
-    alpha=custom(mat,'return (0.73 + 0.22*Angle).xxx;',{'Angle':facing})
+    # park side; the sky and sun supply the specular shimmer.
+    glow = expr(mat, 'Multiply')
+    link(film, glow, 'A')
+    link(scalar(mat, .14), glow, 'B')
+    out(glow, 'EMISSIVE_COLOR')
+    out(scalar(mat, .92), 'SPECULAR')
+    # Large transparent surfaces stay see-through at grazing angles while the
+    # Fresnel edge keeps a metallic glint.
+    alpha = custom(mat, 'return (0.55 + 0.30*Angle).xxx;', {'Angle': facing})
     if not backed:
-        out(alpha,'OPACITY')
+        out(alpha, 'OPACITY')
     M.recompile_material(mat)
     assert E.save_loaded_asset(mat)
     return mat
 
 
+shell_materials['AbaloneGlass'] = abalone_glass()
+shell_materials['AbaloneMirror'] = abalone_glass(backed=True)
+shell_materials['ShellPorcelain'] = shell_porcelain()
 shell_scene = build_scene()
 for item in shell_scene.meshes:
     sm = mesh_core(item['name'], [tuple(v*100 for v in p) for p in item['vertices']],
-                   item['triangles'], shell_materials[item['material']], item['collision'])
+                   item['triangles'], shell_materials[item['material']], item['collision'],
+                   uvs=item.get('pigment_uvs'),
+                   additional=[shell_materials[m] for m in item.get('material_slots', ())[1:]],
+                   face_slots=item.get('face_slots'), face_tints=item.get('face_tints'))
     actor(item['name'], sm, collision=item['collision'], tags=item['tags'])
 for item in shell_scene.instances:
     kind = 'Shell_' + item['kind']

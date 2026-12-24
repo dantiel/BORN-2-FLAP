@@ -5,6 +5,7 @@ the scalloped last varix and both sides of the lip share the sweep grid.
 Only the occupied portion of the final turn needs a lumen (paper Fig. 10).
 """
 import math
+from functools import lru_cache
 from math import cos, sin, exp, radians, tau, pi
 
 PHI = (1 + math.sqrt(5)) / 2
@@ -66,6 +67,27 @@ NACRE = (.97, .855, .72)
 RIM_COLOR = (.91, .61, .32)
 SHELL_ROUGHNESS = .47
 PIGMENT_BANDS, PIGMENT_DRIFT, PIGMENT_GAIN = 8, .74, .82
+RIM_STAIN = .32
+# Organic window mosaic: a warped Voronoi field over the growth chart seeds
+# opaque nacre, metallic panes and transparent glazing into one indexed wall.
+CELLS_PER_VARIX = 8.5
+CELLS_AROUND_OUTLINE = 15
+CELL_SEAM = .083
+CELL_WARP = .92
+CLOUD_COVERAGE = .12
+CELL_SEED_JITTER = .76
+CELL_BRANCH_DENSITY = .35
+MOSAIC_SEED = 290926
+GLASS_CLOUD_METRES = 22.
+# Metallic nacre palette (bronze, platinum, opal, violet, amber) driving both
+# the opaque metallic panes and the big transparent glazing.
+GLASS_BRONZE = (.50, .29, .11)
+GLASS_PLATINUM = (.80, .81, .85)
+GLASS_OPAL = (.64, .66, .84)
+GLASS_VIOLET = (.34, .13, .44)
+GLASS_AMBER = (.58, .36, .14)
+LAMELLAE_PER_TURN, LAMELLA_CONTRAST = 144, .17
+LAMELLA_WARP_PER_METRE = .37
 # Tables 1 and 2, checked against the columns in the typeset PDF.
 SPINES = (
     (), ((50,.8),), ((50,.9),), ((40,.8),(50,1.5),(60,.7)),
@@ -105,7 +127,11 @@ def pigment(a, theta, sector, bead, relief):
     lines = cos(GROWTH_LINES*phase + sin(a*3))
     stain = smooth(.44 + .34*vein + .13*cos(phase + sector*GOLDEN_ANGLE)
                    + .09*lines) * PIGMENT_GAIN
-    return mix(mix(CHALK, OCHRE, stain), CHALK, min(.82, bead*.38 + relief*.43))
+    # Pigment UV: x carries the weathered-stain gradient (chalk -> ochre), y is
+    # the polished-nacre weight (0 exterior, 1 inner lining). The material maps
+    # this onto the metallic nacre palette instead of a flat RGB tint.
+    stain *= 1 - min(.82, bead*.38 + relief*.43)
+    return stain, 0.
 
 
 def outline(theta, a, lining=False):
@@ -128,7 +154,7 @@ def outline(theta, a, lining=False):
     radial = r*(1 - (1-CANAL_TIP_RADIUS)*canal) + breadth*RADIAL_FULLNESS*c*(1-canal)**2
     az = theta-END + MOUTH_ROLL + CANAL_TWIST*canal
     if lining:
-        return world(axial, radial, az), NACRE
+        return world(axial, radial, az), (0., 1.)
 
     sector = min(WHORLS*3, max(1, round(theta/VARIX)))
     distance = abs(theta - sector*VARIX)
@@ -273,7 +299,7 @@ def shell_surface(scene):
         for p,q in zip(outer,lining):
             x,y,z = mix(p,q,(1-cos(w))/2)
             roll = min(math.dist(p,q)/2, FLOOR_THICKNESS*4)*sin(w)
-            row.append(((x,y-roll,z), mix(RIM_COLOR,NACRE,j/LIP_STEPS)))
+            row.append(((x,y-roll,z), mix((RIM_STAIN, 0.), (0., 1.), j/LIP_STEPS)))
         ring(row)
     for j in range(1,CHAMBER_STEPS+1):
         theta = END - LUMEN_DEPTH*j/CHAMBER_STEPS
@@ -295,8 +321,201 @@ def shell_surface(scene):
     if signed < 0:
         tris = [(a,c,b) for a,b,c in tris]
     scene.meshes.append(dict(name='ShellBody', vertices=verts, triangles=tris,
-        colors=colors, material='ShellIvory', collision=True,
+        pigment_uvs=colors, material='ShellPorcelain', collision=True,
         tags=['MurexShell','MurexMainHall','MurexShellAxis','MurexSiphonalCanal']))
+
+
+def cell_random(x, y, n):
+    # Stable integer hash across negative stations and the closed meridian seam.
+    v = (x*0x9E3779B1 + y*0x85EBCA77 + n*0x27D4EB2D + MOSAIC_SEED) & 0xffffffff
+    v = (v ^ (v >> 16)) * 0x7FEB352D & 0xffffffff
+    v = (v ^ (v >> 15)) * 0x846CA68B & 0xffffffff
+    return (v ^ (v >> 16)) / 4294967296.
+
+
+def mantle_cloud(u, v):
+    a = tau * v / CELLS_AROUND_OUTLINE
+    large = .44*u + 1.24*sin(a + .14*u) + .61*sin(2*a - .22*u)
+    return (.53*sin(large) + .30*cos(2*a - .26*u + sin(large)) +
+            .17*sin(4*a + .71*u + cos(large*PHI)))
+
+
+@lru_cache(maxsize=16384)
+def mantle_seeds(i, j):
+    k = j % CELLS_AROUND_OUTLINE
+    split = cell_random(i, k, 1) < CELL_BRANCH_DENSITY * (1 + .5*mantle_cloud(i, j))
+    result = []
+    for child in range(1 + int(split)):
+        lane = 7 * child
+        dx = .5 + CELL_SEED_JITTER * (cell_random(i, k, lane+2) - .5)
+        dy = .5 + CELL_SEED_JITTER * (cell_random(i, k, lane+3) - .5)
+        if split:
+            dx = .5*dx + .5*child
+        x, y = i + dx, j + dy
+        cloud = mantle_cloud(x, y)
+        salt = cell_random(i, k, lane+4)
+        wet = cloud + CLOUD_COVERAGE + .47*(salt - .5) > 0
+        hue = (.52 + .44*cloud + .23*(cell_random(i, k, lane+5) - .5)) % 1.
+        tint = (hue, cell_random(i, k, lane+6))
+        result.append((x, y, (i, k, child) if wet else None, tint))
+    return result
+
+
+@lru_cache(maxsize=32768)
+def nearby_seeds(i, j):
+    return tuple(s for x in range(i-2, i+3) for y in range(j-2, j+3)
+                 for s in mantle_seeds(x, y))
+
+
+def mantle_sample(u, v):
+    a = tau * v / CELLS_AROUND_OUTLINE
+    drift = mantle_cloud(u, v)
+    x = u + CELL_WARP * (sin(a + .31*u) + .36*sin(3*a + .57*u + drift))
+    y = v + CELL_WARP * (sin(.44*u + 2*a) + .28*cos(.83*u - a + drift))
+    first = second = None
+    d1 = d2 = float('inf')
+    for s in nearby_seeds(math.floor(x), math.floor(y)):
+        distance = (x - s[0])**2 + (y - s[1])**2
+        if distance < d1:
+            d2, second, d1, first = d1, first, distance, s
+        elif distance < d2:
+            d2, second = distance, s
+    clearance = (d2 - d1) / (2*math.hypot(first[0]-second[0], first[1]-second[1]))
+    key, tint = first[2:]
+    field = clearance - CELL_SEAM if key is not None else -CELL_SEAM
+    return key, (0. if abs(field) < .0015 else field), max(.001, clearance), tint
+
+
+def sweep_angles():
+    # Ring thetas matching shell_surface()'s vertex order: the flat exterior
+    # sweep, then the nacre lip, then the chamber return.
+    steps = 3 * WHORLS * STEPS_PER_SECTOR
+    angles = [END * j / steps for j in range(steps + 1)]
+    angles.extend([END] * LIP_STEPS)
+    angles.extend(END - LUMEN_DEPTH * j / CHAMBER_STEPS for j in range(1, CHAMBER_STEPS + 1))
+    return angles
+
+
+def shell_chart():
+    angles = sweep_angles()
+    for j, theta in enumerate(angles):
+        for a in ANGLES:
+            # Solid nacre at the apex, along each varical ridge, and at the
+            # blind end of the lumen. Elsewhere the growth chart seeds panes.
+            if theta < VARIX or abs(math.remainder(theta, VARIX)) < .72*VARIX_HALF_WIDTH or j == len(angles)-1:
+                yield None
+            else:
+                yield theta/VARIX*CELLS_PER_VARIX, (a/tau + .5)*CELLS_AROUND_OUTLINE
+    # The two cap fans add one centroid vertex each: solid nacre, no window.
+    yield None
+    yield None
+
+
+def mosaic(mesh, chart):
+    """Embed the warped Voronoi panes into the existing triangles. Split an
+    edge once for both neighbours. Glass, shell and the inset branching seams
+    remain one indexed wall with exactly one surface at each location."""
+    vertices = mesh['vertices']
+    uvs = mesh.get('pigment_uvs')
+    dry = (None, -CELL_SEAM, CELL_SEAM, (0., 0.))
+    samples = [mantle_sample(*uv) if uv is not None else dry for uv in chart]
+    assert len(samples) == len(vertices)
+    faces, slots, tints = [], [], []
+    dividers, contours = {}, {}
+    cells = set()
+    is_mantle = mesh['name'] == 'ShellBody'
+    chamber_start = (END - LUMEN_DEPTH) / VARIX * CELLS_PER_VARIX
+    # The exterior walk and the chamber-wall return share theta (and therefore
+    # the same pigment cells), so key alone cannot tell them apart. Ring order
+    # is fixed: the last CHAMBER_STEPS rings are the inner lumen lining, whose
+    # back face points into the hall. Split vertices land above original_count.
+    original_count = len(vertices)
+    lining_start = (original_count // OUTLINE_STEPS - CHAMBER_STEPS) * OUTLINE_STEPS if is_mantle else original_count
+
+    def is_lining(face):
+        return any(lining_start <= v < original_count for v in face)
+
+    def emit(face, key=None, tint=None):
+        faces.append(face)
+        # A metallic pane closes the unoccupied early coils and the whole
+        # exterior; only the inner lumen lining admits transmitted light.
+        slots.append(0 if key is None else 2 if is_mantle and (key[0] < chamber_start or not is_lining(face)) else 1)
+        tints.append(tint)
+        if key is not None:
+            cells.add(key)
+
+    def cut(a, b, fraction, cache):
+        if a > b:
+            a, b, fraction = b, a, 1 - fraction
+        key = (a, b)
+        if key not in cache:
+            cache[key] = len(vertices)
+            vertices.append(mix(vertices[a], vertices[b], fraction))
+            samples.append(dry)
+            if uvs is not None:
+                uvs.append(mix(uvs[a], uvs[b], fraction))
+        return cache[key]
+
+    def pane(face, key, tint):
+        values = [samples[i][1] for i in face]
+        if key is None or max(values) <= 0:
+            emit(face)
+            return
+        if min(values) >= 0:
+            emit(face, key, tint)
+            return
+        glass, stone = [], []
+        for a, b in zip(face, (*face[1:], face[0])):
+            fa, fb = samples[a][1], samples[b][1]
+            if fa >= 0:
+                glass.append(a)
+            if fa <= 0:
+                stone.append(a)
+            if fa * fb < 0:
+                t = fa / (fa - fb)
+                q = cut(a, b, t, contours)
+                glass.append(q)
+                stone.append(q)
+        for poly, label, color in ((stone, None, None), (glass, key, tint)):
+            for i in range(1, len(poly) - 1):
+                emit((poly[0], poly[i], poly[i+1]), label, color)
+
+    for face in mesh['triangles']:
+        labels = [samples[i][0] for i in face]
+        if labels[0] == labels[1] == labels[2]:
+            pane(face, labels[0], samples[face[0]][3])
+            continue
+        edges = []
+        for a, b in zip(face, (*face[1:], face[0])):
+            if samples[a][0] == samples[b][0]:
+                edges.append(None)
+            else:
+                da, db = samples[a][2], samples[b][2]
+                edges.append(cut(a, b, max(.08, min(.92, da / (da + db))), dividers))
+        center = None
+        if None not in edges:
+            center = len(vertices)
+            vertices.append(tuple(sum(k) / 3 for k in zip(*(vertices[i] for i in edges))))
+            samples.append(dry)
+            if uvs is not None:
+                uvs.append(tuple(sum(k) / 3 for k in zip(*(uvs[i] for i in edges))))
+        for j, edge in enumerate(edges):
+            if edge is None:
+                continue
+            k = (j + 1) % 3
+            anchor = face[k]
+            poly = [edge, anchor]
+            while edges[k] is None:
+                k = (k + 1) % 3
+                poly.append(face[k])
+            poly.append(edges[k])
+            if center is not None:
+                poly.append(center)
+            for i in range(1, len(poly) - 1):
+                pane((poly[0], poly[i], poly[i+1]), samples[anchor][0], samples[anchor][3])
+    mesh.update(triangles=faces,
+                material_slots=((mesh['material'], 'AbaloneGlass', 'AbaloneMirror') if is_mantle else (mesh['material'], 'AbaloneGlass')),
+                face_slots=slots, face_tints=tints, glass_cells=len(cells))
 
 
 def chamber_span(section, z):
@@ -562,6 +781,7 @@ def entrance_park(scene):
 def build_scene():
     scene = Scene()
     shell_surface(scene)
+    mosaic(scene.meshes[0], shell_chart())
     hall(scene)
     tower(scene)
     gate_spines(scene)
@@ -591,6 +811,8 @@ def build_scene():
 
 
 MATERIAL_HINTS = {
+    'ShellPorcelain': (CHALK,SHELL_ROUGHNESS), 'AbaloneGlass': (GLASS_OPAL,.13),
+    'AbaloneMirror': (GLASS_PLATINUM,.16),
     'ShellIvory': (CHALK,SHELL_ROUGHNESS), 'ShellPearl': (NACRE,.34),
     'ShellSand': ((.57,.45,.31),.65), 'WarmStone': ((.68,.62,.50),.77),
     'Bronze': ((.19,.15,.10),.32), 'Glazing': ((.13,.30,.36),.05),
