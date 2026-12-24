@@ -21,6 +21,12 @@ BODY_R = MODEL_METRES * R0 * RHO ** (END / tau)
 BODY_X, AXIS_Y = -1240., -455.
 AXIS_DIP = radians(17)
 AXIS_Z = 83.
+# Orientation: mirror the shell about the grade plane so the spire points down
+# (buried) and the aperture opens as a grand ground-level entrance, then sink it
+# so the cone reads half-buried instead of towering.
+SHELL_FLIP_Z = True
+SHELL_GROUND = 0.
+SHELL_SINK = 59.
 MOUTH_ROLL = radians(5)
 CANAL_LENGTH_RADII = 3.35
 CANAL_VISIBLE_WHORLS = 4/3
@@ -52,10 +58,10 @@ MEZZANINE_WIDTH = .50
 FLOOR_SETBACK = radians(10)
 PROMENADE_WIDTH = 9.
 PARK = (-1280., -620., .28)
-TOWER_DECK = (-1225., -343., 135.)
-TOWER_CAB = (*TOWER_DECK[:2], 129.6)
-TOWER_BASE = (-1236., -404., 52.)
-GALLERY = (-1230., -352., 104.)
+TOWER_DECK = (-1225., -343., 83.)
+TOWER_CAB = (*TOWER_DECK[:2], 77.6)
+TOWER_BASE = (-1236., -404., 0.)
+GALLERY = (-1230., -352., 52.)
 GATE_LENGTHS = tuple(48 + 106 * PHI**(-.72*i) for i in range(6))
 PLANE_LENGTHS, PLANE_SPANS = (62,52,44,36,29,24), (60,46,38,31,25,22)
 GATE_STATIONS = (.0, .22, .42, .60, .77, .92)
@@ -79,13 +85,14 @@ CELL_SEED_JITTER = .76
 CELL_BRANCH_DENSITY = .35
 MOSAIC_SEED = 290926
 GLASS_CLOUD_METRES = 22.
-# Metallic nacre palette (bronze, platinum, opal, violet, amber) driving both
-# the opaque metallic panes and the big transparent glazing.
-GLASS_BRONZE = (.50, .29, .11)
-GLASS_PLATINUM = (.80, .81, .85)
-GLASS_OPAL = (.64, .66, .84)
-GLASS_VIOLET = (.34, .13, .44)
-GLASS_AMBER = (.58, .36, .14)
+# Metallic nacre palette: bronze, brass, champagne-gold, rose-gold, platinum.
+# Warm pearly metallics only -- no gem hues. Drives both the opaque metallic
+# panes and the big transparent glazing.
+GLASS_BRONZE = (.34, .19, .09)
+GLASS_BRASS = (.70, .55, .26)
+GLASS_CHAMPAGNE = (.72, .56, .38)
+GLASS_ROSEGOLD = (.66, .40, .35)
+GLASS_PLATINUM = (.80, .80, .84)
 LAMELLAE_PER_TURN, LAMELLA_CONTRAST = 144, .17
 LAMELLA_WARP_PER_METRE = .37
 # Tables 1 and 2, checked against the columns in the typeset PDF.
@@ -116,9 +123,12 @@ def world(axial, radial, azimuth):
     # Rigidly lay the scientific model on its side. H and R stay in metres.
     x = axial - BODY_R / math.tan(BETA)
     z = -radial*cos(azimuth)
+    zz = AXIS_Z - x*sin(AXIS_DIP) + z*cos(AXIS_DIP)
+    if SHELL_FLIP_Z:
+        zz = 2 * SHELL_GROUND - zz
     return (BODY_X + x*cos(AXIS_DIP) + z*sin(AXIS_DIP),
             AXIS_Y - radial*sin(azimuth),
-            AXIS_Z - x*sin(AXIS_DIP) + z*cos(AXIS_DIP))
+            zz + SHELL_SINK)
 
 
 def pigment(a, theta, sector, bead, relief):
@@ -811,7 +821,7 @@ def build_scene():
 
 
 MATERIAL_HINTS = {
-    'ShellPorcelain': (CHALK,SHELL_ROUGHNESS), 'AbaloneGlass': (GLASS_OPAL,.13),
+    'ShellPorcelain': (CHALK,SHELL_ROUGHNESS), 'AbaloneGlass': (GLASS_CHAMPAGNE,.13),
     'AbaloneMirror': (GLASS_PLATINUM,.16),
     'ShellIvory': (CHALK,SHELL_ROUGHNESS), 'ShellPearl': (NACRE,.34),
     'ShellSand': ((.57,.45,.31),.65), 'WarmStone': ((.68,.62,.50),.77),

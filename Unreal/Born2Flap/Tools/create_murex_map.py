@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from murex_shell_geometry import (
     build_scene, MATERIAL_HINTS, CHALK, NACRE, OCHRE, BODY_X, AXIS_Y, AXIS_Z,
-    GLASS_CLOUD_METRES, GLASS_BRONZE, GLASS_PLATINUM, GLASS_OPAL, GLASS_VIOLET, GLASS_AMBER,
+    GLASS_CLOUD_METRES, GLASS_BRONZE, GLASS_PLATINUM, GLASS_CHAMPAGNE, GLASS_ROSEGOLD, GLASS_BRASS,
     AXIS_DIP, LAMELLAE_PER_TURN, LAMELLA_CONTRAST, LAMELLA_WARP_PER_METRE,
     TOWER_BASE, TOWER_DECK, GALLERY,
 )
@@ -1084,13 +1084,13 @@ def abalone_glass(backed=False):
         mat.set_editor_property('translucency_lighting_mode',
                                 u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     facing = expr(mat, 'Fresnel', exponent=1.5, base_reflect_fraction=.05)
-    # Bronze -> platinum -> opal -> violet -> amber: a five-stop metallic nacre
-    # ramp. The per-pane Coating UV (face_tints) shifts each pane's phase.
+    # Bronze -> brass -> champagne -> rose-gold -> platinum: a five-stop warm
+    # metallic nacre ramp. The per-pane Coating UV (face_tints) shifts phase.
     args = {'P': expr(mat, 'WorldPosition'), 'Angle': facing, 'Coating': texcoord(mat),
             'Scale': scalar(mat, GLASS_CLOUD_METRES),
-            'Bronze': color(mat, GLASS_BRONZE), 'Platinum': color(mat, GLASS_PLATINUM),
-            'Opal': color(mat, GLASS_OPAL), 'Violet': color(mat, GLASS_VIOLET),
-            'Amber': color(mat, GLASS_AMBER)}
+            'Bronze': color(mat, GLASS_BRONZE), 'Brass': color(mat, GLASS_BRASS),
+            'Champagne': color(mat, GLASS_CHAMPAGNE), 'RoseGold': color(mat, GLASS_ROSEGOLD),
+            'Platinum': color(mat, GLASS_PLATINUM)}
     film = custom(mat, """
         float3 q=P.xyz*0.01/Scale;
         float3 w=q+0.58*sin(q.yzx*1.72+sin(q.zxy*1.17));
@@ -1100,10 +1100,10 @@ def abalone_glass(backed=False):
         if(any(coat<0.0)||any(coat>1.0)) coat=float2(0.5+0.40*n,0.5);
         float phase=frac(coat.x+0.032*n+Angle*(0.14+0.13*coat.y))*5.0;
         float t=smoothstep(0.0,1.0,frac(phase));
-        float3 hue=phase<1.0 ? lerp(Bronze,Platinum,t) :
-                   phase<2.0 ? lerp(Platinum,Opal,t) :
-                   phase<3.0 ? lerp(Opal,Violet,t) :
-                   phase<4.0 ? lerp(Violet,Amber,t) : lerp(Amber,Bronze,t);
+        float3 hue=phase<1.0 ? lerp(Bronze,Brass,t) :
+                   phase<2.0 ? lerp(Brass,Champagne,t) :
+                   phase<3.0 ? lerp(Champagne,RoseGold,t) :
+                   phase<4.0 ? lerp(RoseGold,Platinum,t) : lerp(Platinum,Bronze,t);
         return hue*(0.71+0.43*coat.y);
         """, args)
     out(film, 'BASE_COLOR')
@@ -1116,7 +1116,7 @@ def abalone_glass(backed=False):
     out(scalar(mat, .92), 'SPECULAR')
     # Large transparent surfaces stay see-through at grazing angles while the
     # Fresnel edge keeps a metallic glint.
-    alpha = custom(mat, 'return (0.55 + 0.30*Angle).xxx;', {'Angle': facing})
+    alpha = custom(mat, 'return (0.20 + 0.38*Angle).xxx;', {'Angle': facing})
     if not backed:
         out(alpha, 'OPACITY')
     M.recompile_material(mat)
