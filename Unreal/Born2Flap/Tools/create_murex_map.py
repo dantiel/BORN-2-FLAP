@@ -25,6 +25,7 @@ from murex_shell_geometry import (
     AXIS_DIP, LAMELLAE_PER_TURN, LAMELLA_CONTRAST, LAMELLA_WARP_PER_METRE,
     TOWER_BASE, TOWER_DECK, GALLERY,
 )
+from world_surface import triplanar_material
 from project_guard import require_project
 require_project()
 
@@ -331,14 +332,18 @@ def park_grass():
     return mat
 
 
-asphalt = paved('Asphalt', (0.16, 0.16, 0.17), rough=0.92, grain_scale=300., grain_amt=0.30,
-                macro_scale=3000., macro_amt=0.10)
-asphalt_dark = paved('AsphaltDark', (0.09, 0.09, 0.10), rough=0.95, grain_scale=300., grain_amt=0.24)
-concrete = paved('Concrete', (0.66, 0.66, 0.64), rough=0.72, grain_scale=48., grain_amt=0.14,
-                 agg_tint=(0.42, 0.41, 0.39), agg_amt=0.38, speckle_scale=16.,
-                 macro_scale=1900., macro_amt=0.035,
-                 joint_size=480., joint_depth=0.38)
-grass = real_grass()
+# Real high-res seamless PBR surfaces (Saved/WorldTextureSource) replace the
+# old flat procedural pavement/ground. Macro weathering + panel joints stay
+# world-space in the material so the texture never reads as a repeating decal.
+asphalt = triplanar_material('/Game/Murex/Materials/M_Asphalt', 'asphalt', (1, 1, 1),
+                             metres=3.0, rough_min=0.5, macro_scale=3000., macro_amt=0.08)
+asphalt_dark = triplanar_material('/Game/Murex/Materials/M_AsphaltDark', 'asphalt', (0.62, 0.62, 0.64),
+                                  metres=3.0, rough_min=0.5, macro_scale=3000., macro_amt=0.06)
+concrete = triplanar_material('/Game/Murex/Materials/M_Concrete', 'concrete', (1, 1, 1),
+                              metres=3.0, rough_min=0.5, joint_size=480., joint_depth=0.38,
+                              macro_scale=1900., macro_amt=0.03)
+grass = triplanar_material('/Game/Murex/Materials/M_TerrainGrass', 'rocky_meadow', (1, 1, 1),
+                           metres=2.5, rough_min=0.5)
 wetland = material('Wetland', (0.10, 0.15, 0.14), metal=0.15, rough=0.42)
 white_paint = material('WhitePaint', (0.86, 0.86, 0.84), rough=0.5, emissive=0.05)
 yellow_paint = material('YellowPaint', (0.80, 0.62, 0.15), rough=0.5, emissive=0.05)
@@ -687,15 +692,19 @@ def scatter_foliage():
                 if trunk is not None:
                     add_trunk(x, y, gz, target_cm, trunk)
 
-    place('Tree', FOLIAGE_TREES, 700.0, 6000, 0.22, False, trunk=TRUNK_BROAD)
-    place('Conifer', FOLIAGE_CONIFERS, 650.0, 7000, 0.12, False, trunk=TRUNK_CONIFER)
-    place('Shrub', FOLIAGE_SHRUBS, 170.0, 3000, 0.32, False)
-    place('Fern', FOLIAGE_FERNS, 120.0, 2500, 0.42, False)
-    place('Tropical', FOLIAGE_TROPICAL, 150.0, 3000, 0.24, False)
-    place('TallGrass', FOLIAGE_TALL_GRASS, 120.0, 2200, 0.60, False)
-    place('GrassTuft', FOLIAGE_GRASS, 80.0, 2000, 0.80, False)
-    place('Rock', FOLIAGE_ROCKS, 140.0, 4000, 0.18, True)
-    place('MossRock', FOLIAGE_MOSS_ROCKS, 160.0, 3500, 0.14, True)
+    # Rocky-meadow character: sparse grass, plentiful shrubs/bushes and rocks,
+    # and a light dusting of flowers -- livelier than bare gravel but never as
+    # dense as the Ravenstonefield meadow. Trees/conifers anchor the far fringe.
+    place('Tree', FOLIAGE_TREES, 700.0, 6000, 0.20, False, trunk=TRUNK_BROAD)
+    place('Conifer', FOLIAGE_CONIFERS, 650.0, 7000, 0.11, False, trunk=TRUNK_CONIFER)
+    place('Shrub', FOLIAGE_SHRUBS, 170.0, 2600, 0.34, False)
+    place('Fern', FOLIAGE_FERNS, 120.0, 2500, 0.36, False)
+    place('Tropical', FOLIAGE_TROPICAL, 150.0, 3200, 0.20, False)
+    place('TallGrass', FOLIAGE_TALL_GRASS, 120.0, 2200, 0.46, False)
+    place('GrassTuft', FOLIAGE_GRASS, 80.0, 2000, 0.56, False)
+    place('Flower', FOLIAGE_FLOWERS, 90.0, 3600, 0.09, False)
+    place('Rock', FOLIAGE_ROCKS, 140.0, 3200, 0.24, True)
+    place('MossRock', FOLIAGE_MOSS_ROCKS, 160.0, 3000, 0.18, True)
 
     # Entrance-park trees: real meshes at the shell scene's golden-angle anchors.
     park_kinds = FOLIAGE_TREES + FOLIAGE_CONIFERS[:1]
@@ -1044,6 +1053,7 @@ shell_materials = {
     'AmberSoft': material('WarmLight', (1, .60, .25), rough=.4, emissive=2),
     'Concrete': concrete, 'Asphalt': asphalt, 'YellowPaint': yellow_paint, 'Red': red_light,
 }
+shell_materials['ModelPatina'] = material('ModelPatina', (.085, .29, .26), metal=.78, rough=.24)
 # UV0 of the shell carries pigment and nacre weights evaluated in the growth
 # coordinates. The lining can be polished independently of the weathered whorls.
 def shell_porcelain():
@@ -1135,6 +1145,16 @@ for item in shell_scene.meshes:
                    additional=[shell_materials[m] for m in item.get('material_slots', ())[1:]],
                    face_slots=item.get('face_slots'), face_tints=item.get('face_tints'))
     actor(item['name'], sm, collision=item['collision'], tags=item['tags'])
+    replica = shell_scene.replica
+    if item['name'] in replica['meshes']:
+        scale_factor = replica['scale']
+        mini = actor('Scale model ' + item['name'], sm,
+                     p=tuple(v*100 for v in replica['offset']), scale=(scale_factor,)*3,
+                     collision=False, tags=('MurexSculpture', 'Mini' + item['name']))
+        for slot, key in enumerate(item.get('material_slots', (item['material'],))):
+            mini.static_mesh_component.set_material(slot, shell_materials[
+                'ModelPatina' if key in ('AbaloneGlass', 'AbaloneMirror', 'Glazing', 'AircraftGlass')
+                else 'SculptureBronze'])
 for item in shell_scene.instances:
     kind = 'Shell_' + item['kind']
     if kind not in BATCHES:
@@ -1145,6 +1165,14 @@ for item in shell_scene.instances:
     rotation = (u.MathLibrary.find_look_at_rotation(u.Vector(), u.Vector(*item['direction']))
                 if 'direction' in item else u.Rotator(yaw=item['yaw']))
     inst(kind, tuple(v*100 for v in item['position']), tuple(v*100 for v in item['size']), rotation)
+
+batch('ModelFittings', shell_materials['SculptureBronze'], collision=False)
+for item in shell_scene.replica['fittings']:
+    s = shell_scene.replica['scale']
+    p = tuple(100*(off + s*v) for off, v in zip(shell_scene.replica['offset'], item['position']))
+    rot = (u.MathLibrary.find_look_at_rotation(u.Vector(), u.Vector(*item['direction']))
+           if 'direction' in item else u.Rotator(yaw=item['yaw']))
+    inst('ModelFittings', p, tuple(s*100*v for v in item['size']), rot)
 
 # The terminal name and gate labels are architectural signs, not HUD overlays.
 def sign(label, text, position, size=200, yaw=-90):

@@ -19,14 +19,14 @@ R0 = 0.2
 MODEL_METRES = 53.0
 BODY_R = MODEL_METRES * R0 * RHO ** (END / tau)
 BODY_X, AXIS_Y = -1240., -455.
-AXIS_DIP = radians(17)
-AXIS_Z = 83.
-# Orientation: mirror the shell about the grade plane so the spire points down
-# (buried) and the aperture opens as a grand ground-level entrance, then sink it
-# so the cone reads half-buried instead of towering.
+AXIS_DIP = radians(-3)
+AXIS_Z = 0.
+# Orientation: lay the cone nearly flat and half-buried. A gentle negative dip
+# keeps the spire (tail) just above grade while the aperture opens as a grand
+# ground-level arch. The flip points the mouth upward as the opera-hall entrance.
 SHELL_FLIP_Z = True
 SHELL_GROUND = 0.
-SHELL_SINK = 59.
+SHELL_SINK = 8.
 MOUTH_ROLL = radians(5)
 CANAL_LENGTH_RADII = 3.35
 CANAL_VISIBLE_WHORLS = 4/3
@@ -62,6 +62,9 @@ TOWER_DECK = (-1225., -343., 83.)
 TOWER_CAB = (*TOWER_DECK[:2], 77.6)
 TOWER_BASE = (-1236., -404., 0.)
 GALLERY = (-1230., -352., 52.)
+SCULPTURE_CENTER = (-1314., -642., .1)
+SCULPTURE_HEIGHT, SCULPTURE_PLINTH_H = 4.5, .9
+SCULPTURE_MARGIN = .40
 GATE_LENGTHS = tuple(48 + 106 * PHI**(-.72*i) for i in range(6))
 PLANE_LENGTHS, PLANE_SPANS = (62,52,44,36,29,24), (60,46,38,31,25,22)
 GATE_STATIONS = (.0, .22, .42, .60, .77, .92)
@@ -541,12 +544,29 @@ def chamber_span(section, z):
 def hall(scene):
     sections = [[outline(END - j*LUMEN_DEPTH/CHAMBER_STEPS,a,True)[0]
                  for a in ANGLES] for j in range(CHAMBER_STEPS+1)]
-    floor = math.ceil(min(p[2] for p in sections[0])) + 2.
+    # The mouth lip can curl well below the chamber floor when the shell lies
+    # shallow. Walk upward from the mouth to the first level that opens across
+    # at least two lumen sections, so each slab actually spans the interior
+    # instead of hugging the aperture lip.
+    floor = None
+    z0 = math.ceil(min(p[2] for p in sections[0]))
+    for z in range(z0, z0 + 200):
+        if sum(1 for s in sections if chamber_span(s, z)) >= 2:
+            floor = float(z)
+            break
+    if floor is None:
+        raise ValueError('hall: no spanning floor')
+    # The pedestrian entrance is the aperture mouth itself, at grade, so the
+    # promenade stays flat even though the first interior slab sits a little
+    # higher inside the lip.
+    mouth_z = min(p[2] for p in sections[0]) + 1.
+    mouth_span = chamber_span(sections[0], mouth_z)
+    if mouth_span:
+        scene.landmarks['entrance'] = mix(mouth_span[0], mouth_span[1], .5)
     for i in range(LEVEL_COUNT):
         z = floor+i*LEVEL_SPACING
         rows = []
-        start = 0 if i == 0 else math.ceil(CHAMBER_STEPS*FLOOR_SETBACK/LUMEN_DEPTH)
-        for section in sections[start:]:
+        for section in sections:
             span = chamber_span(section,z)
             if not span:
                 if rows:
@@ -560,8 +580,6 @@ def hall(scene):
             raise ValueError(f'Level {i} has no usable floor')
         # Fascia and soffit close each slab, with an atrium to its east.
         left,right = rows[0]
-        if not i:
-            scene.landmarks['entrance'] = mix(left,right,.5)
         rings = [[a,b,add(b,(0,0,-FLOOR_THICKNESS)),add(a,(0,0,-FLOOR_THICKNESS))]
                  for a,b in rows]
         scene.grid(f'HallLevel{i+1}',rings,'WarmStone',('MurexInterior',),closed=True)
@@ -788,6 +806,29 @@ def entrance_park(scene):
     scene.landmarks['park_tree_count'] = len(park_trees)
 
 
+def sculpture_replica(scene, architecture, fittings):
+    # Meshes with world-space vertices share one pivot and transform; the editor
+    # instances these same baked assets as a miniature in the park. The park and
+    # the miniature itself are outside this snapshot.
+    points = [p for m in architecture for p in m['vertices']]
+    bounds = [(min(axis), max(axis)) for axis in zip(*points)]
+    cx, cy = [(a + b) / 2 for a, b in bounds[:2]]
+    scale_factor = SCULPTURE_HEIGHT / max(bounds[2][1], TOWER_DECK[2])
+    px, py, pz = SCULPTURE_CENTER
+    top = pz + SCULPTURE_PLINTH_H
+    offset = (px - scale_factor * cx, py - scale_factor * cy, top)
+    radius = SCULPTURE_MARGIN + scale_factor * max(math.hypot(x - cx, y - cy) for x, y, z in points)
+    scene.replica = dict(scale=scale_factor, offset=offset,
+                         meshes={m['name'] for m in architecture}, fittings=fittings)
+    ring = [(px + radius * cos(i * tau / 64), py + radius * sin(i * tau / 64)) for i in range(64)]
+    scene.grid('ShellSculpturePlinth', [[(x, y, h) for x, y in ring] for h in (pz, top)],
+               'SculptureBronze', ('MurexSculptureBase',), closed=True)
+    scene.polygon('ShellSculpturePlinthTop', [(x, y, top) for x, y in ring],
+                  'SculptureBronze', ('MurexSculptureBase',))
+    scene.landmarks.update(sculpture=SCULPTURE_CENTER, sculpture_scale=scale_factor,
+                           sculpture_radius=radius, sculpture_mesh_count=len(architecture))
+
+
 def build_scene():
     scene = Scene()
     shell_surface(scene)
@@ -795,7 +836,6 @@ def build_scene():
     hall(scene)
     tower(scene)
     gate_spines(scene)
-    entrance_park(scene)
     groups = {}
     remaining = []
     for mesh in scene.meshes:
@@ -811,6 +851,8 @@ def build_scene():
         group['vertices'].extend(mesh['vertices'])
         group['triangles'].extend(tuple(i + offset for i in t) for t in mesh['triangles'])
     scene.meshes = remaining + list(groups.values())
+    sculpture_replica(scene, list(scene.meshes), list(scene.instances))
+    entrance_park(scene)
     for m in scene.meshes:
         m['verts'], m['tris'] = m['vertices'], m['triangles']
         m['color'], m['roughness'] = MATERIAL_HINTS[m['material']]
@@ -826,6 +868,7 @@ MATERIAL_HINTS = {
     'ShellIvory': (CHALK,SHELL_ROUGHNESS), 'ShellPearl': (NACRE,.34),
     'ShellSand': ((.57,.45,.31),.65), 'WarmStone': ((.68,.62,.50),.77),
     'Bronze': ((.19,.15,.10),.32), 'Glazing': ((.13,.30,.36),.05),
+    'SculptureBronze': ((.66,.44,.18),.13),
     'AircraftWhite': ((.87,.87,.83),.29), 'AircraftGlass': ((.025,.065,.085),.15),
     'AircraftGold': ((.43,.24,.075),.36), 'ParkGrass': ((.19,.29,.10),1.),
     'Asphalt': ((.16,.16,.17),.94),
