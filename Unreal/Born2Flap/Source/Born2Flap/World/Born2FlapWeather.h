@@ -112,6 +112,7 @@ class UMaterialParameterCollection;
 class UStaticMesh;
 class UMaterialInterface;
 class UNiagaraComponent;
+class ULocalFogVolumeComponent;
 class UTextureRenderTargetVolume;
 class UTextureRenderTarget2D;
 
@@ -135,6 +136,14 @@ private:
     void Respawn(int32 Index, const FVector& Camera);
     float SurfaceHeight(const FVector& Position) const;
     void UpdateSurfaces(float DeltaSeconds);
+    void UpdateGroundVolumes(const FVector& Camera, float DeltaSeconds);
+    UPROPERTY(Transient) TArray<TObjectPtr<ULocalFogVolumeComponent>> GroundBanks;
+    UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> SandCores;
+    UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> SandFilms;
+    TArray<FVector> GroundCenters;
+    TArray<float> GroundAges;
+    FRandomStream AtmosphereRandom;
+    float SkyPhase=0.f, VolumeTime=0.f;
     void UpdateMist(const FVector& Camera, float DeltaSeconds);
     float MorningMistAmount() const;
     void CollectMistAnchors(const FVector& Camera, TArray<FVector>& Out, int32 MaxCount);

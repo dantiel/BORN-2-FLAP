@@ -20,6 +20,10 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     UFUNCTION(BlueprintCallable, Category="Yunsha") static double GroundHeight(double X, double Y);
     UFUNCTION(BlueprintCallable, Category="Yunsha") static bool SpringContains(double X, double Y);
+    // Generation-time GPU wind bake: run the GPU wind field over the whole
+    // 6 km map at several time instants and return the time-averaged surface
+    // wind as a flat Resolution*Resolution array (R/G = wind m/s, B = magnitude).
+    UFUNCTION(BlueprintCallable, Category="Yunsha") static TArray<FLinearColor> BakeSurfaceWind(int32 Resolution=256, int32 TimeSamples=8, float TimeStep=2.0, float Speed=2.5, float Gust=2.0, float HeadingDeg=35.0);
     static FVector SoaringWind(const FVector& P, double Time, const FBorn2FlapConditions& Conditions, FVector Ambient);
     static double CanyonCentre(double Y);
     static double CanyonWidth(double Y);

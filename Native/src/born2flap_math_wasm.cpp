@@ -27,6 +27,7 @@ wasmtime_func_t FnStepFirmwareVehicle{}; wasmtime_func_t FnSetStabilization{};
 wasmtime_func_t FnSetWindPhaseNoise{}; wasmtime_func_t FnReconfigureFirmwareVehicle{};
 wasmtime_func_t FnSetWingModel{}; wasmtime_func_t FnGetModelMassKg{};
 wasmtime_func_t FnGetWingShape{}; wasmtime_func_t FnGetWingForces{};
+wasmtime_func_t FnGetWingMembrane{};
 wasmtime_func_t FnGetWingFields{}; wasmtime_func_t FnGetBackWingFields{}; wasmtime_func_t FnGetWingLoads{};
 wasmtime_func_t FnSetStripWind{}; wasmtime_func_t FnTransportAirfields{};
 wasmtime_func_t FnGetTailIncidence{}; wasmtime_func_t FnGetTailFields{};
@@ -230,6 +231,7 @@ bool LoadWasm() {
     Resolve("b2f_math_get_wake_loops", &FnGetWakeLoops);
     Resolve("b2f_math_get_wake_field", &FnGetWakeField);
     Resolve("b2f_math_get_body_fields", &FnGetBodyFields);
+    Resolve("b2f_math_get_wing_membrane", &FnGetWingMembrane);
     Resolve("b2f_math_get_tail_bend", &FnGetTailBend);
     Resolve("b2f_math_get_tail_bend_shape", &FnGetTailBendShape);
     Resolve("b2f_math_set_propulsion", &FnSetPropulsion);
@@ -368,6 +370,27 @@ B2F_API int32_t b2f_math_get_wing_forces(B2F_MathContext* context, uint32_t capa
     int32_t n = CallI32(FnGetWingForces, a, 4);
     if (n > 0) { size_t nb = (size_t)n * sizeof(double); PullBytes(l, left, nb); PullBytes(r, right, nb); }
     Free(l); Free(r); return n;
+}
+B2F_API int32_t b2f_math_get_wing_membrane(B2F_MathContext* context, uint32_t capacity,
+    double* left, double* right, const double* left_reflex_m, const double* right_reflex_m) {
+    if (!context || !IsValid(FnGetWingMembrane) || !left || !right) return 0;
+    // capacity is the caller's output capacity in DOUBLES (n*B2F_MEMBRANE_CHORD),
+    // not a station count. Clamp to the max grid for the fixed station count.
+    const uint32_t maxGrid = B2F_MEMBRANE_CHORD * B2F_WING_STATIONS;
+    if (capacity > maxGrid) capacity = maxGrid;
+    size_t bytes = (size_t)capacity * sizeof(double);
+    WasmPtr l = AllocWasm(bytes); WasmPtr r = AllocWasm(bytes);
+    // Reflex inputs are B2F_WING_STATIONS doubles per wing (nullable -> wasm 0).
+    WasmPtr lr = left_reflex_m ? PushBytes(left_reflex_m, B2F_WING_STATIONS * sizeof(double)) : 0;
+    WasmPtr rr = right_reflex_m ? PushBytes(right_reflex_m, B2F_WING_STATIONS * sizeof(double)) : 0;
+    wasmtime_val_t a[6] = { VI32((int32_t)CtxPtr(context)), VI32((int32_t)capacity),
+                            VI32((int32_t)l), VI32((int32_t)r), VI32((int32_t)lr), VI32((int32_t)rr) };
+    int32_t n = CallI32(FnGetWingMembrane, a, 6);
+    if (n > 0) { size_t nb = (size_t)n * B2F_MEMBRANE_CHORD * sizeof(double); PullBytes(l, left, nb); PullBytes(r, right, nb); }
+    Free(l); Free(r);
+    if (lr) Free(lr);
+    if (rr) Free(rr);
+    return n;
 }
 B2F_API int32_t b2f_math_get_wing_fields(B2F_MathContext* context, uint32_t capacity,
     B2F_WingField* left, B2F_WingField* right) {

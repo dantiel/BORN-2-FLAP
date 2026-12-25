@@ -9,8 +9,12 @@
 #include "RHICommandList.h"
 #include "Engine/TextureRenderTargetVolume.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Engine/Texture2D.h"
+#include "UObject/StrongObjectPtr.h"
 #include "RenderingThread.h"
 #include "RHI.h"
+#include "RHIStaticStates.h"
+#include "GlobalRenderResources.h"
 #include "HAL/CriticalSection.h"
 
 IMPLEMENT_GLOBAL_SHADER(FBorn2FlapWindFieldCS, "/Born2Flap/Private/Born2FlapWindField.usf", "WindFieldCS", SF_Compute);
@@ -37,6 +41,31 @@ namespace
     TArray<FLinearColor> GPublishVoxels;
     FIntVector GPublishSize = FIntVector::ZeroValue;
     bool GPublishReady = false;
+}
+
+// Builds a transient R32F heightfield texture from a row-major float array
+// (world cm). Returns a strong pointer so the UTexture2D stays alive (and its
+// RHI resource with it) for the whole bake; the caller derives the RHI ref.
+static TStrongObjectPtr<UTexture2D> BuildTerrainHeightTexture(int32 Resolution, const TArray<float>& HeightField)
+{
+    if (GUsingNullRHI || Resolution <= 0 || HeightField.Num() < Resolution * Resolution)
+        return nullptr;
+    TStrongObjectPtr<UTexture2D> Tex(UTexture2D::CreateTransient(Resolution, Resolution, PF_R32_FLOAT));
+    if (!Tex || !Tex->GetPlatformData() || Tex->GetPlatformData()->Mips.Num() == 0)
+        return nullptr;
+    Tex->Filter = TextureFilter::TF_Bilinear;
+    Tex->SRGB = false;
+    Tex->AddressX = TextureAddress::TA_Clamp;
+    Tex->AddressY = TextureAddress::TA_Clamp;
+    FTexture2DMipMap& Mip = Tex->GetPlatformData()->Mips[0];
+    void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
+    FMemory::Memcpy(Data, HeightField.GetData(), (int64)Resolution * Resolution * sizeof(float));
+    Mip.BulkData.Unlock();
+    Tex->UpdateResource();
+    FlushRenderingCommands();
+    if (!Tex->GetResource())
+        return nullptr;
+    return Tex;
 }
 
 static void DispatchCS(FRDGBuilder& GraphBuilder, FRDGTextureRef OutputTexture, FRDGTextureRef OutputTexture2D, const FParams& Params)
@@ -76,6 +105,17 @@ static void DispatchCS(FRDGBuilder& GraphBuilder, FRDGTextureRef OutputTexture, 
     PassParameters->WindFieldSize = FUintVector3(Params.Size.X, Params.Size.Y, Params.Size.Z);
     PassParameters->WindFieldOutput = GraphBuilder.CreateUAV(OutputTexture);
     PassParameters->WindFieldOutput2D = GraphBuilder.CreateUAV(OutputTexture2D);
+    PassParameters->WindTerrainEnabled = Params.bTerrainCoupling ? 1.0f : 0.0f;
+    PassParameters->WindTerrainOrigin = FVector2f(Params.TerrainOrigin);
+    PassParameters->WindTerrainExtent = FVector2f(Params.TerrainExtent);
+    PassParameters->WindTerrainDecay = Params.TerrainDecay;
+    PassParameters->WindTerrainShearLayer = Params.TerrainShearLayer;
+    PassParameters->WindTerrainShearStrength = Params.TerrainShearStrength;
+    PassParameters->WindTerrainDeflect = Params.TerrainDeflect;
+    PassParameters->WindSurfaceBake = Params.bSurfaceBake ? 1.0f : 0.0f;
+    PassParameters->WindSurfaceOffset = Params.SurfaceOffset;
+    PassParameters->WindTerrainHeight = Params.TerrainHeightRHI.IsValid() ? Params.TerrainHeightRHI.GetReference() : GWhiteTexture->GetTextureRHI().GetReference();
+    PassParameters->WindTerrainHeightSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 
     const FIntVector GroupCount(
         FMath::DivideAndRoundUp(Params.Size.X, 4),
@@ -260,6 +300,91 @@ void Reset()
     FScopeLock Lock(&GPublishCS);
     GPublishVoxels.Empty();
     GPublishReady = false;
+}
+
+TArray<FLinearColor> BakeSurfaceWind(const FVector& Origin, const FVector& Extent, int32 Resolution,
+    int32 TimeSamples, float TimeStep, float Speed, float Gust, float HeadingRad,
+    const TArray<float>* HeightField)
+{
+    TArray<FLinearColor> Out;
+    Out.SetNumZeroed(Resolution * Resolution);
+    if (GUsingNullRHI || Resolution <= 0 || TimeSamples <= 0)
+        return Out;
+    // The flattened readback target is Resolution*Resolution wide; D3D12 caps a
+    // texture dimension at 16384, so clamp the bake (16384 -> Resolution<=128).
+    Resolution = FMath::Min(Resolution, 128);
+    if (Out.Num() != Resolution * Resolution)
+        Out.SetNumZeroed(Resolution * Resolution);
+
+    // Build the terrain heightfield once (it is static across the time samples)
+    // and enable terrain coupling + surface anchoring when the caller supplied
+    // one. The shader then drafts/shears/deflects off the dune terrain and the
+    // bake samples the wind AT the sand surface instead of a fixed mid-height.
+    TStrongObjectPtr<UTexture2D> TerrainTex;
+    if (HeightField && HeightField->Num() >= Resolution * Resolution)
+        TerrainTex = BuildTerrainHeightTexture(Resolution, *HeightField);
+    const bool bTerrain = TerrainTex.IsValid() && TerrainTex->GetResource() != nullptr;
+
+    // A single horizontal slice; the shader's surface-bake mode re-anchors each
+    // cell's Z to the terrain surface, so the readback is the true surface wind.
+    const FIntVector Size(Resolution, Resolution, 1);
+    UTextureRenderTargetVolume* Vol = EnsureTarget(nullptr, Size);
+    UTextureRenderTarget2D* Flat = EnsureReadbackTarget(nullptr, Size);
+    if (!Vol || !Flat)
+        return Out;
+
+    FParams P;
+    P.Origin = Origin;
+    P.Extent = Extent;
+    P.Size = Size;
+    P.Speed = Speed;
+    P.Gust = Gust;
+    P.Heading = HeadingRad;
+    P.Wander = 0.0;
+    P.ThermalScale = 0.0;   // Yunsha has no buoyant columns (Valley-only).
+    P.bTerrainCoupling = bTerrain;
+    P.TerrainOrigin = FVector2D(Origin.X, Origin.Y);
+    P.TerrainExtent = FVector2D(Extent.X, Extent.Y);
+    P.TerrainHeightRHI = bTerrain ? TerrainTex->GetResource()->GetTextureRHI() : FTextureRHIRef();
+    P.bSurfaceBake = bTerrain;
+
+    TArray<int32> Hits;
+    Hits.SetNumZeroed(Resolution * Resolution);
+
+    for (int32 S = 0; S < TimeSamples; ++S)
+    {
+        P.Time = S * TimeStep;
+        Update(Vol, Flat, P);
+        FlushRenderingCommands();
+        if (!PollReadback())
+            continue;
+
+        // Surface bake: the shader wrote each horizontal cell's wind AT the
+        // terrain surface (single Z slice), so read the flat cache directly —
+        // index (Z=0)*Res*Res + (Y*Res + X) == Y*Res + X, bit-aligned with the
+        // shader's WindFieldOutput2D flatten and the old SampleWorld mapping.
+        for (int32 Q = 0; Q < Resolution * Resolution; ++Q)
+        {
+            const FLinearColor& V = GCachedVoxels[Q];
+            Out[Q].R += V.R;   // wind.x (m/s)
+            Out[Q].G += V.G;   // wind.y (m/s)
+            Out[Q].B += (float)FVector2D(V.R, V.G).Size();
+            Hits[Q]++;
+        }
+    }
+
+    for (int32 Q = 0; Q < Out.Num(); ++Q)
+    {
+        if (Hits[Q] > 0)
+        {
+            Out[Q].R /= (float)Hits[Q];
+            Out[Q].G /= (float)Hits[Q];
+            Out[Q].B /= (float)Hits[Q];
+        }
+    }
+
+    Reset();
+    return Out;
 }
 
 }  // namespace Born2FlapWindField

@@ -34,7 +34,7 @@ import Born2Flap.Math.Firmware
 import Born2Flap.Math.Servo
 import Born2Flap.Math.Motor
 import Born2Flap.Math.RollDynamics (solveImplicitSystemPrepared, SolverSpec(..), defaultSolverSpec)
-import Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, rolledTailFluidInertia, multiply)
+import Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, rolledTailFluidInertia, splitTailFluidInertia, multiply)
 import Born2Flap.Math.Matrix (Mat, matZero, matAdd, matIndex)
 import Born2Flap.Math.Model (WingModel(..))
 import Born2Flap.Math.Airframe
@@ -1040,7 +1040,7 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
           camberBiasR = camberBiasBaseR + legCamberSwing
           (leftWound, rightWound, tailWinds) =
             injectWakeForModel (fvWakeModel state) (fvWake state) (fvLeftStrips state) (fvRightStrips state)
-              [Vec3 (-0.85) 0 0]
+              (if arthurNoTail then [Vec3 (-0.85) 0 0] else [arm | (_,arm,_,_,_) <- splitPatches])
           tailWakeVelocity = head tailWinds
           leftSystem = prepareWingSystem (gbIsFlapping mix) (-1) flapAngle flapRate input
                          model mountIncidence camberBiasL reflexBiasL (fvFoldLeftRad state) (fvAeroDetail state)
@@ -1064,7 +1064,8 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
           (baseSpatialMass,baseSpatialBias,spatialGravity) = spatialSystem model totalMass cgX
             (hostInertia,pitchInertia,yawInertia) airDensity (flapAngle,flapAngle) oldSpatial (scaleVec (-9.81) bodyUp)
           tailMount = profTailElevatorAngleDeg (fwProfile params)
-          (tailMass,tailBias) = tailFluidInertia cgX airDensity (radians tailMount) oldSpatial
+          (tailMass,tailBias) = if arthurNoTail then tailFluidInertia cgX airDensity (radians tailMount) oldSpatial
+                                else splitTailFluidInertia cgX airDensity splitPatches oldSpatial
           spatialMass = matAdd baseSpatialMass tailMass
           spatialBias = zipWith (+) baseSpatialBias tailBias
           wingPlaneMass = spatialMass
@@ -1105,11 +1106,14 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
           -- downward. A more-positive incidence gives an UPWARD tail force
           -- (nose-down), so the stick term is NEGATIVE.
           gearboxTailIncidence = tailMount - tailElevMix * elevatorNorm
-          -- V-tail mixing: elevator feeds the common (pitch) incidence and
-          -- aileron + rudder feed the differential (roll + yaw), each scaled by
-          -- its own signed mix weight. The inverted-V cant supplies the
-          -- geometric roll/yaw coupling, so no cos/sin projection is applied.
-          elevonDifferential = tailAilMix * aileronNorm + tailRudMix * rudderNorm
+          -- Differential is left incidence minus common, matching the renderer.
+          -- A right-bank command raises left lift. Right yaw needs a leftward
+          -- tail force, so its differential reverses with cant and vanishes flat.
+          -- The inverted V uses full rudder travel from 30 degrees of droop.
+          -- Its panel normal already projects that travel into lateral force.
+          -- Fade the mixer continuously to zero at a flat tail.
+          yawTravel = if cant < 0 then max (-1) (2 * sin cant) else sin cant
+          elevonDifferential = tailAilMix * aileronNorm - yawTravel * tailRudMix * rudderNorm
 
           bodyLoadsAt rates deltaVelocity =
             let velocity = addVec deltaVelocity (originVelocity rates)
@@ -1147,31 +1151,46 @@ advanceGearboxVehicle totalMass hostInertia coupled rc params battery model dt b
                 pressure = addVec (scaleVec (p*nx) chordDir) (scaleVec (p*nz) normal)
                 force = addVec lift (addVec pressure drag)
             in TailField arm normal flow lift pressure drag (crossVec arm force)
-          -- Real ornithopter tail: the FORWARD 50% is a fixed stabiliser
-          -- (passive, trim incidence only), the AFT 50% is the split-elevon
-          -- control surface (trim + pitch, +/- differential). Both ride the
-          -- same inverted-V cant axis; the long rear elevon carries the
-          -- pitch/roll/yaw authority.
-          -- Ruddervator wake sampling: the (actuated) tail still feels the
-          -- wing's one-step-lagged wake at its mean arm (sampled in the
-          -- combined batch above), subtracted uniformly.
-          -- Panel normal perpendicular to the span (side*cos cant, sin cant).
-          -- The up-pointing normal is (-sin cant, cos cant) on the right and
-          -- (+sin cant, cos cant) on the left, i.e. -side*sin cant. The old
-          -- +side*sin cant was NOT perpendicular to the span (it is the wrong
-          -- chirality), which flipped the lateral force: for an anhedral tail
-          -- (cant < 0, tips down) it produced ADVERSE yaw (opposing roll) and
-          -- read the tail as dihedral. Pitch (cos cant) is unchanged.
-          gearboxSideFields panelBodyRates deltaVelocity side =
-            let normal = Vec3 0 (-side * sin cant) (cos cant)
-                armAt xPos radius = Vec3 xPos (side * radius * cos cant) (radius * sin cant)
-                flowAt arm = addVec (addVec deltaVelocity (addVec (originVelocity panelBodyRates) (crossVec panelBodyRates arm))) (scaleVec (-1) tailWakeVelocity)
-                stabArm = armAt (-0.72) 0.09
-                stabField = ruddervatorField 0.0121 (radians tailMount) stabArm normal (flowAt stabArm)
-                elevArm = armAt (-0.98) 0.15
-                elevField = ruddervatorField 0.0121 (radians (gearboxTailIncidence + side * elevonDifferential)) elevArm normal (flowAt elevArm)
-            in [stabField, elevField]
-          gearboxTailFields rates deltaVelocity = concatMap (gearboxSideFields rates deltaVelocity) [-1,1]
+          -- Same trapezoids and hinge as BuildGearboxSplitTail (metres).
+          -- Two chord bands and two span cells per half-panel on each side.
+          splitPatches =
+            [ let pitch = if band < 2 then 0 else radians (gearboxTailIncidence - side*elevonDifferential)
+                  c = cos pitch
+                  t = sin pitch
+                  cantNormal = Vec3 0 (-side*sin cant) (cos cant)
+                  chord = addVec (Vec3 c 0 0) (scaleVec t cantNormal)
+                  normal = addVec (Vec3 (-t) 0 0) (scaleVec c cantNormal)
+                  width0 = 0.035 + band*0.02625
+                  width1 = width0 + 0.02625
+                  widthSum = width0 + width1
+                  -- Area centroid of the tapered band, including its span subdivision.
+                  aft = 0.05425 * (band + (width0 + 2*width1)/(3*widthSum))
+                  radius = spanMid * (2*(width0*width0 + width0*width1 + width1*width1)/(3*widthSum))
+                  hinge = if band < 2 then 0 else 0.1085
+                  arm = addVec (Vec3 (tailRootX-hinge) (side*radius*cos cant) (radius*sin cant))
+                               (scaleVec (hinge-aft) chord)
+                  localChord = 0.217 * min 1 ((0.14 - radius)/0.105)
+              in (0.05425*widthSum/4,arm,chord,normal,localChord)
+            | side <- [-1,1], band <- [0,1,2,3], spanMid <- [0.25,0.75] ]
+          gearboxTailFields rates dv = zipWith field splitPatches tailWinds
+            where
+              field (area,arm,chord,normal,_) wind =
+                let flow = addVec (addVec dv (originVelocity rates)) (addVec (crossVec rates arm) (scaleVec (-1) wind))
+                    u = dot3 flow chord
+                    w = dot3 flow normal
+                    speed = sqrt (u*u+w*w)
+                    inv = 1/max 1e-9 speed
+                    aspect = 0.28*0.28/(0.217*0.175)
+                    -- A continuous flat-plate polar retains pressure through stall.
+                    cl = tanh (-finiteWingLiftSlope aspect*w*inv) * u*inv
+                    q = 0.5*airDensity*area*speed*speed
+                    lift = scaleVec (q*cl*inv) (addVec (scaleVec u normal) (scaleVec (-w) chord))
+                    pressure = scaleVec (surfacePressure area w) normal
+                    drag = scaleVec (-q*(surfaceSkinCd + inducedDragCoefficient aspect cl)*inv)
+                                    (addVec (scaleVec u chord) (scaleVec w normal))
+                    total = addVec lift (addVec pressure drag)
+                in TailField arm normal flow lift pressure drag (crossVec arm total)
+
           -- Arthurdactylus (no tail): the LEGS are the reflex control — they
           -- deflect the hind edge of the root chord, raising/lowering the
           -- reflex, which trims the nose-down camber moment and twists the

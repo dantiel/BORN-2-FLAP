@@ -1,5 +1,10 @@
 """Refresh the saved valley actor, preserving all independently placed map actors."""
 import unreal as u
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from world_surface import triplanar_material
 
 MAP = '/Game/Ravenstonefield/Maps/RAVENSTONEFIELD'
 lib = u.MaterialEditingLibrary
@@ -40,6 +45,14 @@ def surface_material(name, rgb, roughness=.9, foliage=False):
     return mat
 for name,color in [('CivilConcrete',(.36,.37,.38)),('RoadConcrete',(.27,.28,.29)),('Footpath',(.22,.16,.085)),('FieldTurf',(.12,.22,.035)),('FlowerWhite',(.84,.81,.68)),('FlowerGold',(.72,.47,.035)),('FlowerPurple',(.34,.12,.46)),('FlowerStem',(.075,.13,.025))]:
     surface_material(name,color,foliage=name.startswith('Flower'))
+# The motorway bridge and its road deck use real high-res seamless PBR textures
+# (concrete + asphalt) instead of the flat repeated noise above. World-space
+# panel joints keep the concrete reading as poured formwork, never a tiling decal.
+triplanar_material('/Game/Ravenstonefield/Materials/M_CivilConcrete', 'concrete', (1, 1, 1),
+                   metres=3.0, rough_min=0.5, joint_size=420., joint_depth=0.30,
+                   macro_scale=2600., macro_amt=0.035)
+triplanar_material('/Game/Ravenstonefield/Materials/M_RoadConcrete', 'asphalt', (1, 1, 1),
+                   metres=3.0, rough_min=0.5, macro_scale=2400., macro_amt=0.06)
 path = '/Game/Ravenstonefield/Materials/M_ManagedGrass'
 material = u.load_asset(path)
 if not material:

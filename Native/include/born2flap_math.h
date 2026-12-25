@@ -261,6 +261,15 @@ typedef struct B2F_WingSection {
 } B2F_WingSection;
 B2F_API int32_t b2f_math_get_wing_shape(B2F_MathContext* context,
     uint32_t capacity, B2F_WingSection* left, B2F_WingSection* right);
+
+/* 2D point-to-point tension membrane: chordwise x spanwise deflection grid.
+ * Grid is row-major (span outer, chord inner): index = span*B2F_MEMBRANE_CHORD
+ * + chord, length B2F_MEMBRANE_CHORD * strip_count per wing, in metres.
+ * reflex_m is the leg-driven trailing-edge reflex per station (nullable = 0). */
+#define B2F_MEMBRANE_CHORD 9u
+B2F_API int32_t b2f_math_get_wing_membrane(B2F_MathContext* context,
+    uint32_t capacity, double* left, double* right,
+    const double* left_reflex_m, const double* right_reflex_m);
 /* Built-in camber additions as fractions of chord, each in [-0.01,0.01].
  * Default +0.0025 per wing. Affects lift, pitching moment and physical shape.
  * Additive API: B2F_TuningConfig and ABI-21 struct layouts are unchanged. */

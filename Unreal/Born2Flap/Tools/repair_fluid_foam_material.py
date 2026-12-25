@@ -48,12 +48,21 @@ float envelope=exp(-dot(p,p)*3.2)*(1-smoothstep(.70,1.0,max(abs(p.x),abs(p.y))))
 float fragment=smoothstep(.22+Age*.16,.69,n);
 float bubbles=lerp(.65,1.0,N.Value(q*7.7));
 float surface=envelope*fragment*bubbles;
-float spray=exp(-dot(p,p)*5)*(1-smoothstep(.65,1.0,dot(p,p)));
-return lerp(spray,surface,saturate(Phase.r))*Alpha*.82
+// Project the flight direction into this view. The spray contracts across
+// the trajectory and disperses into a soft veil as each parcel ages.
+float2 axis=float2(dot(Vel,ResolvedView.ViewRight),-dot(Vel,ResolvedView.ViewUp));
+axis=normalize(axis+float2(0,.001));
+float2 drop=float2(dot(p,float2(-axis.y,axis.x)),dot(p,axis));
+float width=lerp(.095,.23,Seed);
+float lengthScale=lerp(.22,.58,saturate(length(Vel)/900.));
+float core=exp(-dot(drop/float2(width,lengthScale),drop/float2(width,lengthScale))*2.);
+float veil=envelope*smoothstep(.15,.83,n);
+float spray=.48*core*(1.-Age)+.20*veil*smoothstep(.06,.48,Age);
+return lerp(spray,.82*surface,saturate(Phase.r))*Alpha
        *smoothstep(0,.045,Age)*(1-smoothstep(.45,1,Age));
 ''')
 inputs=[]
-for name in ('UV','Alpha','Age','Seed','Phase'):
+for name in ('UV','Alpha','Age','Seed','Phase','Vel'):
     v=u.CustomInput();v.set_editor_property('input_name',name);inputs.append(v)
 mask.set_editor_property('inputs',inputs)
 L.connect_material_expressions(uv,'',mask,'UV')
@@ -61,6 +70,10 @@ assert L.connect_material_expressions(color,'A',mask,'Alpha')
 assert L.connect_material_expressions(node('ParticleRelativeTime'),'',mask,'Age')
 assert L.connect_material_expressions(node('ParticleRandom'),'',mask,'Seed')
 assert L.connect_material_expressions(color,'RGB',mask,'Phase')
+velocity=node('Multiply')
+assert L.connect_material_expressions(node('ParticleDirection'),'',velocity,'A')
+assert L.connect_material_expressions(node('ParticleSpeed'),'',velocity,'B')
+assert L.connect_material_expressions(velocity,'',mask,'Vel')
 L.connect_material_property(mask,'',u.MaterialProperty.MP_OPACITY)
 lift=node('Custom',output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,code=PROFILE+SHORE_EDGE+HEIGHT_INLINE+'''
 float displacement=H*smoothstep(100.0,3000.0,P.y-edge);

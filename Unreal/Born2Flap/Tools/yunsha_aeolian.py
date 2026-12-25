@@ -50,10 +50,27 @@ def simulate(seed, hop, iterations=360):
     assert hi-lo>0.01
     return [(v-lo)/(hi-lo) for v in h],peaks,error
 
+# (wavelength_cm, trough-to-crest height_cm, saltation hop in cells). A broad,
+# geometrically spaced spectrum (ratio ~1.7) so the desert sand carries many
+# ripple frequencies that the material blends continuously instead of a few
+# hard bands. The finest (~4 cm) reads as vibrating surface sand; the coarsest
+# (~1.7 m) bridges toward the resolved micro-ridge geometry in GroundHeight.
+BANDS = (
+    (4.,   0.4,  5),
+    (7.,   0.6,  8),
+    (12.,  1.0, 13),
+    (20.,  1.7, 21),
+    (34.,  2.8, 34),
+    (58.,  4.5, 55),
+    (100., 7.5, 90),
+    (170., 12.0, 100),
+)
+
+
 def generate(folder):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     report=[]
-    for i,(hop,wavelength,height) in enumerate(((7,5.,.5),(13,11.,1.1),(21,20.,2.))):
+    for i,(wavelength,height,hop) in enumerate(BANDS):
         h,peaks,error=simulate(722+i,hop)
         width=peaks*wavelength
         # RG stores physical slopes within +/-2; B stores normalized height.

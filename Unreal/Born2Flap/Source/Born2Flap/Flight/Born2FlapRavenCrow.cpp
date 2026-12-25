@@ -1576,6 +1576,11 @@ USceneComponent* Born2FlapRaven::BuildRavenstone(AActor* Owner, USceneComponent*
 void ABorn2FlapFlightPawn::BuildRavenCrow()
 {
     RavenRoot = Born2FlapRaven::Build(this, VisualRoot, RavenLeftShoulder, RavenRightShoulder, RavenTailPivot);
+    // RavenCrow is a 1.2 m wingspan bird (0.6 m half-span). Its folded-shard
+    // silhouette is authored at ~102 cm half-span, so scale the whole node down
+    // to match the raven physics outline (ravenModel in Model.hs, 0.60 m).
+    constexpr float RavenCrowScale = 60.0f / 102.0f;
+    if (RavenRoot) RavenRoot->SetRelativeScale3D(FVector(RavenCrowScale, RavenCrowScale, RavenCrowScale));
     MembraneRoot = Born2FlapRaven::Build(this, VisualRoot, MembraneLeftShoulder, MembraneRightShoulder, MembraneTailPivot,2);
     PterosaurRoot = Born2FlapRaven::Build(this, VisualRoot, PterosaurLeftShoulder, PterosaurRightShoulder, PterosaurTailPivot, 5);
     TurtleRoot = Born2FlapRaven::Build(this, VisualRoot, TurtleLeftShoulder, TurtleRightShoulder, TurtleTailPivot, 3);

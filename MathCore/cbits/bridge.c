@@ -192,6 +192,10 @@ B2F_EXPORT HsInt32 b2f_math_get_wing_shape(HsPtr context, HsWord32 capacity, HsP
 B2F_EXPORT HsInt32 b2f_math_get_wing_forces(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right) {
     return hs_b2f_math_get_wing_forces(context, capacity, left, right);
 }
+extern HsInt32 hs_b2f_math_get_wing_membrane(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right, HsPtr leftReflex, HsPtr rightReflex);
+B2F_EXPORT HsInt32 b2f_math_get_wing_membrane(HsPtr context, HsWord32 capacity, HsPtr left, HsPtr right, HsPtr leftReflex, HsPtr rightReflex) {
+    return hs_b2f_math_get_wing_membrane(context, capacity, left, right, leftReflex, rightReflex);
+}
 extern HsInt32 hs_b2f_math_get_wake_loops(HsPtr context, HsWord32 capacity, HsPtr loops);
 B2F_EXPORT HsInt32 b2f_math_get_wake_loops(HsPtr context, HsWord32 capacity, HsPtr loops) {
     return hs_b2f_math_get_wake_loops(context, capacity, loops);

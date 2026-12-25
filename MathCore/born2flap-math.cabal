@@ -17,6 +17,7 @@ library
       Born2Flap.Math.B2fModel
       Born2Flap.Math.B2fPackage
       Born2Flap.Math.ModelCatalog
+      Born2Flap.Math.Membrane2D
       Born2Flap.Math.Waveform
       Born2Flap.Math.Vehicle
       Born2Flap.Math.Wake
@@ -54,6 +55,7 @@ foreign-library born2flap_math
     ghc-options: -dynamic
   other-modules:
       Born2Flap.Math.FFI
+      Born2Flap.Math.Membrane2D
       Born2Flap.Math.Simulation
       Born2Flap.Math.Types
       Born2Flap.Math.Control

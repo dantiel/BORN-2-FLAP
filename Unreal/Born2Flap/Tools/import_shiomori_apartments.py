@@ -1,14 +1,16 @@
 """One-time import of the modular apartment block for Shiomori Bay.
 
 Imports the scene-dressing-stripped FBX (Saved/ShiomoriSource/apartment_block.fbx,
-produced by fbx_strip_apartment.py) as ONE combined static mesh, scales it from
-metres to centimetres (the FBX ships UnitScaleFactor=1.0 but metre geometry, so
-import_uniform_scale=100), then maps the 57 material slots onto a small palette
-of flat PBR materials (white plaster / grey concrete / dark glass / wood / metal
-/ roof) keyed by slot name.
+produced by fbx_strip_apartment.py) as ONE combined static mesh, then maps the
+~57 material slots onto a small palette of flat PBR materials (white plaster /
+grey concrete / dark glass / wood / metal / roof) keyed by slot name.
+
+Note: the BlenderKit block is a single welded mesh (its columns run the full
+height), NOT separable into stackable floors — so Shiomori composes varied
+buildings from this one mesh via scale/rotation/tint (see create_shiomori_map.py).
 
 Run (editor closed, headless):
-    UnrealEditor-Cmd Born2Flap.uproject -ExecutePythonScript=".../import_shiomori_apartments.py" -unattended -nop4 -nosplash -nullrhi -stdout
+    UnrealEditor-Cmd Born2Flap.uproject -ExecutePythonScript=".../import_shiomori_apartments.py" -unattended -nop4 -nosplash -nullrhi -AllowCommandletRendering -stdout
 
 Result: /Game/Shiomori/Meshes/SM_ApartmentBlock + /Game/Shiomori/Apartment/M_*
 """
@@ -35,12 +37,9 @@ def _import_mesh():
     options.mesh_type_to_import = u.FBXImportType.FBXIT_STATIC_MESH
     options.original_import_type = u.FBXImportType.FBXIT_STATIC_MESH
     options.import_animations = False
-    # The FBX geometry is metre-scaled but carries UnitScaleFactor=1.0 (cm), so
-    # Unreal would import a dollhouse. Multiply by 100 -> metres -> centimetres.
-    try:
-        options.set_editor_property('import_uniform_scale', 100.0)
-    except Exception as e:
-        u.log_warning('APARTMENT: import_uniform_scale unavailable: %s' % e)
+    # UnitScaleFactor=100 is baked into the stripped FBX; the geometry is metre
+    # scaled so Unreal imports it at real size (no extra import_uniform_scale —
+    # that property does not exist on UE 5.9 FbxImportUI).
     try:
         options.static_mesh_import_data.set_editor_property('combine_meshes', True)
     except Exception as e:
@@ -99,7 +98,6 @@ def _flat_material(name, color, rough=0.55, metal=0.0):
     return m
 
 
-# (slot keyword -> material) — first match wins, checked case-insensitively.
 _PALETTE = [
     ('glass',  'M_AptGlass',    (0.05, 0.08, 0.10), 0.10, 0.1),
     ('curtin', 'M_AptGlass',    (0.05, 0.08, 0.10), 0.10, 0.1),

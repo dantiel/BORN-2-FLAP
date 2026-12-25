@@ -28,6 +28,11 @@ public:
     // layer is designed to counter. Takes effect next step; no-op if unready.
     bool InjectWindPhaseNoise(double NoiseRadS) const;
     bool ReadWingShape(B2F_WingSection* Left, B2F_WingSection* Right) const;
+    // 2D point-to-point tension membrane: chord x span deflection grid [m].
+    // Left/Right hold B2F_MEMBRANE_CHORD * B2F_WING_STATIONS doubles (row-major
+    // span outer, chord inner). Reflex is the leg-driven TE reflex per station
+    // [m], nullable (treated as 0). Returns false if the backend is absent.
+    bool ReadWingMembrane(double* Left, double* Right, const double* LeftReflex, const double* RightReflex) const;
     bool ReadWingForces(double* Left, double* Right) const;
     bool ReadWingFields(B2F_WingField* Left, B2F_WingField* Right) const;
     bool ReadBackWingFields(B2F_WingField* Left, B2F_WingField* Right) const; // four-wing back pair (dune)
@@ -108,6 +113,7 @@ private:
     using SetWindPhaseNoiseFn = int32_t (*)(B2F_MathContext*, double);
     using ReconfigureFn = int32_t (*)(B2F_MathContext*, const B2F_TuningConfig*);
     using GetWingShapeFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingSection*, B2F_WingSection*);
+    using GetWingMembraneFn = int32_t (*)(B2F_MathContext*, uint32_t, double*, double*, const double*, const double*);
     using GetWingForcesFn = int32_t (*)(B2F_MathContext*, uint32_t, double*, double*);
     using GetWingFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingField*, B2F_WingField*);
     using GetBackWingFieldsFn = int32_t (*)(B2F_MathContext*, uint32_t, B2F_WingField*, B2F_WingField*);
@@ -138,6 +144,7 @@ private:
     SetWindPhaseNoiseFn SetWindPhaseNoise = nullptr;
     ReconfigureFn ReconfigureFirmwareVehicle = nullptr;
     GetWingShapeFn GetWingShape = nullptr;
+    GetWingMembraneFn GetWingMembrane = nullptr;
     GetWingForcesFn GetWingForces = nullptr;
     GetWingFieldsFn GetWingFields = nullptr;
     GetBackWingFieldsFn GetBackWingFields = nullptr;

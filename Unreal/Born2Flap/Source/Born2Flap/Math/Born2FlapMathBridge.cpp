@@ -61,6 +61,7 @@ bool FBorn2FlapMathBridge::Load()
         SetWindPhaseNoise = &::b2f_math_set_wind_phase_noise;
         ReconfigureFirmwareVehicle = &::b2f_math_reconfigure_firmware_vehicle;
         GetWingShape = &::b2f_math_get_wing_shape;
+        GetWingMembrane = &::b2f_math_get_wing_membrane;
         GetWingFields = &::b2f_math_get_wing_fields;
         GetBackWingFields = &::b2f_math_get_back_wing_fields;
         GetWingLoads = &::b2f_math_get_wing_loads;
@@ -155,6 +156,7 @@ bool FBorn2FlapMathBridge::Load()
     ReconfigureFirmwareVehicle =
         LoadExport<ReconfigureFn>(LibraryHandle, TEXT("b2f_math_reconfigure_firmware_vehicle"));
     GetWingShape = LoadExport<GetWingShapeFn>(LibraryHandle, TEXT("b2f_math_get_wing_shape"));
+    GetWingMembrane = LoadExport<GetWingMembraneFn>(LibraryHandle, TEXT("b2f_math_get_wing_membrane"));
     GetWingForces = LoadExport<GetWingForcesFn>(LibraryHandle, TEXT("b2f_math_get_wing_forces"));
     GetWingFields = LoadExport<GetWingFieldsFn>(LibraryHandle, TEXT("b2f_math_get_wing_fields"));
     GetBackWingFields = LoadExport<GetBackWingFieldsFn>(LibraryHandle, TEXT("b2f_math_get_back_wing_fields"));
@@ -264,6 +266,7 @@ void FBorn2FlapMathBridge::Unload()
     SetWindPhaseNoise = nullptr;
     ReconfigureFirmwareVehicle = nullptr;
     GetWingShape = nullptr;
+    GetWingMembrane = nullptr;
     GetMassProperties = nullptr;
     GetWingForces = nullptr;
     GetWingFields = nullptr;
@@ -364,6 +367,13 @@ bool FBorn2FlapMathBridge::ReadWingShape(B2F_WingSection* Left, B2F_WingSection*
     // shape upload below full resolution, leaving the GPU wing on its stale/garbage
     // coefficients — the "camber twice the chord" freeze when strips < 16.
     return Context && GetWingShape && GetWingShape(Context, B2F_WING_STATIONS, Left, Right) > 0;
+}
+bool FBorn2FlapMathBridge::ReadWingMembrane(double* Left, double* Right,
+                                            const double* LeftReflex, const double* RightReflex) const
+{
+    const uint32_t Capacity = B2F_MEMBRANE_CHORD * B2F_WING_STATIONS;
+    return Context && GetWingMembrane
+        && GetWingMembrane(Context, Capacity, Left, Right, LeftReflex, RightReflex) > 0;
 }
 bool FBorn2FlapMathBridge::ReadWingForces(double* Left, double* Right) const
 {

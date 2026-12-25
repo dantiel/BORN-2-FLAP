@@ -1,4 +1,7 @@
-"""Clean sand colour and simulated 5?20cm relief driven by wind/shelter UV1.
+"""Clean sand colour and simulated multi-band 4-170cm relief driven by the
+wind/shelter UV1 solve. Several ripple frequencies (baked aeolian patches)
+blend continuously so the sand vibrates at many scales that glide into one
+another; the native GroundHeight supplies the resolved dune undulation.
 The offline solver lives in YunshaRippleSolver.h. Fine ripples are surface
 normal relief; the native GroundHeight supplies resolved mesh undulation.
 """
@@ -63,63 +66,151 @@ float3 dry=float3(0.76,0.59,0.36)*(1.0+0.025*mineral+0.025*sandBroad);
 '''
 
 
-def normal_code():
-    return RELIEF + r'''
-float2 q=float2(Flow.x*100.0,dot(P.xy,float2(-0.5735764,0.8191520)));
-float2 uv0=q/Widths.x,uv1=q/Widths.y,uv2=q/Widths.z;
-// Gradient scale x5.0 (was x2.0): deepens the ripple normal relief by +150%
-// so the wind ripples read clearly from flight altitude instead of vanishing.
-float2 g0=(Texture2DSample(R0,R0Sampler,uv0).rg*2.0-1.0)*5.0;
-float2 g1=(Texture2DSample(R1,R1Sampler,uv1).rg*2.0-1.0)*5.0;
-float2 g2=(Texture2DSample(R2,R2Sampler,uv2).rg*2.0-1.0)*5.0;
-// Broad 180m wind provinces, with overlapping blends over tens of metres.
-float region=saturate(0.5+0.85*relief.gnoise(P.xy/18000.0));
-float2 grad=lerp(lerp(g0,g1,smoothstep(0.0,0.5,region)),g2,smoothstep(0.5,1.0,region));
-// Texture mips filter the simulated slopes at distance, without an abrupt
-// arbitrary fade that erased visible ripples in open ground.
-float transport=saturate(Flow.y);
-grad*=transport;
-float3 px=ddx(P),py=ddy(P);
-float3 rx=cross(py,N),ry=cross(N,px);
-float det=dot(px,rx);
-float safeDet=(det<0?-1.0:1.0)*max(abs(det),1e-8);
-float hx=dot(grad,ddx(q)),hy=dot(grad,ddy(q));
-return normalize(N-(rx*hx+ry*hy)/safeDet);
-'''
+_REPORT = None
+_TEXTURES = None
+_WIND_FIELD_TEXTURE = None
+_WIND_RES = 96
 
 
-_RIPPLE_ASSETS=None
+def _write_png_rgb(path, width, height, rgb):
+    import struct, zlib
+    def chunk(k, v):
+        return struct.pack('>I', len(v)) + k + v + struct.pack('>I', zlib.crc32(k + v) & 0xffffffff)
+    rows = b''.join(b'\0' + bytes(rgb[y*width*3:(y+1)*width*3]) for y in range(height))
+    path.write_bytes(b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+        + chunk(b'IDAT', zlib.compress(rows))
+        + chunk(b'IEND', b''))
 
-def normal_inputs(mat,expr):
-    global _RIPPLE_ASSETS
+
+def _wind_field_texture():
+    """Run the GPU wind field over the whole map at several time instants (the
+    'run the wind a couple of times' bake), average the surface wind, and import
+    the result as a texture the sand material samples."""
+    global _WIND_FIELD_TEXTURE
     import unreal as u
+    import math
     from pathlib import Path
+    if _WIND_FIELD_TEXTURE is None:
+        folder = Path(__file__).resolve().parents[1]/'Saved/Aeolian'
+        folder.mkdir(parents=True, exist_ok=True)
+        data = u.Born2FlapYunsha.bake_surface_wind(_WIND_RES, 8, 2.0, 2.5, 2.0, 35.0)
+        res = _WIND_RES
+        fallback = (math.cos(math.radians(35.0)), math.sin(math.radians(35.0)))
+        rgb = bytearray()
+        for c in data:
+            mag = math.sqrt(c.r*c.r + c.g*c.g)
+            if mag > 0.001:
+                dx, dy = c.r/mag, c.g/mag
+            else:
+                dx, dy = fallback
+            rgb += bytes((round(255*(0.5+0.5*dx)), round(255*(0.5+0.5*dy)), round(255*max(0, min(1, mag/5.0)))))
+        png_path = folder/'YunshaWindField.png'
+        _write_png_rgb(png_path, res, res, rgb)
+        task = u.AssetImportTask(); task.filename = png_path.as_posix()
+        task.destination_path = '/Game/Yunsha/Materials'; task.destination_name = 'T_YunshaWindField'
+        task.automated = True; task.replace_existing = True; task.save = True
+        u.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+        tex = u.load_asset('/Game/Yunsha/Materials/T_YunshaWindField'); assert tex
+        tex.set_editor_property('srgb', False)
+        u.EditorAssetLibrary.save_loaded_asset(tex)
+        _WIND_FIELD_TEXTURE = tex
+        u.log('YUNSHA_WIND_FIELD_BAKED res=%d samples=%d' % (res, 8))
+    return _WIND_FIELD_TEXTURE
+
+
+def _report():
+    """Generate the aeolian patches if needed and return the report list."""
+    global _REPORT
     import json, hashlib
+    from pathlib import Path
     import yunsha_aeolian
-    if _RIPPLE_ASSETS is None:
-        folder=Path(__file__).resolve().parents[1]/'Saved/Aeolian'
-        signature=hashlib.sha256(Path(yunsha_aeolian.__file__).read_bytes()).hexdigest()
-        cache=folder/'source.sha256'
-        if not cache.exists() or cache.read_text()!=signature or not all((folder/('Aeolian%d.png'%i)).exists() for i in range(3)):
-            report=yunsha_aeolian.generate(folder)
+    if _REPORT is None:
+        folder = Path(__file__).resolve().parents[1]/'Saved/Aeolian'
+        signature = hashlib.sha256(Path(yunsha_aeolian.__file__).read_bytes()).hexdigest()
+        cache = folder/'source.sha256'
+        nb = len(yunsha_aeolian.BANDS)
+        if not cache.exists() or cache.read_text()!=signature or not all((folder/('Aeolian%d.png'%i)).exists() for i in range(nb)):
+            report = yunsha_aeolian.generate(folder)
             cache.write_text(signature)
         else:
-            report=json.loads((folder/'report.json').read_text())
-        textures=[]
-        for i in range(3):
-            task=u.AssetImportTask();task.filename=(folder/('Aeolian%d.png'%i)).as_posix()
-            task.destination_path='/Game/Yunsha/Materials';task.destination_name='T_Aeolian%d'%i
-            task.automated=True;task.replace_existing=True;task.save=True
+            report = json.loads((folder/'report.json').read_text())
+        _REPORT = report
+    return _REPORT
+
+
+def _textures():
+    """Import the aeolian patches into UE textures once and cache them."""
+    global _TEXTURES
+    import unreal as u
+    import json
+    from pathlib import Path
+    if _TEXTURES is None:
+        folder = Path(__file__).resolve().parents[1]/'Saved/Aeolian'
+        textures = []
+        for i in range(len(_report())):
+            task = u.AssetImportTask();task.filename = (folder/('Aeolian%d.png'%i)).as_posix()
+            task.destination_path = '/Game/Yunsha/Materials';task.destination_name = 'T_Aeolian%d'%i
+            task.automated = True;task.replace_existing = True;task.save = True
             u.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
-            texture=u.load_asset('/Game/Yunsha/Materials/T_Aeolian%d'%i);assert texture
-            texture.set_editor_property('srgb',False)
-            texture.set_editor_property('compression_settings',u.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+            texture = u.load_asset('/Game/Yunsha/Materials/T_Aeolian%d'%i);assert texture
+            texture.set_editor_property('srgb', False)
+            texture.set_editor_property('compression_settings', u.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
             u.EditorAssetLibrary.save_loaded_asset(texture)
             textures.append(texture)
-        _RIPPLE_ASSETS=(textures,[v['width_cm'] for v in report])
-        u.log('YUNSHA_AEOLIAN_PATCHES '+json.dumps(report))
-    textures,widths=_RIPPLE_ASSETS
+        _TEXTURES = textures
+        u.log('YUNSHA_AEOLIAN_PATCHES '+json.dumps(_report()))
+    return _TEXTURES
+
+
+def normal_code():
+    report = _report()
+    widths = [v['width_cm'] for v in report]
+    n = len(widths)
+    lines = [
+        '// Baked GPU wind field (time-averaged over the map during generation).',
+        'float2 windUV=(P.xy+float2(300000.0,180000.0))/600000.0;',
+        'float3 gpuWind=Texture2DSample(WindField,WindFieldSampler,windUV).rgb;',
+        'float windMag=0.4+0.6*saturate(gpuWind.z);',
+        '// Ripple orientation follows the baked GPU wind DIRECTION (terrain-bent',
+        '// around the dunes by the wind field), so the surface is authored from',
+        '// the wind the sand actually feels — not a fixed 35-deg free stream.',
+        '// R/G store the normalised direction (0.5+0.5*dir); Flow.y still gates',
+        '// the sheltered lee/horizon saltation via the CPU potential-flow mask.',
+        'float2 gpuDir=normalize(gpuWind.rg*2.0-1.0+float2(1e-6,0.0));',
+        'float2 q=float2(dot(P.xy,gpuDir),dot(P.xy,float2(-gpuDir.y,gpuDir.x)));',
+    ]
+    for i, w in enumerate(widths):
+        # Gradient scale x5.0: deepens the ripple normal relief so the wind
+        # ripples read clearly from flight altitude instead of vanishing.
+        lines.append('float2 g%d=(Texture2DSample(R%d,R%dSampler,q/%.6f).rg*2.0-1.0)*5.0;' % (i, i, i, w))
+    lines.append('float transport=saturate(Flow.y);')
+    lines.append('// Continuous ripple-frequency field: sheltered lee -> coarser ripples,')
+    lines.append('// exposed stoss -> finer ripples, plus a slow regional drift so the')
+    lines.append('// dominant wavelength glides between adjacent bands with no hard seams.')
+    lines.append('float detail=1.0-0.55*transport+0.5*relief.gnoise(P.xy/18000.0+4.0);')
+    lines.append('detail=saturate(detail);')
+    lines.append('float t=detail*%d.0;' % (n - 1))
+    lines.append('// Gaussian-weighted blend over all bands: only 2-3 bands contribute at')
+    lines.append('// any t, and adjacent bands cross-fade smoothly as t sweeps the spectrum.')
+    lines.append('float2 grad=float2(0.0,0.0); float wsum=0.0;')
+    for i in range(n):
+        lines.append('{ float w=exp(-((t-%d.0)*(t-%d.0))/1.44); grad+=g%d*w; wsum+=w; }' % (i, i, i))
+    lines.append('grad/=max(wsum,1e-6);')
+    lines.append('grad*=transport*windMag;')
+    lines.append('float3 px=ddx(P),py=ddy(P);')
+    lines.append('float3 rx=cross(py,N),ry=cross(N,px);')
+    lines.append('float det=dot(px,rx);')
+    lines.append('float safeDet=(det<0?-1.0:1.0)*max(abs(det),1e-8);')
+    lines.append('float hx=dot(grad,ddx(q)),hy=dot(grad,ddy(q));')
+    lines.append('return normalize(N-(rx*hx+ry*hy)/safeDet);')
+    return RELIEF + '\n' + '\n'.join(lines)
+
+
+def normal_inputs(mat,expr):
+    import unreal as u
+    textures = _textures()
     return {'P':expr(mat,'WorldPosition'),'N':expr(mat,'VertexNormalWS'),
             'Flow':expr(mat,'TextureCoordinate',coordinate_index=1),
-            'Widths':expr(mat,'Constant3Vector',constant=u.LinearColor(*widths,1.0)),
+            'WindField':expr(mat,'TextureObject',texture=_wind_field_texture()),
             **{'R%d'%i:expr(mat,'TextureObject',texture=t) for i,t in enumerate(textures)}}

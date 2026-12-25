@@ -16,6 +16,7 @@ import Born2Flap.Math.Waveform
   , limiarFromFerocities, shapeWave, shapeWaveWithDerivative, wavePeakDerivativeBound )
 import Born2Flap.Math.Firmware
 import Born2Flap.Math.Servo
+import Born2Flap.Math.Motor (PropulsionType(GearboxPropulsion))
 import Born2Flap.Math.RollDynamics
 import qualified Born2Flap.Math.SpatialDynamics as Spatial
 import Born2Flap.Math.Matrix (matIndex, matToLists)
@@ -26,6 +27,36 @@ import Born2Flap.Math.ResponsePhase
 
 main :: IO ()
 main = do
+  -- A canted pair entrains air in sway. Roll/yaw cross-inertia reverses
+  -- with cant; a horizontal sheet cannot represent that coupling.
+  let splitMass cant =
+        let patches = [(0.01, Vec3 (-0.3) (side*0.1*cos cant) (0.1*sin cant),
+                        Vec3 1 0 0, Vec3 0 (-side*sin cant) (cos cant), 0.15)
+                      | side <- [-1,1]]
+        in fst (Spatial.splitTailFluidInertia 0 airDensity patches (replicate 8 0))
+      upMass = splitMass 0.5
+      downMass = splitMass (-0.5)
+  if matIndex downMass 1 1 > 0 && matIndex (splitMass 0) 1 1 == 0
+     && matIndex downMass 3 5 * matIndex upMass 3 5 < 0
+    then pure () else fail "split tail must project fluid inertia through its canted panels"
+  let splitTail cant bank yaw =
+        let state = defaultFirmwareVehicleState { fvPropulsion = GearboxPropulsion
+                    , fvElevonCantDeg = cant, fvGearboxCentreDeg = -7 }
+            rc = defaultRcChannels { rcRudder = normToRaw yaw }
+            (out, next) = stepFirmwareVehicleWithMassInertia 0.05 0.001 True rc defaultFirmwareParams
+              defaultServoSpec defaultBatterySpec kestrelModel (1/240) (Vec3 8 0 0) zeroVec 30
+              (Vec3 0 (sin bank) (cos bank)) state
+            fields = fvTailFields next
+            valid f = let Vec3 px _ _ = tfPosition f in px < -0.209 && px > -0.428
+        in (outputFlags out == 0 && length fields == 16 && all valid fields,
+            foldr (addVec . tfMoment) zeroVec fields)
+      yawResponse cant bank =
+        let (okR,right) = splitTail cant bank 0.20
+            (okL,left) = splitTail cant bank (-0.20)
+            Vec3 roll _ yaw = addVec right (scaleVec (-1) left)
+        in okR && okL && yaw > 0 && roll*cant > 0
+  if and [yawResponse cant bank | cant <- [-35,35], bank <- [-0.5,0,0.5]]
+    then pure () else fail "gearbox tail patch bounds and yaw/roll signs at either cant"
   -- Renderer contract: Kestrel shoulders are at z=2 cm. Changing mount height
   -- translates a force's moment by delta-r cross F, without changing the
   -- aerodynamic force or its hinge-relative velocity in uniform body flow.

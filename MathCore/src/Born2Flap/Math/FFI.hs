@@ -8,6 +8,7 @@ import Born2Flap.Math.Vehicle
 import Born2Flap.Math.LiftField (PressureField(..))
 import Born2Flap.Math.Model (WingModel(..), kestrelModel, kestrelLightModel, ravenModel, prototypeModel, turtleModel, aetherMantaModel, duneModel, duneBackModel, arthurModel, mkWingModelN)
 import Born2Flap.Math.Planform (shapeChord, shapeTwistRad)
+import Born2Flap.Math.Membrane2D (membraneChordPts, solveMembrane)
 import Born2Flap.Math.PhaseEnvelope (phaseEnvelope, phaseCoverage)
 import Born2Flap.Math.ResponsePhase (rpPhaseError)
 import Born2Flap.Math.Firmware
@@ -30,7 +31,7 @@ import Data.Int (Int32)
 import Data.Word (Word32)
 import Foreign.C.String (CString, peekCString)
 import Foreign.C.Types (CDouble(..), CChar(..), CInt(..), CUInt(..))
-import Foreign.Marshal.Array (pokeArray)
+import Foreign.Marshal.Array (pokeArray, peekArray)
 import Foreign.Ptr
 import Foreign.StablePtr
 import Foreign.Storable
@@ -57,6 +58,7 @@ foreign export ccall "hs_b2f_math_get_model_count" b2f_math_get_model_count :: I
 foreign export ccall "hs_b2f_math_prime_models" b2f_math_prime_models :: IO ()
 foreign export ccall "hs_b2f_math_get_model_name" b2f_math_get_model_name :: Word32 -> Ptr CChar -> Word32 -> IO Int32
 foreign export ccall "hs_b2f_math_get_wing_shape" b2f_math_get_wing_shape :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32
+foreign export ccall "hs_b2f_math_get_wing_membrane" b2f_math_get_wing_membrane :: Ptr () -> Word32 -> Ptr () -> Ptr () -> Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_propulsion" b2f_math_set_propulsion :: Ptr () -> Word32 -> Ptr () -> Double -> Double -> Double -> IO Int32
 foreign export ccall "hs_b2f_math_get_gearbox_elevons" b2f_math_get_gearbox_elevons :: Ptr () -> Ptr () -> IO Int32
 foreign export ccall "hs_b2f_math_set_vtail_mix" b2f_math_set_vtail_mix :: Ptr () -> Double -> Double -> Double -> IO Int32
@@ -686,6 +688,54 @@ b2f_math_get_wing_shape contextPointer capacity leftPointer rightPointer
         write leftPointer left
         write rightPointer right
         pure (fromIntegral n)
+    failure :: SomeException -> IO Int32
+    failure _ = pure 0
+
+-- | 2D point-to-point tension membrane shape (the "multipoint membrane").
+--
+-- Returns, per wing, a chordwise x spanwise grid of membrane deflections [m]
+-- (row-major: index = span*membraneChordPts + chord) solved by relaxing a
+-- tensioned sheet toward the aero targets (bend/twist/camber) plus the
+-- leg-driven reflex. Unlike the reduced-order 1D strip shape, this couples
+-- every point to its neighbours, so the reflex hinge diffuses smoothly and
+-- camber builds as a natural arch with no crease.
+b2f_math_get_wing_membrane :: Ptr () -> Word32 -> Ptr () -> Ptr () -> Ptr () -> Ptr () -> IO Int32
+b2f_math_get_wing_membrane contextPointer capacity leftPointer rightPointer leftReflexPtr rightReflexPtr
+  | contextPointer == nullPtr || leftPointer == nullPtr || rightPointer == nullPtr = pure 0
+  | otherwise = run `catch` failure
+  where
+    run = do
+      contextRef <- deRefStablePtr (castPtrToStablePtr contextPointer :: StablePtr (IORef FwContext))
+      context <- readIORef contextRef
+      let state = fwcState context
+          n = length (fvLeftStrips state)
+          wp = wmWing (fwcModel context)
+          need = n * membraneChordPts
+      if capacity < fromIntegral need then pure 0 else do
+        lr <- if leftReflexPtr == nullPtr then pure (replicate n 0)
+              else map realToFrac <$> peekArray n (castPtr leftReflexPtr :: Ptr CDouble)
+        rr <- if rightReflexPtr == nullPtr then pure (replicate n 0)
+              else map realToFrac <$> peekArray n (castPtr rightReflexPtr :: Ptr CDouble)
+        let grid strips reflex =
+              let fracs = [ (fromIntegral i + 0.5) / fromIntegral n | i <- [0 .. n - 1] ]
+                  chords = map (shapeChord wp) fracs
+                  rootTwist0 = shapeTwistRad wp (head fracs) + stripTwistAero (head strips)
+                  rootBend = stripBendM (head strips)
+                  bend = map (\s -> stripBendM s - rootBend) strips
+                  twist = [ (shapeTwistRad wp (fracs !! i) + stripTwistAero (strips !! i)) - rootTwist0
+                          | i <- [0 .. n - 1] ]
+                  camber = map stripCamber strips
+              in solveMembrane chords bend twist camber reflex
+            left = grid (fvLeftStrips state) lr
+            right = grid (fvRightStrips state) rr
+            ok xs = length xs == need && all (\v -> not (isNaN v || isInfinite v)) xs
+            write pointer xs = sequence_
+              [ pokeElemOff (castPtr pointer :: Ptr CDouble) i (CDouble v) | (i, v) <- zip [0 ..] xs ]
+        if ok left && ok right then do
+          write leftPointer left
+          write rightPointer right
+          pure (fromIntegral n)
+        else pure 0
     failure :: SomeException -> IO Int32
     failure _ = pure 0
 b2f_math_get_wing_forces :: Ptr () -> Word32 -> Ptr () -> Ptr () -> IO Int32

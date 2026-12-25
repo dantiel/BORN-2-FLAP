@@ -1966,16 +1966,37 @@ for j, x in enumerate(range(-40000, 41000, 10000)):
     part('Wayfinding kiosk', (x + 480, -2900, 420), (55, 45, 240), 'Sterile')
     part('Kiosk face', (x + 480, -2875, 444), (44, 4, 135), 'Cloud', collision=False)
 # Modular apartment blocks replace the sterile warehouses behind the promenade.
-# The imported residential block (SM_ApartmentBlock, ~20.6 m square, ~16.7 m
-# tall) is placed at varied scale/rotation so the waterfront reads as a lived-in
-# neighbourhood rather than an industrial yard. The campus (repurposed hotel +
-# hangar) band stays clear of these blocks.
+# The BlenderKit block's parts are welded into one mesh (its columns and facade
+# run the full height), so each plot is composed from 1-2 whole blocks at varied
+# scale, rotation and facade tint instead of de-welding it — a lived-in mid-rise
+# neighbourhood of distinctly coloured buildings rather than one repeated 18 m
+# stamp. The campus (repurposed hotel + hangar) band stays clear.
 _apartment_mesh = u.load_asset('/Game/Shiomori/Meshes/SM_ApartmentBlock')
 if _apartment_mesh:
     _apt_b = _apartment_mesh.get_bounds()
-    _apt_base = _apt_b.origin.z - _apt_b.box_extent.z  # local z of the lowest point
+    _apt_base = _apt_b.origin.z - _apt_b.box_extent.z   # local z of lowest point
+    _apt_foot = 2.0 * max(_apt_b.box_extent.x, _apt_b.box_extent.y)
 
-    def place_apartment(label, x, y, ground_z, yaw, scale):
+    # Facade tints — flat PBR wall colours so each plot reads as a distinct
+    # building (and the street regains the colour it was missing).
+    _tint_specs = [
+        ('Cream', (0.88, 0.82, 0.68)),
+        ('Terra', (0.72, 0.45, 0.34)),
+        ('Sage',  (0.62, 0.70, 0.58)),
+        ('Slate', (0.55, 0.60, 0.68)),
+        ('Sand',  (0.76, 0.70, 0.58)),
+        ('Brick', (0.62, 0.36, 0.28)),
+    ]
+    _tints = [pbr_material('Apt_' + n, color=c, rough=0.6) for n, c in _tint_specs]
+
+    def _tint_facade(c, tint):
+        n = c.get_num_materials()
+        for i in range(n):
+            m = c.get_material(i)
+            if m and ('AptWall' in m.get_name() or 'AptConcrete' in m.get_name()):
+                c.set_material(i, tint)
+
+    def place_apartment(label, x, y, ground_z, yaw, scale, tint):
         global count
         a = u.EditorLevelLibrary.spawn_actor_from_class(
             u.StaticMeshActor, u.Vector(x, y, ground_z - _apt_base * scale),
@@ -1986,24 +2007,30 @@ if _apartment_mesh:
         c.set_static_mesh(_apartment_mesh)
         c.set_collision_profile_name('BlockAll')
         a.set_actor_scale3d(u.Vector(scale, scale, scale))
+        _tint_facade(c, tint)
         count += 1
         return a
 
-    for j, x in enumerate(range(-43000, 44000, 6500)):
+    slot = 0
+    for x in range(-44000, 44000, 7600):
         # The campus (repurposed hotel + hangar) replaces the west-side blocks;
         # skip that band so the bulky hotel stands clear of the apartments.
         if -37500 < x < -26500:
             continue
-        y = -8500 - rng.uniform(0, 2200)
-        scale = rng.uniform(0.85, 1.3)
-        yaw = 180.0 if j % 4 == 2 else 0.0
-        place_apartment('Modular apartment %02d' % j, x, y, 295.0, yaw, scale)
-        # A second, smaller block behind some slots keeps the row from reading
-        # as one repeated stamp.
-        if j % 3 == 0:
-            place_apartment('Modular apartment %02d annex' % j,
-                            x + rng.uniform(-1400, 1400), y - 3600, 295.0,
-                            rng.uniform(0.0, 360.0), scale * rng.uniform(0.7, 0.9))
+        y = -8500 - rng.uniform(0, 2000)
+        # Three height tiers keep the roofline from reading as one repeated row.
+        scale = rng.choice([rng.uniform(0.45, 0.55), rng.uniform(0.58, 0.68),
+                            rng.uniform(0.70, 0.78)])
+        yaw = 180.0 if slot % 2 == 0 else 0.0
+        tint = _tints[slot % len(_tints)]
+        place_apartment('Modular apartment %02d' % slot, x, y, 295.0, yaw, scale, tint)
+        # Every third plot widens into a pair of shoulder-to-shoulder blocks.
+        if slot % 3 == 0:
+            place_apartment('Modular apartment %02d annex' % slot,
+                            x + _apt_foot * scale, y - 2400 * scale, 295.0,
+                            yaw, scale * rng.uniform(0.75, 0.9),
+                            _tints[(slot + 1) % len(_tints)])
+        slot += 1
 else:
     u.log_warning('SHIOMORI_APARTMENTS: SM_ApartmentBlock missing; skipping apartment row')
 # Natural woodland hinterland between the fields and the distant mountains: a

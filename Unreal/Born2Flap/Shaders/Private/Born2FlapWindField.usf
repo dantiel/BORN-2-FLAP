@@ -51,6 +51,24 @@ float  WindObstacleDecay;          // draft decay height above rock (cm)
 float  WindObstacleShearLayer;     // surface-layer thickness for the shear profile (cm)
 float  WindObstacleShearStrength;  // 0..1 — horizontal wind reduction at the surface
 
+// Terrain coupling (Yunsha dune sea): the wind RECOGNISES the dune terrain —
+// it drafts up the stoss faces and down the lee slip faces, shears near the
+// sand, is blocked below it, and deflects horizontally around the crests. This
+// is the GPU analogue of the CPU potential-flow solve (FYunshaRippleSolver's
+// div(k grad phi)=0): the field now follows the SAME terrain-bent flow the
+// ripples already show, instead of a uniform 35-deg free stream.
+float  WindTerrainEnabled;        // 0 = off, 1 = on
+float2 WindTerrainOrigin;         // terrain heightmap world origin (cm)
+float2 WindTerrainExtent;         // terrain heightmap world span (cm)
+float  WindTerrainDecay;          // draft decay height above sand (cm)
+float  WindTerrainShearLayer;     // surface-layer thickness for the shear profile (cm)
+float  WindTerrainShearStrength;  // 0..1 — horizontal wind reduction at the sand
+float  WindTerrainDeflect;        // 0..1 — horizontal wrap-around strength
+float  WindSurfaceBake;           // 0 = off, 1 = evaluate wind AT the terrain surface
+float  WindSurfaceOffset;         // cm — surface-bake samples this far above the sand
+Texture2D WindTerrainHeight;      // R32F heightfield (world cm)
+SamplerState WindTerrainHeightSampler;
+
 // Self-contained base wind (the field is THE authority — no CPU sampler feed).
 float  WindHeading;         // prevailing heading (radians, 0 = +X)
 float  WindWander;          // directional wander amplitude (radians)
@@ -237,10 +255,45 @@ float IslandRockHeight(float2 P, out float2 Grad)
     return H;
 }
 
+// ---------------------------------------------------------------------------
+// Terrain heightfield sampling — the baked GroundHeight field (R32F, world cm)
+// so the GPU wind sees the exact dune geometry the game collision/flight use.
+// ---------------------------------------------------------------------------
+float TerrainHeightAt(float2 P)
+{
+    float2 uv = (P - WindTerrainOrigin) / WindTerrainExtent;
+    return WindTerrainHeight.SampleLevel(WindTerrainHeightSampler, uv, 0.0).r;
+}
+
+// Height (cm) plus its horizontal gradient (cm/cm) via central differences.
+float TerrainHeightAndGrad(float2 P, out float2 GradH)
+{
+    const float E = 150.0; // world-cm step for the central-difference slope
+    float Hx0 = TerrainHeightAt(P - float2(E, 0.0));
+    float Hx1 = TerrainHeightAt(P + float2(E, 0.0));
+    float Hy0 = TerrainHeightAt(P - float2(0.0, E));
+    float Hy1 = TerrainHeightAt(P + float2(0.0, E));
+    GradH = float2(Hx1 - Hx0, Hy1 - Hy0) / (2.0 * E);
+    return TerrainHeightAt(P);
+}
+
 [numthreads(4,4,4)]
 void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
 {
+    // Bounds check: the bake uses thin (Size.Z=1) volumes but the 4x4x4 group
+    // always launches 4 Z threads, so clip out-of-range voxels before the
+    // RWTexture3D/RWTexture2D writes (those are undefined for OOB UAV stores).
+    if (any(DTid >= WindFieldSize))
+        return;
+
     float3 world = WindFieldOrigin + (float3(DTid) + 0.5) * WindFieldCellSize;
+
+    // Surface-bake mode: re-anchor the sample AT the terrain surface so the
+    // baked wind is the wind the sand actually feels (not a fixed mid-height
+    // slice). The curl-noise/thermal/draft terms then all evaluate at the
+    // correct height-above-dune, giving a true surface wind per horizontal cell.
+    if (WindSurfaceBake > 0.5 && WindTerrainEnabled > 0.5)
+        world.z = TerrainHeightAt(world.xy) + WindSurfaceOffset;
 
     // Two octaves of time-advected turbulence: a large eddy scale + fine detail.
     float3 p = world * 0.03;
@@ -317,12 +370,56 @@ void WindFieldCS(uint3 DTid : SV_DispatchThreadID)
         rockBlock = lerp(0.06, 1.0, smoothstep(-300.0, 300.0, HeightAbove));
     }
 
-    wind.xy *= shear * rockShear * rockBlock;
-    wind.z += wWave + wRock;
+    float wTerrain = 0.0;      // terrain-induced vertical draft (m/s)
+    float terrainShear = 1.0;  // terrain surface horizontal-wind multiplier
+    float terrainBlock = 1.0;  // below-terrain damping
 
-    WindFieldOutput[DTid] = float4(wind, length(turbulence) + abs(wWave) + abs(wRock));
+    if (WindTerrainEnabled > 0.5)
+    {
+        float2 GradH;
+        float H = TerrainHeightAndGrad(world.xy, GradH);
+        float HeightAbove = world.z - H;
+        float Above = saturate(sign(HeightAbove + 1.0));
+
+        // No-penetration: the horizontal wind rides the dune slope into a
+        // vertical draft (upwind stoss up, leeward slip face down), decaying
+        // upward — the exact analogue of the wave/rock slope coupling.
+        float wSurface = dot(GradH, wind.xy);
+        wTerrain = wSurface * exp(-max(HeightAbove, 0.0) / max(WindTerrainDecay, 1.0)) * Above;
+
+        // Surface shear: horizontal wind slowed by friction near the sand.
+        terrainShear = lerp(WindTerrainShearStrength, 1.0,
+            saturate(max(HeightAbove, 0.0) / max(WindTerrainShearLayer, 1.0)));
+
+        // Interior: solid dune damps the field almost fully, with a smoothstep
+        // so the boundary stays continuous rather than a hard clip.
+        terrainBlock = lerp(0.06, 1.0, smoothstep(-300.0, 300.0, HeightAbove));
+
+        // Horizontal wrap-around: near the surface the wind steers toward the
+        // terrain isocontours (around the crests) instead of punching through,
+        // the GPU analogue of the CPU potential-flow solve. Magnitude-preserving
+        // so only the DIRECTION bends, matching how real erg wind flows around
+        // barchan horns and slips down the lee.
+        float slope = length(GradH);
+        if (slope > 1e-4 && WindTerrainDeflect > 0.0)
+        {
+            float2 slopeDir = GradH / slope;
+            float2 tangent = float2(-slopeDir.y, slopeDir.x);
+            if (dot(tangent, wind.xy) < 0.0) tangent = -tangent;
+            float nearSurface = exp(-max(HeightAbove, 0.0) / max(WindTerrainDecay, 1.0));
+            float deflect = WindTerrainDeflect * nearSurface * saturate(slope * 3.0);
+            float2 windDir = normalize(wind.xy + float2(1e-6, 1e-6));
+            float2 steered = normalize(lerp(windDir, tangent, deflect));
+            wind.xy = steered * length(wind.xy);
+        }
+    }
+
+    wind.xy *= shear * rockShear * rockBlock * terrainShear * terrainBlock;
+    wind.z += wWave + wRock + wTerrain;
+
+    WindFieldOutput[DTid] = float4(wind, length(turbulence) + abs(wWave) + abs(wRock) + abs(wTerrain));
 
     // Flattened 2D copy for the CPU readback: uv.x = x + X*y (0..X*Y-1), uv.y = z.
     WindFieldOutput2D[uint2(DTid.x + WindFieldSize.x * DTid.y, DTid.z)] =
-        float4(wind, length(turbulence) + abs(wWave) + abs(wRock));
+        float4(wind, length(turbulence) + abs(wWave) + abs(wRock) + abs(wTerrain));
 }

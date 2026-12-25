@@ -75,6 +75,48 @@ degrees. The prescribed 1 m/s sideslip regression still gives a 0.031 rad/s
 roll-rate increment per step against its 0.050 rad/s threshold. The separate
 2 Hz, 10-degree flap reference still differs in thrust sign at 8 m/s.
 
+### Gearbox Kestrel split tail
+
+Models 8 and 9 use the mesh root at body X = -0.209 m. Each side runs
+0.217 m aft. The elevon starts halfway back. Its pitch hinge follows the
+cant of that side. Half-widths at the root, hinge and trailing edge are
+0.035, 0.0875 and 0.140 m. Two chord bands and two span cells on each
+fixed and moving panel give 16 area-weighted patches. F5 reads the points
+and forces used by the implicit solve. Each patch samples its own wake
+and rotational airflow. The stabiliser follows the fixed mesh and mounting
+trim enters the moving elevon.
+
+Positive differential raises left incidence. Right yaw needs a leftward
+tail force. The rudder mix changes sign through zero cant. In forward
+attached flow a yaw command therefore banks into the turn on an anhedral
+tail and initially banks away on a dihedral tail. Subsequent wing loads
+determine the bank of the aircraft. Body attitude alone cannot reverse
+these local control conventions.
+
+The math-properties regression checks both yaw directions at +/-35 degrees
+cant, 8 m/s forward speed, three body bank angles and a -7 degree gearbox
+stroke-centre setting. The powered Unreal turn fixture tests trajectory
+separately. Model 8 turned correctly both ways at 25% yaw and 55% power,
+but exceeded 90 degrees mean bank. Model 9 missed the three-second lateral
+travel threshold for both cant signs on its saved tune.
+
+On the gearbox inverted V, yaw requests full differential elevon travel at
+30 degrees of downward cant, fading to zero as the tail flattens. Each
+patch contributes added-air inertia along its deflected normal at its own
+lever arm from the CG. The geometry therefore affects roll and yaw during
+acceleration as well as the steady aerodynamic moment.
+
+On the December 25 model 9 setup (tail cant -39 degrees, 49-degree stroke
+amplitude), test both yaw directions at 8 m/s, 55% throttle, 25% yaw
+and zero roll input. With -4 degrees elevon trim, the -3 degree wing
+stroke centre gave 15.1 m of lateral travel into either turn after three
+seconds of steering. At -7 degrees it gave 10.0 m each way. Check attitude
+and altitude alongside track: the -3 degree case climbed from 30 m to
+about 62 m and the -7 degree case averaged 89 degrees of bank. The
+power-off -7 degree case reached the ground. At the original +7.9 degree
+wing centre the same -4 degree trim gave adverse mean bank. Treat the
+trim and stroke centre as a tested pair.
+
 ## Reference frames
 
 | Frame | Definition |

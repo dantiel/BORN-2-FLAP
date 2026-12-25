@@ -278,7 +278,7 @@ FORCEINLINE B2F_TuningConfig MakeTuning(double ServoSpeed, double StallTorque, d
 static const FModelSpec ModelSpecs[ModelCount] =
 {
     // Name                        Tuning                                                    CG    Prof Motor Ratio Amp  Dih  Elevon
-    { TEXT("RAVENCROW"),            MakeTuning(857, 1.8,   32, -2.3, -4, 50, 50, 4,   0, 0.086), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
+    { TEXT("RAVENCROW"),            MakeTuning(857, 1.8,   32, -2.3, -4, 50, 50, 4,   0, 0.065), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
     { TEXT("PROTOTYPE"),            MakeTuning(857, 1.332, 32, -2.3, -4, 45, 50, 4,   0, 0.036), 0.f, 3, 1,  8.f, 30.f, 0.f, -32.f },
     { TEXT("COMMON KESTREL"),       MakeTuning(857, 1.332, 32, -7.5, -4, 50, 50, 4,   0, 0.050), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },
     { TEXT("NEON TURTLE"),          MakeTuning(857, 1.332, 32, -2.3, -4, 50, 50, 4,   0, 0.050), 0.f, 0, 1,  8.f, 30.f, 0.f, -32.f },

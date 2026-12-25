@@ -523,21 +523,43 @@ void ABorn2FlapFlightPawn::UpdateArthur(float Dt)
     const float LegLengthCm = 135.f;
     const float LeftReflex  = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch + LegRoll));
     const float RightReflex = -LegLengthCm * FMath::Sin(FMath::DegreesToRadians(LegPitch - LegRoll));
-    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  &ArthurLeftWingWeight,  LeftReflex,  bHaveShape ? LeftShape  : nullptr);
-    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, &ArthurRightWingWeight, RightReflex, bHaveShape ? RightShape : nullptr);
-    // The arm foam pads ride the leading-edge spar, so they follow the SAME
-    // aeroelastic bend + twist as the membrane but carry no leg-reflex term.
-    UpdateArthurWingReflex(ArthurLeftArmFoam,  ArthurLeftArmFoamData,  nullptr, 0.f, bHaveShape ? LeftShape  : nullptr);
-    UpdateArthurWingReflex(ArthurRightArmFoam, ArthurRightArmFoamData, nullptr, 0.f, bHaveShape ? RightShape : nullptr);
+    // Leg reflex is an INBOARD (root -> waist) hind-edge flap: weight it by the
+    // inboard reflex fade (1 at root -> 0 at the 90 cm waist), per solver station.
+    auto InboardReflexFrac = [](float SpanFrac)
+    {
+        const float t = FMath::Clamp(1.0f - SpanFrac / 0.40f, 0.f, 1.f);  // 0.40 = 90/225 waist
+        return t * t * (3.f - 2.f * t);
+    };
+    double LeftReflexM[B2F_WING_STATIONS] = {};
+    double RightReflexM[B2F_WING_STATIONS] = {};
+    for (int32 I = 0; I < B2F_WING_STATIONS; ++I)
+    {
+        const float SpanFrac = (float(I) + 0.5f) / float(B2F_WING_STATIONS);
+        const float W = InboardReflexFrac(SpanFrac);
+        LeftReflexM[I]  = (double(LeftReflex)  / 100.0) * W;
+        RightReflexM[I] = (double(RightReflex) / 100.0) * W;
+    }
+    // 2D point-to-point tension membrane: one smooth chord x span deflection grid
+    // per wing, solved in the Haskell core (the "multipoint membrane").
+    constexpr int32 MembraneN = B2F_MEMBRANE_CHORD * B2F_WING_STATIONS;
+    double LeftGrid[MembraneN] = {};
+    double RightGrid[MembraneN] = {};
+    const bool bHaveMembrane = MathBridge
+        && MathBridge->ReadWingMembrane(LeftGrid, RightGrid, LeftReflexM, RightReflexM);
+    const double* LeftMembrane = bHaveMembrane ? LeftGrid : nullptr;
+    const double* RightMembrane = bHaveMembrane ? RightGrid : nullptr;
+    UpdateArthurWingReflex(ArthurLeftWing,  ArthurLeftWingData,  LeftMembrane,  bHaveShape ? LeftShape  : nullptr);
+    UpdateArthurWingReflex(ArthurRightWing, ArthurRightWingData, RightMembrane, bHaveShape ? RightShape : nullptr);
+    // The arm foam pads ride the leading-edge spar; they follow the same membrane
+    // (their vertices sit at the LE, where the waist-hinged reflex is zero anyway).
+    UpdateArthurWingReflex(ArthurLeftArmFoam,  ArthurLeftArmFoamData,  LeftMembrane,  bHaveShape ? LeftShape  : nullptr);
+    UpdateArthurWingReflex(ArthurRightArmFoam, ArthurRightArmFoamData, RightMembrane, bHaveShape ? RightShape : nullptr);
 }
 
 void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
-                                                  const TArray<float>* Weight, float TotalReflexCm,
-                                                  const B2F_WingSection* Shape)
+                                                  const double* MembraneGrid, const B2F_WingSection* Shape)
 {
     if (!Mesh)
-        return;
-    if (Weight && Weight->Num() != Data.Positions.Num())
         return;
     // Arthurdactylus half-span in mesh cm (must match BuildArthur's ArthurHalfSpanCm).
     const float HalfSpanCm = 225.0f;
@@ -560,6 +582,22 @@ void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh
                     + (2.0 * P0 - 5.0 * P1 + 4.0 * P2 - P3) * T2
                     + (3.0 * P1 - P0 - 3.0 * P2 + P3) * T3);
     };
+    // Bilinear sample of the 9 x 16 membrane grid [m], row-major span outer.
+    auto SampleMembrane = [](const double* Grid, double SpanFrac, double ChordFrac) -> double
+    {
+        constexpr int32 NC = B2F_MEMBRANE_CHORD;
+        constexpr int32 NS = B2F_WING_STATIONS;
+        const double sy = FMath::Clamp(SpanFrac * double(NS - 1), 0.0, double(NS - 1));
+        const double sx = FMath::Clamp(ChordFrac * double(NC - 1), 0.0, double(NC - 1));
+        const int32 i0 = FMath::FloorToInt(sy), i1 = FMath::Min(i0 + 1, NS - 1);
+        const int32 j0 = FMath::FloorToInt(sx), j1 = FMath::Min(j0 + 1, NC - 1);
+        const double ty = sy - double(i0), tx = sx - double(j0);
+        const double z00 = Grid[i0 * NC + j0], z01 = Grid[i0 * NC + j1];
+        const double z10 = Grid[i1 * NC + j0], z11 = Grid[i1 * NC + j1];
+        const double z0 = z00 + (z01 - z00) * tx;
+        const double z1 = z10 + (z11 - z10) * tx;
+        return z0 + (z1 - z0) * ty;
+    };
     const double RootGeo = Shape ? Shape[0].twist_geo_rad : 0.0;
     const double RootElastic = Shape ? Shape[0].twist_elastic_rad : 0.0;
     const double RootSpanFrac = Shape ? FMath::Max(Shape[0].span_fraction, 1e-9) : 1e-3;
@@ -568,33 +606,31 @@ void ABorn2FlapFlightPawn::UpdateArthurWingReflex(UProceduralMeshComponent* Mesh
     {
         const FVector P = Data.Positions[I];
         const double V = FMath::Clamp(double(FMath::Abs(P.Y)) / double(HalfSpanCm), 0.0, 1.0);
-        double Theta = 0.0, BendCm = 0.0;
-        if (Shape)
+        double Zcm = 0.0;
+        if (MembraneGrid)
+        {
+            // Local chord (m) at this span normalises the chordwise grid axis so
+            // the LE->TE mapping follows the planform (chord varies along span).
+            const double LocalChordM = Shape ? SampleField(&B2F_WingSection::chord_m, V) : 0.78;
+            const double ChordFrac = LocalChordM > 1e-3
+                ? FMath::Clamp(-double(P.X) / (LocalChordM * 100.0), 0.0, 1.0) : 0.0;
+            Zcm = SampleMembrane(MembraneGrid, V, ChordFrac) * 100.0;  // m -> cm
+        }
+        else if (Shape)
         {
             const double Geo  = SampleField(&B2F_WingSection::twist_geo_rad, V) - RootGeo;
             const double Elas = SampleField(&B2F_WingSection::twist_elastic_rad, V) - RootElastic;
-            // Taut (inelastic) membrane: the twist manifests as WASHOUT, not a rigid
-            // chord rotation. Past ~90 deg the chord would fold over the leading edge
-            // (the crescent-tip crease), so clamp to a fold-safe band. The physics
-            // value is still carried for the aerodynamics; this is visual only.
-            Theta = FMath::Clamp(Geo + Elas, -1.2, 1.2);
+            const double Theta = FMath::Clamp(Geo + Elas, -1.2, 1.2);
             const double RootRamp = FMath::Clamp(V / RootSpanFrac, 0.0, 1.0);
-            BendCm = SampleField(&B2F_WingSection::bend_m, V) * 100.0 * RootRamp;  // m -> cm
+            const double BendCm = SampleField(&B2F_WingSection::bend_m, V) * 100.0 * RootRamp;
+            const double WaistX = -33.0;
+            const double ChordW = FMath::Clamp((-P.X - 33.0) / 33.0, 0.0, 1.0);
+            const double Th = Theta * ChordW;
+            const double S = FMath::Sin(Th), C = FMath::Cos(Th);
+            Positions[I].X = float(WaistX + (P.X - WaistX) * C - P.Z * S);
+            Zcm = float((P.X - WaistX) * S + P.Z * C + BendCm);
         }
-        // Reflex/twist is a HINGE at the WAIST (mid root chord, X = -33 cm where
-        // the legs begin), NOT a chordwise twist from the leading edge. The arm
-        // (leading edge -> waist) is the rigid, unmovable strut held by the body;
-        // only the hind edge aft of the waist rotates about the waist crease. We
-        // weight the rotation by the chord fraction (0 at the waist -> 1 at the
-        // trailing edge) and pivot the rotation AT the waist, so the LE->waist
-        // region stays put and the membrane is free to curve/camber naturally.
-        const double WaistX = -33.0;   // waist hinge (mid root chord)
-        const double ChordW = FMath::Clamp((-P.X - 33.0) / 33.0, 0.0, 1.0);
-        const double Th = Theta * ChordW;
-        const double S = FMath::Sin(Th), C = FMath::Cos(Th);
-        const float ReflexTerm = Weight ? (TotalReflexCm * (*Weight)[I]) : 0.f;
-        Positions[I].X = float(WaistX + (P.X - WaistX) * C - P.Z * S);
-        Positions[I].Z = float((P.X - WaistX) * S + P.Z * C + BendCm + ReflexTerm);
+        Positions[I].Z = float(P.Z + Zcm);
     }
 
     // Recompute per-triangle normals, preserving each face's front/back sign
@@ -3385,14 +3421,23 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
             }
             if (!FMath::IsNearlyZero(Turn))
                 PilotFacingYaw += Turn * TurnRate * Dt;
-            // Walk basis: in bird-follow mode W/S/Q/E move relative to the bird's
-            // current position (W toward the bird, S away, Q/E sideways), matching
-            // the avatar's bird-facing body. Otherwise the pilot walks along their
-            // own A/D-turned facing, not the camera's.
+            // Walk basis: in actor first-person view (bGroundView) W/S/Q/E move
+            // relative to the VIEWPORT (camera forward), so the pilot walks where
+            // they look regardless of the bird or their A/D-turned facing.
+            // Otherwise bird-follow mode moves relative to the bird's position
+            // (W toward the bird, S away, Q/E sideways); the free pilot walks
+            // along their own A/D-turned facing.
             if (!bFpvAirView)
             {
                 float WalkBasisYaw = PilotFacingYaw;
-                if (bAutoFollowBird && !bBirdHeld && !bBirdCarried)
+                if (bGroundView && GroundCamera)
+                {
+                    FVector CamFwd = GroundCamera->GetForwardVector();
+                    CamFwd.Z = 0.f;
+                    if (!CamFwd.IsNearlyZero())
+                        WalkBasisYaw = CamFwd.Rotation().Yaw;
+                }
+                else if (bAutoFollowBird && !bBirdHeld && !bBirdCarried)
                 {
                     FVector ToBird = Body->GetComponentLocation() - GroundAnchor;
                     ToBird.Z = 0.f;
@@ -4752,7 +4797,14 @@ void ABorn2FlapFlightPawn::Tick(float DeltaSeconds)
                     TailMomentWorld += WorldVector(Patch.moment_nm)-FVector::CrossProduct(CgArmWorld,PatchForce);
                     const FVector LocalFlow(Patch.air_velocity_m_s[0],Patch.air_velocity_m_s[1],Patch.air_velocity_m_s[2]);
                     const FVector LocalNormal(Patch.normal[0],Patch.normal[1],Patch.normal[2]);
-                    const double Alpha=FMath::Atan2(-FVector::DotProduct(LocalFlow,LocalNormal),FVector::DotProduct(LocalFlow,TailChord));
+                    FVector LocalChord = TailChord;
+                    if (BirdModel == 8 || BirdModel == 9)
+                    {
+                        const double Cant = FMath::DegreesToRadians(double(GearboxElevonAngleDeg));
+                        const FVector Span(0, FMath::Cos(Cant), FMath::Sign(Patch.position_m[1]) * FMath::Sin(Cant));
+                        LocalChord = FVector::CrossProduct(Span, LocalNormal);
+                    }
+                    const double Alpha=FMath::Atan2(-FVector::DotProduct(LocalFlow,LocalNormal),FVector::DotProduct(LocalFlow,LocalChord));
                     AlphaSin+=FMath::Sin(Alpha); AlphaCos+=FMath::Cos(Alpha);
                     NormalForce+=FVector::DotProduct(PatchForce,WorldVector(Patch.normal));
                     DrawDebugPoint(GetWorld(), PatchOrigin, 3.f, FColor::White, false, 0, 1);

@@ -1079,6 +1079,24 @@ for name, seconds in [('DesertWind', 12), ('WindHarp', 12), ('TempleBell', 6)]:
     sound.set_editor_property('looping', name != 'TempleBell')
     E.save_loaded_asset(sound)
 
+def apply_post_process():
+    """Unbound post-process volume (mirrors create_yunsha_map.py). Yunsha's
+    high-albedo sand plus an 80 klx sun drive the default histogram auto-exposure
+    dark, crushing the sky to near-black while the Lumen/SkyLight ambient reads
+    far too hot. Lock exposure to a fixed value so the sky stays bright; ambient
+    is reined in by the reduced SkyLight intensity above. UE5.9 property names."""
+    vol = u.EditorLevelLibrary.spawn_actor_from_class(u.PostProcessVolume, u.Vector(0, 0, 0))
+    vol.set_actor_label('Yunsha PostProcess')
+    vol.set_editor_property('unbound', True)
+    s = vol.settings
+    for k, v in (('auto_exposure_min_brightness', 0.5), ('auto_exposure_max_brightness', 0.5)):
+        try: s.set_editor_property(k, v)
+        except Exception: pass
+    try: s.set_editor_property('reflection_method', u.ReflectionMethod.RM_LUMEN)
+    except Exception: pass
+    try: vol.set_editor_property('settings', s)
+    except Exception as e: u.log_warning('Yunsha post-process settings failed: ' + str(e))
+
 sun = u.EditorLevelLibrary.spawn_actor_from_class(u.DirectionalLight, u.Vector(0, 0, 80000), u.Rotator(pitch=-25, yaw=-75))
 sun.light_component.set_mobility(u.ComponentMobility.MOVABLE)
 sun.light_component.set_intensity(80000)
@@ -1089,11 +1107,12 @@ sky.light_component.set_mobility(u.ComponentMobility.MOVABLE)
 # natural shade, not pitch black (a non-real-time movable skylight has no
 # baked cubemap under force_no_precomputed_lighting -> zero ambient bounce).
 sky.light_component.set_editor_property('real_time_capture', True)
-sky.light_component.set_intensity(1.)
+sky.light_component.set_intensity(0.5)
 u.EditorLevelLibrary.spawn_actor_from_class(u.SkyAtmosphere, u.Vector())
 fog = u.EditorLevelLibrary.spawn_actor_from_class(u.ExponentialHeightFog, u.Vector())
 fog.component.set_editor_property('fog_density', .0018)
 yunsha_sky_material()
+apply_post_process()
 views = [((33000, -85000, 33000), (3000, -50000, 1800)), ((-22000, -70000, 10000), (-43000, -55000, 8000)),
          ((24000, 18000, 17000), (4500, 14000, 7000)), ((45000, 17000, 48000), (-16000, 39000, 23000)),
          ((-16000, 116000, 65000), (-6500, 126000, 63000)), ((17000, -69000, 2000), (13000, -49000, 1800)),

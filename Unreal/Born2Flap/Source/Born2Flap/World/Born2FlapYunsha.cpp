@@ -1,6 +1,7 @@
 #include "World/Born2FlapYunsha.h"
 #include "Game/Born2FlapGameMode.h"
 #include "Rendering/Born2FlapGraphics.h"
+#include "Rendering/Born2FlapWindField.h"
 #include "Flight/Born2FlapFlightPawn.h"
 #include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -59,45 +60,60 @@ bool ABorn2FlapYunsha::SpringContains(double X,double Y)
 }
 double ABorn2FlapYunsha::GroundHeight(double X,double Y)
 {
-    // Dense chaotic dune sea over broad wind-planed sand. Every crest runs
-    // cross-wind at the level's prevailing heading (35 deg -- the SAME heading
-    // the GPU wind field, flight physics and foliage sway use), so the sand is
-    // sculpted by the wind you actually fly through. Smooth aperiodic base
-    // relief at 55m, 150m and 420m scales stays; the 5m mesh resolves the small.
-    const double WX=X+6500*FMath::PerlinNoise2D(FVector2D(X/53000.+17,Y/53000.-9));
-    const double WY=Y+6500*FMath::PerlinNoise2D(FVector2D(X/53000.-31,Y/53000.+23));
-    double Height=500+780*FMath::PerlinNoise2D(FVector2D(WX/42000.,WY/42000.))
-        +330*FMath::PerlinNoise2D(FVector2D(WX/15000.+43,WY/15000.-17))
-        +90*FMath::PerlinNoise2D(FVector2D(WX/5500.-11,WY/5500.+29));
-    // Crescent (barchan) dune field. Each dune's size / height / phase is set by
-    // the logistic map x' = 3.91*x*(1-x): r=3.91 is chaotic, so a one-cell offset
-    // yields an unrelated orbit (the butterfly effect) and the field never repeats.
-    // Dunes sit on a regular lattice, so a query only sums the 3x3 surrounding
-    // cells (constant cost) instead of the whole field.
+    // Superimposed barchanoid dune sea sculpted by the level's prevailing wind
+    // (35 deg -- the SAME heading the GPU wind field, flight physics and foliage
+    // sway use), so the sand is shaped by the wind you actually fly through.
+    // Several octaves of wind-aligned dunes overlap like real erg "surf":
+    // mega-barchans carry large dunes on their stoss slopes, those carry medium,
+    // those small, those micro-ridges -- every scale from ~9 m ripples to ~420 m
+    // compound barchans is present, so small ornithopters can ride the small
+    // ridges' updraft instead of only the giant crests. Each dune has a gentle
+    // windward (stoss) ramp and a steep lee slip face (repose angle) with
+    // trailing horns on the larger dunes. The old broad Perlin "hills" are gone:
+    // the base is a low, wind-planed plain, so dunes read as dunes, not hills.
     const double WHdg=FMath::DegreesToRadians(35.0);
     const double WDX=FMath::Cos(WHdg),WDY=FMath::Sin(WHdg);
     const double Along =X*WDX+Y*WDY;    // downwind distance (the wind's own axis)
     const double Across=-X*WDY+Y*WDX;   // crosswind distance (perpendicular)
-    const double Cell=52000.0;        // ~520m spacing -> a continuous sea
-    const int32 Ci=(int32)FMath::Floor(Along/Cell);
-    const int32 Cj=(int32)FMath::Floor(Across/Cell);
-    for(int32 di=-1;di<=1;++di)
-    for(int32 dj=-1;dj<=1;++dj)
+    const double WX=X+9000*FMath::PerlinNoise2D(FVector2D(X/38000.+11,Y/38000.-7));
+    const double WY=Y+9000*FMath::PerlinNoise2D(FVector2D(X/38000.-19,Y/38000.+13));
+    double Height=400
+        +200*FMath::PerlinNoise2D(FVector2D(WX/56000.,WY/56000.))
+        +60*FMath::PerlinNoise2D(FVector2D(WX/21000.+41,WY/21000.-23));
+    // Octave = (lattice spacing, stoss run, crosswidth, crest height, horn bow
+    // strength, hash salt). Spacing ~1.3x the stoss run so consecutive dunes'
+    // stoss and lee faces overlap into a continuous sea. Geometric ratio ~2.6.
+    static const struct { double Cell,L,W,H,Bow,Salt; } O[5]={
+        { 54000., 42000., 30000., 2400., 0.85, 0.0}, // mega-barchan ~420m, ~24m
+        { 21000., 16000., 11500.,  800., 0.65, 7.3}, // large dune   ~160m, ~8m
+        {  8000.,  6200.,  4500.,  300., 0.50, 3.1}, // medium dune   ~62m, ~3m
+        {  3100.,  2400.,  1700.,  115., 0.30, 9.7}, // small dune    ~24m, ~1.2m
+        {  1250.,   950.,   720.,   42., 0.15, 5.5}, // micro-ridge    ~9m, ~0.4m
+    };
+    for(const auto& D:O)
     {
-        const int32 i=Ci+di,j=Cj+dj;
-        double c=FMath::Frac(FMath::Sin((i+1)*127.1+(j+1)*311.7)*43758.5453);
-        for(int k=0;k<6;k++) c=3.91*c*(1.0-c);
-        const double ca=(i+.5+.7*(c-.5))*Cell;  // jittered centre, along-wind
-        const double cb=(j+.5+.7*(c-.5))*Cell;  // jittered centre, crosswind
-        const double da=Along-ca, db=Across-cb;
-        const double L=26000.+c*22000.;         // along-wind extent 260..480m
-        const double W=22000.+c*18000.;         // cross-wind extent 220..400m
-        const double H=1000.+c*1600.;           // crest height 10..26m
-        const double u=db/W;
-        const double bow=.55*W*(u*u-.35);       // crest bows downwind (horns trail)
-        const double g=(da-bow)/L;
-        const double asym=g<0.?FMath::Exp(-g*g):FMath::Exp(-g*g*3.2); // steep lee
-        Height+=H*asym*FMath::Exp(-FMath::Pow(u,6.0)*1.6);
+        const int32 Ci=(int32)FMath::Floor(Along/D.Cell);
+        const int32 Cj=(int32)FMath::Floor(Across/D.Cell);
+        for(int32 di=-1;di<=1;++di)
+        for(int32 dj=-1;dj<=1;++dj)
+        {
+            const int32 i=Ci+di,j=Cj+dj;
+            // Cheap aperiodic jitter so the dune sea never repeats; the salt
+            // decorrelates octaves (the old logistic-map orbit is dropped).
+            const double h1=FMath::Frac(FMath::Sin((double)i*127.1+(double)j*311.7+D.Salt)*43758.5453);
+            const double h2=FMath::Frac(FMath::Sin((double)i*269.5+(double)j*183.3+D.Salt*2.1)*24634.6345);
+            const double ca=(i+.5+.6*(h1-.5))*D.Cell;  // jittered centre, along-wind
+            const double cb=(j+.5+.6*(h2-.5))*D.Cell;  // jittered centre, crosswind
+            const double da=Along-ca, db=Across-cb;
+            const double u=db/D.W;                      // crosswind, ~-1..1 at toe
+            const double bow=D.Bow*D.W*(u*u-.30);       // crest bows downwind -> horns trail
+            const double g=da-bow;                      // cm from crest (+ = downwind/lee)
+            const double up=D.L;                        // stoss (windward) run
+            const double lee=FMath::Max(120.,D.H*1.5);  // slip-face run (~34 deg repose)
+            const double prof=g<0. ? FMath::Exp(-(g*g)/(up*up)) : 1.0-Smooth(0.,lee,g);
+            const double lat=FMath::Exp(-FMath::Pow(FMath::Abs(u),4.0)*2.2);
+            Height+=D.H*prof*lat;
+        }
     }
     const double Oasis=1-Smooth(1.,2.3,FMath::Sqrt(FMath::Square((X-4000)/23000)+FMath::Square((Y+50000)/19500)));
     Height=FMath::Lerp(Height,140.,Oasis);
@@ -133,6 +149,28 @@ double ABorn2FlapYunsha::GroundHeight(double X,double Y)
     }
 
     return Height;
+}
+TArray<FLinearColor> ABorn2FlapYunsha::BakeSurfaceWind(int32 Resolution,int32 TimeSamples,float TimeStep,float Speed,float Gust,float HeadingDeg)
+{
+    // The whole 6 km map, Z band centred on the dune field so the bake captures
+    // the surface-level wind. The generator averages several frames here and
+    // writes the result to a texture the sand material samples.
+    const FVector Origin(-300000.0,-180000.0,-8000.0);
+    const FVector Extent(600000.0,600000.0,16000.0);
+    // Bake the terrain heightfield so the GPU wind field RECOGNISES the dunes
+    // (the GPU analogue of the CPU potential-flow solve): the shader drafts,
+    // shears and deflects off the actual GroundHeight and the bake samples AT
+    // the sand surface, so the desert surface structure is authored from the
+    // wind the dunes actually feel — not a uniform 35-deg free stream.
+    Resolution=FMath::Min(Resolution,128);
+    TArray<float> HeightField;
+    HeightField.SetNum(Resolution*Resolution);
+    const double CX=(double)Extent.X/(double)Resolution;
+    const double CY=(double)Extent.Y/(double)Resolution;
+    for(int32 Y=0;Y<Resolution;++Y)
+        for(int32 X=0;X<Resolution;++X)
+            HeightField[Y*Resolution+X]=(float)GroundHeight(Origin.X+(X+0.5)*CX,Origin.Y+(Y+0.5)*CY);
+    return Born2FlapWindField::BakeSurfaceWind(Origin,Extent,Resolution,TimeSamples,TimeStep,Speed,Gust,FMath::DegreesToRadians(HeadingDeg),&HeightField);
 }
 FVector ABorn2FlapYunsha::SoaringWind(const FVector& P,double Time,const FBorn2FlapConditions& C,FVector Ambient)
 {

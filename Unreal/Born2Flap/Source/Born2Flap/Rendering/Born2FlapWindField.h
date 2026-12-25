@@ -12,6 +12,7 @@
 #include "CoreMinimal.h"
 #include "GlobalShader.h"
 #include "ShaderParameterStruct.h"
+#include "RHI.h"
 
 class FBorn2FlapWindFieldCS : public FGlobalShader
 {
@@ -46,6 +47,17 @@ class FBorn2FlapWindFieldCS : public FGlobalShader
         SHADER_PARAMETER(FUintVector3, WindFieldSize)
         SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float4>, WindFieldOutput)
         SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, WindFieldOutput2D)
+        SHADER_PARAMETER(float, WindTerrainEnabled)
+        SHADER_PARAMETER(FVector2f, WindTerrainOrigin)
+        SHADER_PARAMETER(FVector2f, WindTerrainExtent)
+        SHADER_PARAMETER(float, WindTerrainDecay)
+        SHADER_PARAMETER(float, WindTerrainShearLayer)
+        SHADER_PARAMETER(float, WindTerrainShearStrength)
+        SHADER_PARAMETER(float, WindTerrainDeflect)
+        SHADER_PARAMETER(float, WindSurfaceBake)
+        SHADER_PARAMETER(float, WindSurfaceOffset)
+        SHADER_PARAMETER_TEXTURE(Texture2D, WindTerrainHeight)
+        SHADER_PARAMETER_SAMPLER(SamplerState, WindTerrainHeightSampler)
     END_SHADER_PARAMETER_STRUCT()
 
     static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
@@ -104,6 +116,22 @@ namespace Born2FlapWindField
         float ObstacleDecay = 900.0f;           // cm — draft decay above rock
         float ObstacleShearLayer = 600.0f;      // cm — surface shear thickness
         float ObstacleShearStrength = 0.55f;    // 0..1 — wind reduction at rock
+
+        // Terrain coupling (Yunsha dune sea): the wind drafts/shears/deflects
+        // off the dune terrain exactly like the wave/rock coupling, using a
+        // baked GroundHeight heightfield. Enabled only when TerrainHeightRHI is
+        // bound (the generation-time surface bake); the runtime field keeps the
+        // CPU terrain samplers. bSurfaceBake re-anchors the bake AT the sand.
+        bool bTerrainCoupling = false;
+        FVector2D TerrainOrigin = FVector2D::ZeroVector;   // cm (map XY)
+        FVector2D TerrainExtent = FVector2D(600000.0);     // cm (map XY span)
+        float TerrainDecay = 900.0f;        // cm — draft decay above sand
+        float TerrainShearLayer = 600.0f;   // cm — surface shear thickness
+        float TerrainShearStrength = 0.55f; // 0..1 — wind reduction at sand
+        float TerrainDeflect = 0.5f;        // 0..1 — horizontal wrap-around
+        bool bSurfaceBake = false;
+        float SurfaceOffset = 60.0f;        // cm — bake height above the sand
+        FTextureRHIRef TerrainHeightRHI;    // transient heightfield (or null)
     };
 
     // Game-thread entry: recreate the volume target if its resolution changed
@@ -139,4 +167,15 @@ namespace Born2FlapWindField
 
     // Drop the cached volume (level teardown / no-field fallback).
     void Reset();
+
+    // Generation-time bake: run the GPU wind field over a horizontal grid at
+    // several time instants and return the time-averaged surface wind as a flat
+    // row-major array (Resolution*Resolution entries; R/G = horizontal wind m/s,
+    // B = horizontal magnitude m/s, A unused). The map generator writes this to
+    // a texture the sand material samples, so the desert surface structure is
+    // authored from the actual GPU wind the game flies through, averaged over
+    // multiple simulation frames ("run the wind a couple of times").
+    TArray<FLinearColor> BakeSurfaceWind(const FVector& Origin, const FVector& Extent, int32 Resolution,
+        int32 TimeSamples, float TimeStep, float Speed, float Gust, float HeadingRad,
+        const TArray<float>* HeightField = nullptr);
 }

@@ -75,6 +75,11 @@ ABorn2FlapWeather::ABorn2FlapWeather()
 }
 void ABorn2FlapWeather::Configure(const FString& InLevel,const FBorn2FlapConditions& InConditions)
 {
+    if (Level.IsEmpty())
+    {
+        AtmosphereRandom.GenerateNewSeed();
+        SkyPhase = AtmosphereRandom.FRandRange(0.f, 1000.f);
+    }
     Level=InLevel;
     Conditions=Born2FlapWeather::Validate(Level,InConditions);
     bApplied=false;
@@ -149,7 +154,7 @@ void ABorn2FlapWeather::Apply()
     // light back into the gorge, yet its clear low-humidity sky scatters little,
     // so the raw sky capture reads dim next to the blinding sun. A per-level
     // lift keeps the gorge floor out of pitch black without flattening the rest.
-    const float LevelAmbient=Level==TEXT("Yunsha") ? 2.2f : 1.0f;
+    const float LevelAmbient=Level==TEXT("Yunsha") ? 1.15f : 1.0f;
     bool bFogFound=false;
     int32 SunCount=0;
     for(TActorIterator<AActor> It(GetWorld());It;++It)
@@ -199,7 +204,7 @@ void ABorn2FlapWeather::Apply()
             // Lumen routes the skylight's GI (indirect) contribution through the
             // surface cache; a separate multiplier lifts that path so the sky's
             // own light + cloud/everything bounce actually reach shadowed ground.
-            Sky->SetIndirectLightingIntensity(D.Night ? 1.f : (Level==TEXT("Yunsha") ? 1.6f : 1.2f));
+            Sky->SetIndirectLightingIntensity(D.Night ? 1.f : (Level==TEXT("Yunsha") ? 1.3f : 1.2f));
             UE_LOG(LogTemp, Warning, TEXT("WEATHERDBG skylight-set %s int=%.1f"),
                 *Sky->GetOwner()->GetName(), SkyI);
         }
@@ -214,7 +219,7 @@ void ABorn2FlapWeather::Apply()
             // old .45/.52/.60 haze was still luminous enough that a distant temple
             // or ridge converged on a washed-out sheet. A darker blue-grey keeps
             // distance modelled (cooler, receding) instead of bleached.
-            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.05f,.08f,.15f) : (Level==TEXT("Yunsha") ? FLinearColor(.16f,.13f,.09f) : FLinearColor(.07f,.10f,.16f)));
+            Fog->SetFogInscatteringColor(D.Night ? FLinearColor(.05f,.08f,.15f) : (Level==TEXT("Yunsha") ? FLinearColor(.10f,.085f,.065f) : FLinearColor(.07f,.10f,.16f)));
             Fog->SetVolumetricFog(true);
             // No FogMaxOpacity cap: a cap freezes the fade at one opacity and reads
             // as a hard "threshold" band beyond which everything stays uniformly
@@ -247,16 +252,17 @@ void ABorn2FlapWeather::Apply()
             // starve the sky's warm horizon glow, so instead absorb the in-scatter
             // (raise MieAbsorption): far geometry recedes darker/hazier without
             // touching the sky or the close-up light.
-            Air->MieAbsorption=Air->MieAbsorption*4.0f;
+            Air->MieAbsorption=Air->MieAbsorption*(Level==TEXT("Yunsha")?6.0f:4.0f);
         }
         // The authored cloud props must not survive a clear-weather selection.
-        if(It->GetName().Contains(TEXT("Cloud")) && *It!=this)
+        if(It->GetName().Contains(TEXT("Cloud")) && *It!=this && !It->ActorHasTag(TEXT("YunshaCloud")))
             It->SetActorHiddenInGame(true);
     }
     if(!bFogFound)
     {
         auto* Fog=GetWorld()->SpawnActor<AExponentialHeightFog>();
         Fog->GetComponent()->SetFogDensity(W.Fog);
+        Fog->GetComponent()->SetVolumetricFog(true);
     }
     // Yunsha's standing cloud (the perpetual gorge mist, 空迷殿 the Source) thins in
     // the dry season and thickens under monsoon/mist. The map authored it as
@@ -270,7 +276,7 @@ void ABorn2FlapWeather::Apply()
         {
             if(!It->ActorHasTag(TEXT("YunshaCloud"))) continue;
             TInlineComponentArray<ULocalFogVolumeComponent*> Vols(*It);
-            for(auto* Vol:Vols) Vol->SetRadialFogExtinction(.018f*StandingMist);
+            for(auto* Vol:Vols) Vol->SetRadialFogExtinction(.65f*StandingMist);
         }
     }
     auto& S=PostProcess->Settings;
@@ -321,7 +327,7 @@ void ABorn2FlapWeather::Apply()
         // bright ground no longer forces auto-exposure to clamp the whole frame
         // dark) and the fog inscatter is darkened (so this lift no longer washes
         // the distance white). The mid-tone band still does the bulk of the work.
-        S.AutoExposureBias=(Level==TEXT("Yunsha")?0.7f:0.5f);
+        S.AutoExposureBias=(Level==TEXT("Yunsha")?0.6f:0.5f);
     }
     // TEMP DIAGNOSTIC (black-water): expose the adaptation window so the
     // live game log reveals where the histogram actually lands.
@@ -339,7 +345,7 @@ void ABorn2FlapWeather::Apply()
     // auto-exposure had to darken the whole frame — which is why the sky looked
     // too dark while the distance still blew out. A lower floor keeps the sky
     // bright and the temple interior balanced.
-    S.IndirectLightingIntensity=D.Night?3.4f:(Level==TEXT("Yunsha")?1.6f:1.2f);
+    S.IndirectLightingIntensity=D.Night?3.4f:(Level==TEXT("Yunsha")?1.3f:1.2f);
     // Lumen skylight leaking is a POST-PROCESS setting, not the r.Lumen.SkylightLeaking
     // CVar (that CVar does not exist — the graphics ladder writes a no-op). It is the
     // "sky light seeps into every occluded pocket" ambient floor: canyon walls, rock
@@ -347,7 +353,7 @@ void ABorn2FlapWeather::Apply()
     // to leak through the surface cache. Yunsha's gorge gets the largest leak; night
     // keeps a small one so moonlit moods stay dark.
     S.bOverride_LumenSkylightLeaking=true;
-    S.LumenSkylightLeaking=D.Night?0.005f:(Level==TEXT("Yunsha")?0.013f:0.009f);
+    S.LumenSkylightLeaking=D.Night?0.005f:(Level==TEXT("Yunsha")?0.010f:0.009f);
     // Restore the colour the over-bright ambient fill was bleaching out of the
     // ground: a gentle saturation lift (plus a whisper of contrast) puts the
     // copper/autumn and coastal tones back into the sunlit scene without
@@ -410,20 +416,20 @@ void ABorn2FlapWeather::Apply()
         // kept the legacy name -- there is NO "Layout_GlobalCoverage" parameter,
         // so the old Layout_* guess was a silent no-op that left the sky bare.
         CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),FMath::Lerp(-.2f,1.15f,W.Cloud));
-        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),2.5f+4.0f*W.Cloud);
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),1.05f+2.35f*W.Cloud);
         // Finer cloud field: Layout_CloudGlobalScale is the world-space tile size
         // (km) of the global cloud pattern — the engine samples uv = world/scale.
         // The engine default (~100 km) reads as a few huge, coarse blobs; 6 km
         // matches the Yunsha gorge's sky-temple scale and tiles the pattern tight
         // enough for a dense, pebbled deck the summits poke through.
-        CloudMaterial->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"),6.0f);
+        CloudMaterial->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"),6.f + 2.f*FMath::Sin(SkyPhase) + 2.f*W.Cloud);
         // Cloud types: R=stratocumulus, G=altostratus, B=cirrostratus, A=nimbostratus.
         // A dense stratocumulus deck + thin altostratus; heavy cloud/rain/snow
         // thickens into nimbostratus. Albedo stays bright so the deck reads as a
         // solid sea from above rather than a faint nebula.
         const float Sc=FMath::Clamp(.6f+W.Cloud*.6f,0.f,1.f);
         const float As=FMath::Clamp(W.Cloud*.55f,0.f,1.f);
-        const float Ci=FMath::Clamp(.18f+W.Cloud*.22f,0.f,1.f);
+        const float Ci=FMath::Clamp(.18f+W.Cloud*.22f+.16f*FMath::Sin(SkyPhase)+.18f*(1.f-Ssn.SkyIntensity),0.f,1.f);
         const float Nb=(W.Rain||W.Snow)?FMath::Clamp(W.Cloud,0.f,1.f):FMath::Clamp((W.Cloud-.55f)*2.f,0.f,1.f);
         CloudMaterial->SetVectorParameterValue(TEXT("Layout_CloudType"),FLinearColor(Sc,As,Ci,Nb));
         CloudMaterial->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"),FLinearColor(1.f,1.f,1.f,1.f));
@@ -432,6 +438,7 @@ void ABorn2FlapWeather::Apply()
         const float Drift=W.WindSpeed*.03f;
         CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),
             FLinearColor(FMath::Cos(Hdg)*Drift,FMath::Sin(Hdg)*Drift,0.f,1.f));
+        Clouds->SetSkyLightCloudBottomOcclusion(.08f+.16f*W.Cloud);
         Clouds->SetMaterial(CloudMaterial);
         // Per-ray sample scales follow the user's cloud-quality tier (base 96
         // view rays, base 10 shadow rays). The resolution/reconstruction mode is
@@ -447,7 +454,7 @@ void ABorn2FlapWeather::Apply()
             // The gorge's cloud sea hugs the sky-temple summits (230-610 m): a
             // low, thick deck the tallest pillars poke through, so the largest
             // POI looks DOWN onto a dense cloud sea from above. Rain lowers it.
-            Clouds->SetLayerBottomAltitude(W.Rain ? .15f : .16f);
+            Clouds->SetLayerBottomAltitude(W.Rain ? .15f : Conditions.Season==TEXT("dry") ? .32f : .19f);
             Clouds->SetLayerHeight(W.Rain ? .45f : .40f);
         }
         else
@@ -457,7 +464,7 @@ void ABorn2FlapWeather::Apply()
         }
         // Sunny still shows a few orographic wisps (the Yunsha mask), so show
         // whenever any cloud is present rather than past a hard threshold.
-        Clouds->SetVisibility(W.Cloud>.3f);
+        Clouds->SetVisibility(!bMapMode && W.Cloud>.04f);
     }
     Precipitation->ClearInstances();
     // HIGH/EPIC: GPU-Niagara drives rain/snow. LOW/MEDIUM (or a missing system
@@ -641,7 +648,18 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
         ? W.Thermals*S.WindThermalScale*ThermalScale*(D.Night ? .02 : (D.Id==TEXT("noon") ? 1. : .45))
         : 0.0;
     const FVector Flow=Born2FlapWeather::Wind(Level,Conditions,GetActorLocation(),Time);
-    if(CloudMaterial) CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),FLinearColor(Flow.X*.18f,Flow.Y*.18f,.6f,.5f));
+    if (CloudMaterial)
+    {
+        // The layout shader multiplies velocity by absolute time. Feeding instant
+        // gusts into it makes old skies jump. Advect with the prevailing wind
+        // and let a slowly evolving pressure field change cover independently.
+        const float Travel = float(Time * (.0008 + Strength * .00018));
+        const float Front = FMath::PerlinNoise1D(SkyPhase + Travel);
+        const float Cover = FMath::Clamp(W.Cloud + .23f*Front + S.FogBias*2.f, .025f, 1.f);
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),FMath::Lerp(-.2f,1.15f,Cover));
+        CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),
+            FLinearColor(FMath::Cos(Heading)*Strength*.035,FMath::Sin(Heading)*Strength*.035,.6f,.5f));
+    }
     // Yunsha's dust/mirage/stars drift and shimmer with the same live wind the
     // flight physics and foliage sway already sample. SkyWind.w carries time.
     if(YunshaSkyMaterial) YunshaSkyMaterial->SetVectorParameterValue(TEXT("SkyWind"),FLinearColor(Flow.X,Flow.Y,Flow.Z,(float)Time));
@@ -679,6 +697,7 @@ void ABorn2FlapWeather::Tick(float DeltaSeconds)
             Born2FlapWindField::Update(WindFieldTarget.Get(), WindFieldReadbackTarget.Get(), WF);
         }
         Born2FlapWindField::PollReadback();
+        UpdateGroundVolumes(Center, DeltaSeconds);
         // Foliage sway: materials now CONSUME the GPU field — a per-frame vector
         // trilinearly sampled from the volume at the camera, scaled by the sway
         // preference. This is what makes the GPU wind visible in the world.
@@ -782,13 +801,13 @@ void ABorn2FlapWeather::UpdateMist(const FVector& Camera,float DeltaSeconds)
         auto* MPC=GetWorld()->GetParameterCollectionInstance(SurfaceCollection);
         MPC->SetScalarParameterValue(TEXT("MistAmount"),Mist);
     }
-    const bool bOn=Mist>0.03f;
+    const bool bOn=!bMapMode && Mist>0.03f;
     for(auto& Entry:MistBanks)
     {
         UNiagaraComponent* Bank=Entry.Get();
         if(!Bank) continue;
         if(!bOn){Bank->SetVisibility(false);Bank->Deactivate();continue;}
-        Bank->SetVisibility(true);Bank->Activate(true);
+        Bank->SetVisibility(true);if(!Bank->IsActive()) Bank->Activate();
     }
     if(!bOn) return;
     MistAnchorRefresh-=DeltaSeconds;
@@ -808,6 +827,105 @@ void ABorn2FlapWeather::UpdateMist(const FVector& Camera,float DeltaSeconds)
         Bank->SetWorldLocation(FVector(A.X+JitterX,A.Y+JitterY,A.Z+80.f));
     }
 }
+void ABorn2FlapWeather::UpdateGroundVolumes(const FVector& Camera, float Dt)
+{
+    VolumeTime += Dt;
+    if (VolumeTime < .10f) return;
+    const float Step = FMath::Min(VolumeTime, .35f);
+    VolumeTime = 0.f;
+    auto* GM = Cast<ABorn2FlapGameMode>(GetWorld()->GetAuthGameMode());
+    if (!GM) return;
+    const auto& Profile = Born2FlapWeather::Profile(Conditions.Weather);
+    const bool Sandy = Level == TEXT("Yunsha") && !Profile.Rain && !Profile.Snow && Conditions.Weather != TEXT("mist");
+    const float Mist = Conditions.Weather == TEXT("mist") ? .85f : MorningMistAmount();
+    if (bMapMode || (!Sandy && Mist < .09f))
+    {
+        for (const auto& Bank : GroundBanks) Bank->SetVisibility(false);
+        for (const auto& Core : SandCores) Core->SetVisibility(false);
+        for (float& Age : GroundAges) Age = 0.f;
+        return;
+    }
+    constexpr int32 Groups = 6, Lobes = 4;
+    if (GroundBanks.IsEmpty())
+    {
+        for (int32 I=0; I<Groups*Lobes; ++I)
+        {
+            auto* Bank = NewObject<ULocalFogVolumeComponent>(this);
+            Bank->SetupAttachment(RootComponent);
+            Bank->SetVisibility(false);
+            Bank->SetFogStartDistance(0.f);
+            Bank->SetHeightFogExtinction(0.f);
+            Bank->RegisterComponent();
+            GroundBanks.Add(Bank);
+        }
+        auto* Sand = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Weather/Materials/M_WindblownSandVolume"));
+        auto* Sphere = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+        if (Sand && Sphere)
+        {
+            for (int32 I=0; I<Groups; ++I)
+            {
+                auto* Core = NewObject<UStaticMeshComponent>(this);
+                Core->SetupAttachment(RootComponent);
+                Core->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Core->SetCastShadow(false);
+                Core->SetStaticMesh(Sphere);
+                Core->SetVisibility(false);
+                SandFilms.Add(Core->CreateDynamicMaterialInstance(0,Sand));
+                Core->RegisterComponent();
+                SandCores.Add(Core);
+            }
+        }
+        GroundAges.Init(0.f, Groups);
+        GroundCenters.SetNum(Groups);
+    }
+    for (int32 I=0; I<Groups; ++I)
+    {
+        FVector& P = GroundCenters[I];
+        float& Age = GroundAges[I];
+        if (Age<=0 || FVector::DistSquared2D(P,Camera)>FMath::Square(24000.))
+        {
+            const float Angle = AtmosphereRandom.FRandRange(-PI,PI);
+            const float Range = AtmosphereRandom.FRandRange(3500.f,13500.f);
+            P = Camera + FVector(FMath::Cos(Angle)*Range,FMath::Sin(Angle)*Range,0);
+            if (!Sandy && MistAnchors.IsValidIndex(I)) P = MistAnchors[I];
+            Age = AtmosphereRandom.FRandRange(10.f,24.f);
+        }
+        P.Z = GM->GroundHeight(P.X,P.Y)+240.;
+        const FVector Wind = Born2FlapWindField::SampleWorld(P);
+        const float Speed = Wind.Size2D();
+        P += FVector(Wind.X,Wind.Y,0)*Step*(Sandy ? 90.f : 22.f);
+        Age -= Step;
+        const FVector Along = Wind.GetSafeNormal2D();
+        const FVector Across(-Along.Y,Along.X,0);
+        const float Noise = FMath::PerlinNoise2D(FVector2D(P.X,P.Y)*.00014+FVector2D(SkyPhase,Elapsed*.05f));
+        const float Lift = Sandy ? FMath::Clamp((Speed-1.f)*.21f+Noise*.35f,0.f,1.f)*(1.f-Wetness) : Mist;
+        for (int32 J=0; J<Lobes; ++J)
+        {
+            auto* Bank = GroundBanks[I*Lobes+J].Get();
+            FVector Q = P + Along*(J*680.) + Across*(440.*FMath::Sin(I*3.f+J+Elapsed*.19f));
+            const float Radius = (Sandy ? 900.f : 1450.f)*(1.f+.17f*J+.25f*Noise);
+            const bool Water = GM->IsWater(Q.X,Q.Y);
+            Q.Z = (Water ? GM->WaterHeight() : GM->GroundHeight(Q.X,Q.Y)) - Radius*.34f;
+            Bank->SetWorldLocation(Q);
+            Bank->SetWorldScale3D(FVector(Radius/500.f));
+            Bank->SetFogAlbedo(Sandy ? FLinearColor(.74f,.46f,.23f) : FLinearColor(.76f,.81f,.86f));
+            Bank->SetRadialFogExtinction(Lift*(.72f+.08f*J)*FMath::Clamp(Age*.5f,0.f,1.f));
+            Bank->SetVisibility(Lift>.015f && (!Sandy || !Water));
+            if (J==1 && SandCores.IsValidIndex(I))
+            {
+                const float CoreRadius = Radius*(1.15f+.9f*Lift);
+                SandCores[I]->SetWorldLocation(Q);
+                SandCores[I]->SetWorldScale3D(FVector(CoreRadius/50.f));
+                SandCores[I]->SetVisibility(Sandy && !Water && Lift>.015f);
+                SandFilms[I]->SetScalarParameterValue(TEXT("Radius"),CoreRadius);
+                SandFilms[I]->SetScalarParameterValue(TEXT("Density"),Lift*FMath::Clamp(Age*.5f,0.f,1.f));
+                const float Light=Born2FlapWeather::DayTime(Conditions.Time).Night ? .04f : Profile.Sunlight;
+                SandFilms[I]->SetVectorParameterValue(TEXT("Inscatter"), FLinearColor(1.1f,.85f,.55f)*Light);
+            }
+        }
+    }
+}
+
 void ABorn2FlapWeather::CheckExperienceTest()
 {
     const bool Campus=FParse::Param(FCommandLine::Get(),TEXT("B2FCampusTest"));
@@ -979,7 +1097,8 @@ void ABorn2FlapWeather::CheckTest()
     {
         auto* PC=UGameplayStatics::GetPlayerController(this,0);
         auto* View=GetWorld()->SpawnActor<ACameraActor>();
-        const FVector Location=Level==TEXT("Shiomori") ? FVector(0,-6000,550) : FVector(0,0,1800);
+        FVector Location=Level==TEXT("Shiomori") ? FVector(0,-6000,550) : FVector(0,0,1800);
+        if (Level==TEXT("Yunsha")) Location.Z=SurfaceHeight(Location)+900.;
         View->SetActorLocation(Location);
         View->SetActorRotation(FRotator(12,Level==TEXT("Shiomori") ? 90 : 20,0));
         PC->SetViewTarget(View);

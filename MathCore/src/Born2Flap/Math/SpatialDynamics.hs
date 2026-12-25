@@ -2,7 +2,7 @@
 -- [vCG.x,vCG.y,vCG.z,omega.x,omega.y,omega.z,leftRate,rightRate].
 -- Added fluid carries inertia, not weight. Normal-only fluid inertia is
 -- assembled at its chordwise distribution, including its pitching moment.
-module Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, rolledTailFluidInertia, multiply) where
+module Born2Flap.Math.SpatialDynamics (spatialSystem, tailFluidInertia, rolledTailFluidInertia, splitTailFluidInertia, multiply) where
 
 import Born2Flap.Math.Types (Vec3(..))
 import Born2Flap.Math.Model (WingModel(..))
@@ -190,7 +190,22 @@ rolledTailFluidInertia cg density incidence roll velocity =
       rows=[[-si,0,0],[-sr*ci,0,0],[cr*ci,0,0],[0,0,ci],
             [cr*pitchArm,-cr,-sr*si],[sr*pitchArm,-sr,cr*si],z,z]
       m=matScale density (gram tailFluidCovariance rows)
-      momentum=multiply m velocity
+  in tailInertiaBias m velocity
+
+-- Thin-plate added mass per area scales with the local chord. Each patch
+-- reacts only along its own normal, with moments taken about the actual CG.
+splitTailFluidInertia :: Double -> Double -> [(Double,Vec3,Vec3,Vec3,Double)] -> [Double] -> (Mat,[Double])
+splitTailFluidInertia cg density patches = tailInertiaBias mass
+  where
+    contribution (area,Vec3 x y z,_,Vec3 nx ny nz,chord) =
+      let normal = [nx,ny,nz]
+          jac = normal ++ cross [x-cg,y,z] normal ++ [0,0]
+      in matScale (density*pi*area*chord/4) (matOuter jac)
+    mass = foldl' matAdd (matZero 8 8) (map contribution patches)
+
+tailInertiaBias :: Mat -> [Double] -> (Mat,[Double])
+tailInertiaBias m velocity =
+  let momentum=multiply m velocity
       v=take 3 velocity; omega=take 3(drop 3 velocity)
       p=take 3 momentum; angular=take 3(drop 3 momentum)
       coadjoint=cross omega p ++ zipWith (+) (cross omega angular) (cross v p) ++ [0,0]

@@ -263,7 +263,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
         case 6:  return 95.f;    // aether manta: nose +17 -> tail tip -78 (SVG fuselage+tail membrane)
         case 11: return 210.f;   // arthurdactylus: giant 4.5 m gearbox ornithopter
         case 12: return 918.f;   // ravenstone airframe: man-carrying ~10.8 m span (8.5× source, nose +30 -> tail fan -78)
-        default: return 182.f;   // ravencrow: beak +70 -> tail tip -112
+        default: return 107.f;   // ravencrow: beak +70 -> tail tip -112, scaled 0.588 (1.2 m wingspan)
         }
     }
     // Half-range of the CG slider in cm — ±10% of the craft length, whole cm.
@@ -852,8 +852,7 @@ class BORN2FLAP_API ABorn2FlapFlightPawn : public APawn
     // follows leg pitch (common) and roll (differential). Rebuilds the section
     // positions/normals in place via UpdateMeshSection_LinearColor.
     void UpdateArthurWingReflex(UProceduralMeshComponent* Mesh, FMantaTailMeshData& Data,
-                                const TArray<float>* Weight, float TotalReflexCm,
-                                const B2F_WingSection* Shape);
+                                const double* MembraneGrid, const B2F_WingSection* Shape);
     void ApplyPropulsion();                  // swap servo pair <-> gearbox crank on the math context
     void ApplyArticulation();                // enable the wrist fold + set its spring on the math context
     // Last flight-channel values, held while walking (MMB/ALT) so the bird

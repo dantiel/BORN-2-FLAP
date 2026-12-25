@@ -170,14 +170,15 @@ ravenServoArmAngleDeg = 25
 ravenWingPitchDeg :: Double
 ravenWingPitchDeg = 10
 
--- | RavenCrow (nature valley): 0.66 m half-span (1.32 m full span), the kestrel
--- outline scaled 1.2x. Its spars are its OWN list (the kestrel construction at
--- 1.2x, written out with specific diameters/lengths so any rod can be edited
--- independently). Mass scales ~s^3 (structural similarity): 50 g x 1.2^3.
+-- | RavenCrow (nature valley): 0.60 m half-span (1.20 m full span), the kestrel
+-- outline scaled 12/11 (~1.091x). Its spars are its OWN list (the kestrel
+-- construction written out with specific diameters/lengths so any rod can be
+-- edited independently). Mass scales ~s^3 (structural similarity):
+-- 50 g x (12/11)^3 ~= 65 g.
 ravenModel :: WingModel
-ravenModel = mkWingModel "raven" ravenWing ravenSpars 0.086
+ravenModel = mkWingModel "raven" ravenWing ravenSpars 0.065
   where
-    ravenWing = (scaleWing 1.2 defaultBirdWing)
+    ravenWing = (scaleWing (12.0/11.0) defaultBirdWing)
       { wsMountAngleDeg = ravenServoMountAngleDeg
       , wsServoPitchDeg = ravenServoPitchDeg
       , wsArmAngleDeg = ravenServoArmAngleDeg

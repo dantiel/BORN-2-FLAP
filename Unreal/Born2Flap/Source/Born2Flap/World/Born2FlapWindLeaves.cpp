@@ -195,28 +195,16 @@ void ABorn2FlapWindLeaves::BeginPlay()
         }
     }
 
-    // GPU Niagara sand (High/Epic): thousands of fine grains instead of ~640 ISM
-    // quads. The ISM Dust is hidden on this path; it stays the software fallback
-    // on Low/Medium so the wind remains visible without Niagara.
+    // Continuous grains use one size-resolved pool on every tier. Niagara
+    // remains available for discrete impacts and dune gusts.
     bNiagaraSand = Born2FlapGraphics::SupportsNiagara();
     if (bNiagaraSand)
     {
-        // Ambient sand haze is a desert phenomenon; a coastal bay has surf
-        // spray/foam, not a standing sandstorm (the "random sand particles"
-        // reported at the Shiomori spawn). One-shot landing bursts still fire.
-        if (bDesert)
-        {
-            if (auto* Ambient = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_Sand")))
-            {
-                DustFX->SetAsset(Ambient);
-                DustFX->Activate(true);
-            }
-        }
         if (auto* Burst = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Weather/NS_SandBurst")))
         {
             SandBurstFX->SetAsset(Burst);
         }
-        Dust->SetVisibility(false);
+        Dust->SetVisibility(true);
     }
 
     // Yunsha desert: occasionally a big rolling sand cloud sweeps over the dunes.
@@ -362,18 +350,6 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
     const FVector Cam = CameraLocation();
     const bool CamMoved = FVector::Dist(Cam, LastCam) > 2500.0;
 
-    if (bDesert && bNiagaraSand && DustFX && DustFX->GetAsset())
-    {
-        // Pin the ambient sand slab to the ground under the camera — not the
-        // camera altitude: sand lives on the beach, the bird soars above it.
-        const double G = WeatherGround(this, Cam.X, Cam.Y);
-        DustFX->SetWorldLocation(FVector(Cam.X, Cam.Y, G));
-        // Ambient sand drifts downwind; the foliage wind slider scales the
-        // drift so "0" parks the haze and "1" blows it at full wind strength.
-        const FVector WindAtCam = WeatherWind(this, Cam, Time);
-        DustFX->SetVectorParameter(TEXT("Wind"), WindAtCam * 100.0 * Born2FlapGraphics::GetWindSwayIntensity());
-    }
-
     if (LeafPool.Num() == MaxLeaves)
     {
         // Wind strength drives how many leaves are airborne: calm air holds a
@@ -504,11 +480,11 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
 
         const FVector WindC = WeatherWind(this, Cam, Time);
         const float WindMS = FMath::Sqrt(WindC.X * WindC.X + WindC.Y * WindC.Y);
-        const float Gust = FMath::Clamp((WindMS - 4.0f) / 12.0f, 0.0f, 1.0f);
+        const float Gust = FMath::Clamp((WindMS - 1.0f) / 9.0f, 0.0f, 1.0f);
 
         // Ambient grains only stir in the desert; elsewhere they stay parked
         // (one-shot landing bursts, handled below, are unaffected by Activity).
-        const float Activity = bDesert ? FMath::Max(BirdLow, Gust) : 0.0f;
+        const float Activity = bDesert ? Gust : 0.0f;
         const int32 Active = FMath::RoundToInt(Activity * MaxDust);
 
         FRandomStream R(0xD157 + int32(Time * 0.5));
@@ -557,7 +533,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
             }
 
             if (D.Life <= 0.0f)
-                D = SpawnDust(R, Cam, Bird, BirdLow > 0.05f);
+                D = SpawnDust(R, Cam, Bird, BirdLow > 0.05f, Gust);
             const FVector Wind = WindLOD(this, D.Pos, Cam, Time, D.CachedWind, D.NextWindSample) * 100.0 * Born2FlapGraphics::GetWindSwayIntensity();  // m/s → cm/s
             D.Vel = FMath::VInterpTo(D.Vel, Wind, DeltaSeconds, 2.0f);
             D.Vel.Z -= (D.bCloud ? 120.0f : 980.0f) * DeltaSeconds;   // puffs float, grains settle
@@ -565,7 +541,7 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
             D.Rot += D.Spin * DeltaSeconds;
             D.Life -= DeltaSeconds;
             const double G = WeatherGround(this, D.Pos.X, D.Pos.Y);
-            if (D.Pos.Z < G + 2.0) { D.Pos.Z = G + 2.0; D.Vel.Z = -FMath::Abs(D.Vel.Z) * 0.25f; D.Vel.X *= 0.7f; D.Vel.Y *= 0.7f; }
+            if (D.Pos.Z < G + 2.0) { D.Pos.Z = G + 2.0; D.Vel.Z = FMath::Abs(D.Vel.Z) * 0.25f; D.Vel.X *= 0.7f; D.Vel.Y *= 0.7f; }
             const float FadeA = FMath::Clamp((float)(D.Life / FMath::Max(D.LifeMax, 0.001)), 0.0f, 1.0f);
             Dust->UpdateInstanceTransform(I, FTransform(GrainBillboard(D.Pos, Cam), D.Pos, FVector(D.Scale * FadeA)), true, false, false);
         }
@@ -593,7 +569,8 @@ void ABorn2FlapWindLeaves::Tick(float DeltaSeconds)
         const FVector WindC = WeatherWind(this, Cam, Time);
         const float WindMS = FMath::Sqrt(WindC.X * WindC.X + WindC.Y * WindC.Y);
         const float K = FMath::Clamp((WindMS - 2.0f) / 10.0f, 0.0f, 1.0f);
-        NextGustTime = Time + FMath::Lerp(45.0, 18.0, K);
+        NextGustTime = Time + FMath::FRandRange(.7f,1.3f)*FMath::Lerp(45.0, 9.0, K);
+        if (WindMS < 1.5f) { NextGustTime = Time+2.; LastCam = Cam; return; }
 
         const FVector WindDir = GustWindDir;
         const double G = WeatherGround(this, Cam.X, Cam.Y);
@@ -738,7 +715,7 @@ ABorn2FlapWindLeaves::FBlade ABorn2FlapWindLeaves::SpawnBlade(FRandomStream& R, 
     return B;
 }
 
-ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnDust(FRandomStream& R, const FVector& Cam, const FVector& Bird, bool bNearBird)
+ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnDust(FRandomStream& R, const FVector& Cam, const FVector& Bird, bool bNearBird, float Strength)
 {
     FLeaf D;
     FVector At;
@@ -764,7 +741,7 @@ ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnDust(FRandomStream& R, co
     // Fine grains with a wide size spread, plus occasional soft dust puffs so
     // the motes read as a granular cloud, not uniform confetti. Grains are tiny
     // (sub-cm to ~4 cm) and settle fast; puffs are larger, lighter, and linger.
-    const bool bPuff = (R.FRandRange(0.0f, 1.0f) < 0.32f);
+    const bool bPuff = (R.FRandRange(0.0f, 1.0f) < .12f+.20f*Strength);
     D.bCloud = bPuff;
     if (bPuff)
     {
@@ -774,8 +751,8 @@ ABorn2FlapWindLeaves::FLeaf ABorn2FlapWindLeaves::SpawnDust(FRandomStream& R, co
     }
     else
     {
-        D.Scale = R.FRandRange(0.005f, 0.032f); // fine grain, 0.5–3.2 cm
-        D.Life = R.FRandRange(1.0, 3.5);
+        D.Scale = R.FRandRange(.004f,.012f+.040f*Strength*Strength); // fine grain, 0.5–3.2 cm
+        D.Life = R.FRandRange(1.2, 3.5)/(1.+Strength);
     }
     D.LifeMax = D.Life;
     D.bBurst = false;

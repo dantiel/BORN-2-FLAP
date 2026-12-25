@@ -65,7 +65,11 @@ void ABorn2FlapFlightPawn::MoveWalker(const FVector& Delta)
     FCollisionQueryParams GQuery(SCENE_QUERY_STAT(GroundWalkerSnap), false, this);
     GQuery.AddIgnoredActor(this);
     if (World->LineTraceSingleByChannel(GHit, To + FVector(0, 0, 400), To - FVector(0, 0, 5000), ECC_Visibility, GQuery))
-        Ground = GHit.ImpactPoint.Z;
+        // Never let the walker sink below the smooth analytic surface: the coarse
+        // 2 m collision mesh dips under the rendered sand at fine-relief bulges and
+        // at sand↔concrete / sand↔vegetation / shore seams. Objects ON the terrain
+        // (platforms, rocks, plants) still raise the walker via the trace.
+        Ground = FMath::Max(Ground, GHit.ImpactPoint.Z);
     To.Z = Ground + GroundEyeHeightCm;   // eye height (1.8 m)
     GroundAnchor = To;
     // The pilot walks alone: the bird stays exactly where it landed so the

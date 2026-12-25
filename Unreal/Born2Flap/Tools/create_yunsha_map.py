@@ -723,6 +723,9 @@ build_palace(imported,place_asset,mesh,actor,material,ground,scan,expr,custom,ou
 plant_oasis(imported,ground)
 reeds=build_reed_meshes()
 plant_lake(imported,ground,reeds)
+from yunsha_desert_flora import build as build_desert_flora, plant as plant_desert
+desert_plants=build_desert_flora(mesh,material)
+plant_desert(ground,desert_plants)
 from yunsha_excavation import build as build_excavation
 # Regional translation preserves authored dimensions, including tiny fossils.
 def shifted_actor(offset):
@@ -890,12 +893,33 @@ for name,seconds in [('DesertWind',12),('WindHarp',12),('TempleBell',6)]:
     task=u.AssetImportTask();task.filename=str(path);task.destination_path=ROOT+'/Audio';task.destination_name=name;task.automated=True;task.replace_existing=True;task.save=True;A.import_asset_tasks([task])
     sound=u.load_asset(ROOT+'/Audio/'+name);assert sound;sound.set_editor_property('looping',name!='TempleBell');E.save_loaded_asset(sound)
 
+def apply_post_process():
+    """Unbound post-process volume. Yunsha is the brightest biome in the game:
+    its high-albedo sand plus an 80 klx sun drive the default histogram
+    auto-exposure dark (the meter balances to the blazing ground), which
+    crushes the sky to near-black while the Lumen/SkyLight ambient reads far too
+    hot. Lock exposure to a fixed value so the sky stays bright no matter how
+    much sunlit sand fills the frame; ambient is reined in separately by the
+    reduced SkyLight intensity below. Property names are UE5.9."""
+    vol=u.EditorLevelLibrary.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0))
+    vol.set_actor_label('Yunsha PostProcess')
+    vol.set_editor_property('unbound',True)
+    s=vol.settings
+    for k,v in (('auto_exposure_min_brightness',0.5),('auto_exposure_max_brightness',0.5)):
+        try:s.set_editor_property(k,v)
+        except Exception:pass
+    try:s.set_editor_property('reflection_method',u.ReflectionMethod.RM_LUMEN)
+    except Exception:pass
+    try:vol.set_editor_property('settings',s)
+    except Exception as e:u.log_warning('Yunsha post-process settings failed: '+str(e))
+
 sun=u.EditorLevelLibrary.spawn_actor_from_class(u.DirectionalLight,u.Vector(0,0,80000),u.Rotator(pitch=-25,yaw=-75))
 sun.light_component.set_mobility(u.ComponentMobility.MOVABLE);sun.light_component.set_intensity(80000);sun.light_component.set_atmosphere_sun_light(True)
-sky=u.EditorLevelLibrary.spawn_actor_from_class(u.SkyLight,u.Vector());sky.light_component.set_mobility(u.ComponentMobility.MOVABLE);sky.light_component.set_editor_property('real_time_capture',True);sky.light_component.set_intensity(1.)
+sky=u.EditorLevelLibrary.spawn_actor_from_class(u.SkyLight,u.Vector());sky.light_component.set_mobility(u.ComponentMobility.MOVABLE);sky.light_component.set_editor_property('real_time_capture',True);sky.light_component.set_intensity(0.5)
 u.EditorLevelLibrary.spawn_actor_from_class(u.SkyAtmosphere,u.Vector())
 fog=u.EditorLevelLibrary.spawn_actor_from_class(u.ExponentialHeightFog,u.Vector());fog.component.set_editor_property('fog_density',.0018)
 yunsha_sky_material()
+apply_post_process()
 views=[((33000,-85000,33000),(3000,-50000,1800)),((-22000,-70000,10000),(-43000,-55000,8000)),
        ((24000,18000,17000),(4500,14000,7000)),((45000,17000,48000),(-16000,39000,23000)),
        ((-16000,116000,65000),(-6500,126000,63000)),((17000,-69000,2000),(13000,-49000,1800)),

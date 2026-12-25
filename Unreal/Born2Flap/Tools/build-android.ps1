@@ -1,21 +1,22 @@
 # Cook + stage + package Born2Flap for Android (Arm64 / Vulkan).
 #
-# Uses the launcher's engine install (V:\UE_5.8\UE_5.8) which carries the
-# Android target platform; the top-level V:\UE_5.8 (the old registry target)
-# does NOT have Engine/Build/Android and cannot build Android targets.
+# Uses the UE 5.9 engine install (V:\UE_5.9), which carries the Android
+# target platform and matches the project's BuildSettingsVersion.V8 target
+# (the older V:\UE_5.8 launcher does NOT have V8 and cannot compile the
+# Target.cs since the project migrated to UE 5.9).
 #
 # Prerequisites:
 #   1. Android SDK/NDK/JDK (see build-android notes): V:\SHARED\AndroidSDK,
 #      NDK r27c (27.2.12479018), Android Studio JBR as JAVA_HOME.
 #   2. The physics backend for Android: Tools/build-math-wasm.sh then
-#      Tools/build-wasm3-android.sh must have produced Native/lib/libborn2flap_math_wasm.a
+#      Tools/build-wasmtime-android.sh must have produced Native/lib/libborn2flap_math_wasm.a
 #      (the Android target links it statically; without it the build fails to link).
 #
 # Usage:
 #   powershell -File Tools/build-android.ps1            # Development build
 #   powershell -File Tools/build-android.ps1 -Shipping  # Shipping build
 param(
-    [string]$EngineRoot = 'V:\UE_5.8\UE_5.8',
+    [string]$EngineRoot = 'V:\UE_5.9',
     [switch]$Shipping
 )
 

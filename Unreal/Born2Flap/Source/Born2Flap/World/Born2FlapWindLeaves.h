@@ -93,7 +93,7 @@ private:
     FLeaf SpawnAirborne(FRandomStream& R, const FVector& Cam, uint8 Kind);
     UInstancedStaticMeshComponent* ComponentFor(uint8 Kind);
     FBlade SpawnBlade(FRandomStream& R, const FVector& Cam);
-    FLeaf SpawnDust(FRandomStream& R, const FVector& Cam, const FVector& Bird, bool bNearBird);
+    FLeaf SpawnDust(FRandomStream& R, const FVector& Cam, const FVector& Bird, bool bNearBird, float Strength=0.f);
 
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Leaves;
     // Second leaf type so the sky holds mixed foliage (two shapes per level)

@@ -142,27 +142,30 @@ def build_droplet(name, color, falloff, marker, extra_flags=True):
         tools.create_asset(name, '/Game/Weather', u.Material, u.MaterialFactoryNew())
     clear(m)
     m.set_editor_property('shading_model', u.MaterialShadingModel.MSM_UNLIT)
-    # ADDITIVE, not translucent: additive ADDS brightness over the dark water, so
-    # foam/spray can never read black, and overlapping patches merge into one
-    m.set_editor_property('shading_model', u.MaterialShadingModel.MSM_UNLIT)
-    # ADDITIVE, not translucent: additive ADDS brightness over the dark water, so
-    # foam/spray can never read black, and overlapping patches merge into one
-    # aerated band (the canonical surf-foam look). No exposure divide needed.
-    m.set_editor_property('blend_mode', u.BlendMode.BLEND_ADDITIVE)
+    water = name in ('M_SurfSpray', 'M_SurfDroplet')
+    m.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT if water else u.BlendMode.BLEND_ADDITIVE)
+    if water:
+        m.set_editor_property('shading_model', u.MaterialShadingModel.MSM_DEFAULT_LIT)
     m.set_editor_property('two_sided', True)
     m.set_editor_property('used_with_niagara_sprites', True)
     if extra_flags:
         m.set_editor_property('used_with_instanced_static_meshes', True)
 
     col = node(m, 'Constant3Vector', constant=u.LinearColor(color[0], color[1], color[2], 1))
-    output(col, 'EMISSIVE_COLOR')
-
+    output(col, 'BASE_COLOR' if water else 'EMISSIVE_COLOR')
     soft = radial_soft(m, falloff, marker)
-    output(soft, 'OPACITY')
-
-    rc = lib.recompile_material(m)
-    if rc:
-        u.log_warning('B2F_SURF %s compile errors: %s' % (name, ' | '.join(rc)))
+    if water:
+        # Keep the face spray translucent as it crosses back into the water.
+        opacity = node(m, 'Multiply', const_b=.46)
+        connect(soft, opacity, 'A')
+        fade = node(m, 'DepthFade', fade_distance_default=12.)
+        connect(opacity, fade, 'Opacity')
+        output(fade, 'OPACITY')
+    else:
+        output(soft, 'OPACITY')
+    errors = lib.recompile_material(m)
+    if errors:
+        raise RuntimeError(str(errors))
     assert ela.save_asset(path), 'Could not save ' + name
     u.log('B2F_SURF_READY %s' % name)
     return m
@@ -239,24 +242,22 @@ def probe_material(path):
     u.log('PROBE %s blend=%s shade=%s emissive=%s' % (path, bm, sm, head(em)))
 
 
-for p in ['/Game/Weather/M_SurfDroplet', '/Game/Weather/M_SoftSprite']:
-    probe_material(p)
+def build_breaker_spray():
+    build_droplet('M_SurfDroplet', (.61,.76,.81), 3., 'Breaking water droplets')
+    build_droplet('M_SurfSpray', (.88,.93,.96), 2.8, 'Aerated crest droplets')
 
-# Teal water droplet (was the sandy "water mirror" droplet).
-build_droplet('M_SurfDroplet', (0.32, 0.60, 0.76), 3.0, 'B2F SurfDroplet teal v2')
 
-# White foam droplet for the crest spray.
-build_droplet('M_SurfSpray', (1.25, 1.28, 1.32), 2.2, 'B2F SurfSpray foam v3')
+if __name__ == '__main__':
+    build_breaker_spray()
+    # Soft white haze for surf mist + rock spray.
+    build_droplet('M_SurfMist', (0.86, 0.91, 0.99), 1.4, 'B2F SurfMist haze v2', extra_flags=False)
 
-# Soft white haze for surf mist + rock spray.
-build_droplet('M_SurfMist', (0.86, 0.91, 0.99), 1.4, 'B2F SurfMist haze v2', extra_flags=False)
+    # Bright white ADDITIVE foam wash for the secondary foam layer. Additive + a soft
+    # radial falloff guarantees the foam reads bright-white over the dark water; the
+    # 3D churn comes from the NS_SurfFoam emitter's second boiling layer + curl noise.
+    # HDR emissive (above 1.0): additive white stays blindingly bright even after
+    # the photometric auto-exposure closes down, so the foam band is unmissable
+    # against the dark water instead of fading to a faint grey wash.
+    build_droplet('M_SurfFoam', (1.7, 1.7, 1.8), 1.6, 'B2F SurfFoam additive v4')
 
-# Bright white ADDITIVE foam wash for the secondary foam layer. Additive + a soft
-# radial falloff guarantees the foam reads bright-white over the dark water; the
-# 3D churn comes from the NS_SurfFoam emitter's second boiling layer + curl noise.
-# HDR emissive (above 1.0): additive white stays blindingly bright even after
-# the photometric auto-exposure closes down, so the foam band is unmissable
-# against the dark water instead of fading to a faint grey wash.
-build_droplet('M_SurfFoam', (1.7, 1.7, 1.8), 1.6, 'B2F SurfFoam additive v4')
-
-u.log('FIX_SURF_PARTICLES_DONE')
+    u.log('FIX_SURF_PARTICLES_DONE')
