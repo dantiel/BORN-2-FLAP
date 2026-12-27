@@ -41,6 +41,9 @@ ThirdParty/ruby/
 ThirdParty/oniguruma/
 ThirdParty/onig-*.tar.gz
 
+# mruby rake lock (generated next to each build_config_*.rb)
+ThirdParty/build_config_*.rb.lock
+
 # Haskell compiler outputs
 MathCore/dist-newstyle/
 MathCore/**/*.hi

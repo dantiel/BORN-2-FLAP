@@ -57,6 +57,11 @@ mkdir -p Unreal/Born2Flap/Binaries/ThirdParty
 cp -f "$DYLIB" Unreal/Born2Flap/Binaries/ThirdParty/libborn2flap_math.dylib
 echo "staged $DYLIB"
 
+# Make the dylib self-contained: copy the GHC runtime dylibs beside it and
+# rewrite @rpath -> @loader_path so the packaged (sandboxed) app can dlopen
+# it without the absolute ~/.ghcup paths baked into its LC_RPATH.
+bash "$REPO_ROOT/Tools/stage-math-dylib-macos.sh" Unreal/Born2Flap/Binaries/ThirdParty
+
 # Rebuild the native editor, then generate missing/stale maps before cooking.
 # Python scripting and editor paths are selected natively on macOS.
 UE_ROOT="$UE_ROOT" $ARCH_PREFIX python3 "$REPO_ROOT/Tools/generate_maps.py"
@@ -92,8 +97,19 @@ echo "APP=$APP"
 PKG_PROJECT_DIR="$APP/Contents/UE/Born2Flap"
 mkdir -p "$PKG_PROJECT_DIR/Binaries/ThirdParty"
 cp -f Unreal/Born2Flap/Binaries/ThirdParty/libborn2flap_math.dylib \
+    Unreal/Born2Flap/Binaries/ThirdParty/libHS*.dylib \
     "$PKG_PROJECT_DIR/Binaries/ThirdParty/"
-echo "staged Haskell lib into $PKG_PROJECT_DIR/Binaries/ThirdParty/"
+echo "staged Haskell lib + GHC runtime into $PKG_PROJECT_DIR/Binaries/ThirdParty/"
+
+# --- Re-sign the bundle (RunUAT signed it before we injected the dylibs) ----------
+# Preserve the entitlements UE embedded (app-sandbox, network, get-task-allow);
+# a plain `--sign -` would drop them and silently un-sandbox the app. Use the
+# checked-in entitlements plist (dumping from the app fails once its seal is
+# broken by the dylib injection).
+ENT="$REPO_ROOT/Unreal/Born2Flap/Config/Mac/Born2Flap.entitlements"
+codesign --force --deep --sign - --entitlements "$ENT" "$APP"
+codesign --verify --deep --strict "$APP"
+echo "re-signed $APP"
 
 # --- Wrap into .dmg ---------------------------------------------------------------
 DMG="$OUTDIR/BORN2FLAP-$TAG-mac.dmg"

@@ -29,6 +29,11 @@
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
 
+// In-process mruby Brain (vs. child-process Ruby): always on mobile; on macOS
+// only in packaged builds (WITH_EDITOR=0) where there is no repo Ruby to
+// spawn. macOS editor + Windows keep the child-process dev workflow.
+#define B2F_BRAIN_INPROCESS (PLATFORM_IOS || PLATFORM_ANDROID || (PLATFORM_MAC && !WITH_EDITOR))
+
 ABorn2FlapUIBridge::ABorn2FlapUIBridge()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -41,6 +46,7 @@ void ABorn2FlapUIBridge::BeginPlay()
     Renderer = NewObject<UBorn2FlapUIRenderer>(this);
     Renderer->OnComponentAction.AddDynamic(this, &ABorn2FlapUIBridge::HandleAction);
 
+#if B2F_BRAIN_INPROCESS
 #if PLATFORM_IOS || PLATFORM_ANDROID
     // The engine's DefaultVirtualJoysticks mount at real viewport z-order 0.
     // UMG's AddToViewport adds +10 before forwarding, so the default z-order 0
@@ -50,8 +56,9 @@ void ABorn2FlapUIBridge::BeginPlay()
     // sit on top of the info UI and stay tappable. The menu is unaffected: it
     // sets bShowMouseCursor=true (sticks hidden) while open.
     Renderer->ViewportZOrder = -20;
+#endif // PLATFORM_IOS || PLATFORM_ANDROID
 
-    // iOS/Android: the Ruby Brain runs IN-PROCESS via mruby (no subprocess, no
+    // iOS/Android/macOS-packaged: the Ruby Brain runs IN-PROCESS via mruby (no subprocess, no
     // files — see Born2FlapMrubyHost). The Brain is the single UI host; the
     // native C++ fallback is DEPRECATED and must never be the primary path.
     const FString BrainRoot = ResolveBrainRoot();
@@ -166,7 +173,7 @@ void ABorn2FlapUIBridge::Tick(float DeltaSeconds)
     // 20 Hz. A settled menu also skips the tick entirely via byte dedup below.
     const double Now = FPlatformTime::Seconds();
     if (Now >= NextTelemetryTime) {
-#if PLATFORM_IOS || PLATFORM_ANDROID
+#if B2F_BRAIN_INPROCESS
         NextTelemetryTime = Now + .1;
         // In-process Brain: build one telemetry snapshot, run a mruby tick, and
         // apply whatever NDJSON op frames it flushed into the in-memory sink.
@@ -428,6 +435,11 @@ FString ABorn2FlapUIBridge::ResolveBrainRoot() const
     // against the process CWD) cannot read; ProjectPersistentDownloadDir() is
     // the app's absolute external-files root.
     return FPaths::ProjectPersistentDownloadDir() / TEXT("Brain");
+#elif PLATFORM_MAC
+    // Packaged Mac: the Brain sources are staged as NonUFS runtime deps into
+    // <app>/Contents/UE/<Project>/Brain (FPaths::ProjectDir()). mruby reads via
+    // fopen (C stdlib), so ensure an absolute path.
+    return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Brain"));
 #else
     return FString();
 #endif

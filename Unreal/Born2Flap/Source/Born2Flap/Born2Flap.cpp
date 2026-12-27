@@ -22,6 +22,11 @@
 #include "UI/Born2FlapLoading.h"
 #include "ShaderCore.h"
 
+#if PLATFORM_MAC
+#include "Mac/MacPlatformApplicationMisc.h"
+#include "Containers/Ticker.h"
+#endif
+
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include <windows.h>
@@ -225,8 +230,21 @@ public:
 #if PLATFORM_WINDOWS
         PinSplashWindowTopmost();
 #endif
-        FCoreUObjectDelegates::PostLoadMapWithWorld.AddRaw(this, &FBorn2FlapModule::OnPostLoadMap);
-    }
+                        FCoreUObjectDelegates::PostLoadMapWithWorld.AddRaw(this, &FBorn2FlapModule::OnPostLoadMap);
+                #if PLATFORM_MAC
+                        // macOS does not re-activate the main window when the level-loading
+                        // movie player hides + re-shows it, so clicks land nowhere until the
+                        // user Cmd+Tabs away and back. The movie-player-finished event fires
+                        // exactly when the curtain drops; re-activate the app there.
+                        if (IGameMoviePlayer* MP = GetMoviePlayer())
+                        {
+                            MP->OnMoviePlaybackFinished().AddLambda([]()
+                            {
+                                FMacPlatformApplicationMisc::ActivateApplication();
+                            });
+                        }
+                #endif
+                    }
 
     virtual void ShutdownModule() override
     {
@@ -361,8 +379,19 @@ private:
         // here: it zeroes LastPlayTime and sets bUserCalledFinish, bypassing the
         // minimum display time — which is what made the loader end too early and
         // skip the READY easing on the bar.
-        Born2Flap::Loading::State().Finish();
-    }
+                        Born2Flap::Loading::State().Finish();
+                #if PLATFORM_MAC
+                        // Initial launch focus: the first map load does not go through the
+                        // movie player (no loading screen), so the window is shown but not
+                        // frontmost. Activate once the menu is up; the movie-player-finished
+                        // hook above covers subsequent level transitions.
+                        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float) -> bool
+                        {
+                            FMacPlatformApplicationMisc::ActivateApplication();
+                            return false;
+                        }), 0.5f);
+                #endif
+                    }
 
     TStrongObjectPtr<UTexture2D> LoadingTexture;
     FSlateBrush LoadingBrush;

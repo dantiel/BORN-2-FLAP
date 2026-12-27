@@ -112,6 +112,41 @@ public class Born2Flap : ModuleRules
             }
         }
 
+        // macOS: in-process Ruby Brain runtime (mruby) for packaged builds.
+        // The editor keeps the child-process Ruby dev workflow; the standalone
+        // game (WITH_EDITOR=0) runs the Brain in-process via the statically
+        // linked arm64 libmruby (Tools/build-mruby-macos.sh) + oniguruma
+        // (Tools/build-onig-macos.sh), mirroring iOS.
+        if (Target.Platform == UnrealTargetPlatform.Mac)
+        {
+            string MacMrubyLib = Path.GetFullPath(Path.Combine(ModuleDirectory,
+                "../../../../ThirdParty/mruby/build-macos/arm64/lib/libmruby.a"));
+            string MacOnigLib = Path.GetFullPath(Path.Combine(ModuleDirectory,
+                "../../../../ThirdParty/oniguruma/dist-macos/lib/libonig.a"));
+            if (File.Exists(MacMrubyLib) && File.Exists(MacOnigLib))
+            {
+                PublicAdditionalLibraries.Add(MacMrubyLib);
+                PublicAdditionalLibraries.Add(MacOnigLib);
+                PublicSystemLibraries.Add("m");
+                PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory,
+                    "../../../../ThirdParty/mruby/include")));
+                PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory,
+                    "../../../../ThirdParty/oniguruma/dist-macos/include")));
+            }
+
+            // Ship the Brain sources (lib + mruby shim) as NonUFS runtime deps
+            // so the in-process mruby host loads the same Ruby UI from the
+            // packaged bundle (mirrors the iOS block below).
+            string RepoRoot = Path.GetFullPath(Path.Combine(ModuleDirectory, "../../../.."));
+            foreach (string Folder in new[] { "Brain/lib", "Brain/mruby" })
+            {
+                string SourceRoot = Path.Combine(RepoRoot, Folder);
+                if (!Directory.Exists(SourceRoot)) continue;
+                foreach (string Source in Directory.EnumerateFiles(SourceRoot, "*", SearchOption.AllDirectories))
+                    RuntimeDependencies.Add("$(ProjectDir)/" + Folder + "/" + Path.GetRelativePath(SourceRoot, Source).Replace('\\', '/'), Source, StagedFileType.NonUFS);
+            }
+        }
+
         // Ship the authoring runtime and sources, so packaged Windows games
         // keep the same Ruby UI instead of silently reverting to native menus.
         if (Target.Platform == UnrealTargetPlatform.Win64)

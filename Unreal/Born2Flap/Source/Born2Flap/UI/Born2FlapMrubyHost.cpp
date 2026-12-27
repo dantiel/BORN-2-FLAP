@@ -1,13 +1,13 @@
 // Born2FlapMrubyHost.cpp — in-process mruby embed for the Ruby Brain UI.
 //
-// Only compiled into a functional VM on iOS/Android, where the static
-// libmruby.a is linked (see Born2Flap.Build.cs). On other platforms the class
-// is a stub so the UIBridge keeps a single member type; desktop keeps the
-// child-process Brain (real Ruby interpreter) for the dev workflow.
+// Compiled into a functional VM on iOS/Android (always) and macOS (arm64
+// libmruby.a, see Born2Flap.Build.cs). On Windows the class is a stub so the
+// UIBridge keeps a single member type; Windows keeps the child-process Brain
+// (real Ruby interpreter) for the dev workflow.
 
 #include "UI/Born2FlapMrubyHost.h"
 
-#if PLATFORM_IOS || PLATFORM_ANDROID
+#if PLATFORM_IOS || PLATFORM_ANDROID || PLATFORM_MAC
 
 #include <stdio.h>
 
@@ -223,13 +223,13 @@ bool FBorn2FlapMrubyHost::Tick(const FString& TelemetryJson, TArray<uint8>& OutF
     return OutFrames.Num() > 0;
 }
 
-#else // !(PLATFORM_IOS || PLATFORM_ANDROID) — stub (libmruby linked on mobile only)
+#else // !(PLATFORM_IOS || PLATFORM_ANDROID || PLATFORM_MAC) — stub (Windows)
 
 FBorn2FlapMrubyHost::FBorn2FlapMrubyHost() = default;
 FBorn2FlapMrubyHost::~FBorn2FlapMrubyHost() = default;
 void FBorn2FlapMrubyHost::Shutdown() {}
 bool FBorn2FlapMrubyHost::IsActive() const { return false; }
-bool FBorn2FlapMrubyHost::Initialize(const FString&) { LastError = TEXT("mruby host is iOS/Android-only"); return false; }
+bool FBorn2FlapMrubyHost::Initialize(const FString&) { LastError = TEXT("mruby host is mobile/macOS-only"); return false; }
 bool FBorn2FlapMrubyHost::Tick(const FString&, TArray<uint8>&) { return false; }
 
-#endif // PLATFORM_IOS || PLATFORM_ANDROID
+#endif // PLATFORM_IOS || PLATFORM_ANDROID || PLATFORM_MAC
